@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import {
   Captions,
@@ -6,16 +7,17 @@ import {
   ChevronRight,
   Flag,
   Info,
-  Lightbulb,
   Maximize2,
   Mic,
   Monitor,
   Server,
   Sliders,
   Sparkles,
+  Type,
   X,
 } from 'lucide-react';
 import { useApp } from '@/src/context/AppContext';
+import { useIsMobile } from '@/src/hooks/useMediaQuery';
 import {
   STILLS_POOL,
 } from '@/src/data/catalogService';
@@ -23,7 +25,8 @@ import {
   type WatchOrderItem,
 } from '@/src/utils/watchRelations';
 import { GlassPlayer } from '@/src/components/GlassPlayer';
-import { AmbientSettingsControls } from '@/src/components/AmbientSettingsControls';
+import { WatchSettingsSheet, type SettingsTabId } from '@/src/components/WatchSettingsSheet';
+import type { QualityState } from '@/src/services/player/hls';
 import { WatchPlaylistPanel } from '@/src/components/WatchPlaylistPanel';
 import { WatchAnimeMeta } from '@/src/components/WatchAnimeMeta';
 import { WatchCommentsSection } from '@/src/components/WatchCommentsSection';
@@ -348,15 +351,28 @@ export const WatchPage: React.FC = () => {
     );
   }, [episodes, epNum, anime?.tmdbSeasonNumber, anime?.title]);
 
+  const isMobile = useIsMobile();
   const [skipFiller, setSkipFiller] = useState(false);
   const [audioMode, setAudioMode] = useState<'sub' | 'dub'>(playerPrefs.preferredAudio || 'sub');
   const [server, setServer] = useState<PlayerServerId>(() =>
     normalizePlayerServer(playerPrefs.defaultServer)
   );
   const [backupNoticeDismissed, setBackupNoticeDismissed] = useState(false);
-  const [sizePopover, setSizePopover] = useState(false);
-  const [ambientPopover, setAmbientPopover] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsTab, setSettingsTab] = useState<SettingsTabId>('playback');
+  const [qualityState, setQualityState] = useState<QualityState | null>(null);
+  const selectQualityFnRef = useRef<((idx: number) => void) | null>(null);
   const [synExpanded, setSynExpanded] = useState(false);
+
+  useEffect(() => {
+    if (settingsOpen && isMobile) {
+      const orig = document.body.style.overflow;
+      document.body.style.overflow = 'hidden';
+      return () => {
+        document.body.style.overflow = orig;
+      };
+    }
+  }, [settingsOpen, isMobile]);
 
   const [resolvedEmbed, setResolvedEmbed] = useState<ResolvedEmbedResult>(() =>
     createLoadingEmbed(server)
@@ -510,6 +526,14 @@ export const WatchPage: React.FC = () => {
             hasNext={hasNext}
             onPrevEpisode={() => hasPrev && goToEpisode(prevTargetEp)}
             onNextEpisode={() => hasNext && goToEpisode(nextTargetEp)}
+            onQualityStateChange={setQualityState}
+            onRegisterQualitySelector={(fn) => {
+              selectQualityFnRef.current = fn;
+            }}
+            onOpenSettings={(tab) => {
+              if (tab) setSettingsTab(tab);
+              setSettingsOpen(true);
+            }}
           />
 
           {/* Player Controls Toolbar */}
@@ -571,15 +595,6 @@ export const WatchPage: React.FC = () => {
               <button
                 type="button"
                 className="watch-pill"
-                aria-pressed={playerPrefs.lightsOff}
-                onClick={() => setPlayerPrefs((p) => ({ ...p, lightsOff: !p.lightsOff }))}
-              >
-                <Lightbulb size={13} />
-                <span>{t('watch.lightsOff')}</span>
-              </button>
-              <button
-                type="button"
-                className="watch-pill"
                 aria-pressed={playerPrefs.ambientMode}
                 onClick={() => setPlayerPrefs((p) => ({ ...p, ambientMode: !p.ambientMode }))}
               >
@@ -591,31 +606,27 @@ export const WatchPage: React.FC = () => {
                 <button
                   type="button"
                   className="watch-pill"
-                  aria-expanded={ambientPopover}
+                  aria-expanded={settingsOpen && settingsTab === 'ambient'}
                   aria-label="Ambient light settings"
-                  title="Ambient light settings (Blur, Spread, Fade, Views)"
+                  title="Ambient light settings (Blur, Spread, Fade)"
                   onClick={() => {
-                    setAmbientPopover((p) => !p);
-                    setSizePopover(false);
+                    setSettingsTab('ambient');
+                    setSettingsOpen((p) => !p);
                   }}
                 >
                   <Sliders size={13} />
                   <span>Ambient tune</span>
                 </button>
-                {ambientPopover && (
-                  <div
-                    className="facet-popover"
-                    style={{
-                      padding: 14,
-                      width: 312,
-                      maxWidth: 'calc(100vw - 24px)',
-                      maxHeight: 'none',
-                      bottom: 'calc(100% + 8px)',
-                      top: 'auto',
-                    }}
-                  >
-                    <AmbientSettingsControls variant="popover" />
-                  </div>
+                {settingsOpen && !isMobile && settingsTab === 'ambient' && (
+                  <WatchSettingsSheet
+                    variant="popover"
+                    initialTab="ambient"
+                    onClose={() => setSettingsOpen(false)}
+                    qualityState={qualityState}
+                    onSelectQuality={(idx) => selectQualityFnRef.current?.(idx)}
+                    autoSkipAvailable={resolvedEmbed.capabilities.autoSkip}
+                    serverLabel={SERVER_DESCRIPTORS[server].label}
+                  />
                 )}
               </div>
 
@@ -623,35 +634,60 @@ export const WatchPage: React.FC = () => {
                 <button
                   type="button"
                   className="watch-pill"
-                  aria-expanded={sizePopover}
+                  aria-expanded={settingsOpen && settingsTab === 'subtitles'}
+                  aria-label="Subtitle appearance settings"
+                  title="Subtitle styling (Font, size, color, background, outline)"
                   onClick={() => {
-                    setSizePopover((p) => !p);
-                    setAmbientPopover(false);
+                    setSettingsTab('subtitles');
+                    setSettingsOpen((p) => !p);
+                  }}
+                >
+                  <Type size={13} />
+                  <span>Subtitles</span>
+                </button>
+                {settingsOpen && !isMobile && settingsTab === 'subtitles' && (
+                  <WatchSettingsSheet
+                    variant="popover"
+                    initialTab="subtitles"
+                    onClose={() => setSettingsOpen(false)}
+                    qualityState={qualityState}
+                    onSelectQuality={(idx) => selectQualityFnRef.current?.(idx)}
+                    autoSkipAvailable={resolvedEmbed.capabilities.autoSkip}
+                    serverLabel={SERVER_DESCRIPTORS[server].label}
+                  />
+                )}
+              </div>
+
+              <div style={{ position: 'relative' }}>
+                <button
+                  type="button"
+                  className="watch-pill"
+                  aria-expanded={settingsOpen && (settingsTab === 'quality' || settingsTab === 'playback')}
+                  aria-label="Player and stream settings"
+                  title="Player settings (Quality, Autoplay, Auto-skip, Lights off)"
+                  onClick={() => {
+                    setSettingsTab(qualityState && qualityState.levels.length > 1 ? 'quality' : 'playback');
+                    setSettingsOpen((p) => !p);
                   }}
                 >
                   <Sliders size={13} />
-                  <span>{t('watch.playerSize')}</span>
+                  <span>Settings</span>
+                  {qualityState && (
+                    <span style={{ fontSize: 11, opacity: 0.65, marginLeft: 2 }}>
+                      {qualityState.autoMode ? 'Auto' : qualityState.levels.find((l) => l.index === qualityState.selectedLevel)?.label}
+                    </span>
+                  )}
                 </button>
-                {sizePopover && (
-                  <div
-                    className="facet-popover"
-                    style={{ padding: 12, width: 220, bottom: 'calc(100% + 8px)', top: 'auto' }}
-                  >
-                    <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, marginBottom: 8 }}>
-                      <span>Player width</span>
-                      <strong>{playerPrefs.playerSize}%</strong>
-                    </div>
-                    <input
-                      type="range"
-                      min={65}
-                      max={100}
-                      value={playerPrefs.playerSize}
-                      onChange={(e) =>
-                        setPlayerPrefs((p) => ({ ...p, playerSize: Number(e.target.value) }))
-                      }
-                      style={{ width: '100%' }}
-                    />
-                  </div>
+                {settingsOpen && !isMobile && (settingsTab === 'quality' || settingsTab === 'playback') && (
+                  <WatchSettingsSheet
+                    variant="popover"
+                    initialTab={settingsTab}
+                    onClose={() => setSettingsOpen(false)}
+                    qualityState={qualityState}
+                    onSelectQuality={(idx) => selectQualityFnRef.current?.(idx)}
+                    autoSkipAvailable={resolvedEmbed.capabilities.autoSkip}
+                    serverLabel={SERVER_DESCRIPTORS[server].label}
+                  />
                 )}
               </div>
               <button
@@ -868,6 +904,28 @@ export const WatchPage: React.FC = () => {
           <WatchCommentsSection anime={anime} currentEp={currentEpisode.number} />
         </div>
       </div>
+
+      {settingsOpen && isMobile && createPortal(
+        <>
+          <div
+            className="sheet-mobile-scrim"
+            onClick={() => setSettingsOpen(false)}
+            aria-hidden="true"
+          />
+          <div className="ambient-tune-sheet" role="dialog" aria-modal="true" aria-label="Player settings">
+            <WatchSettingsSheet
+              variant="sheet"
+              initialTab={settingsTab}
+              onClose={() => setSettingsOpen(false)}
+              qualityState={qualityState}
+              onSelectQuality={(idx) => selectQualityFnRef.current?.(idx)}
+              autoSkipAvailable={resolvedEmbed.capabilities.autoSkip}
+              serverLabel={SERVER_DESCRIPTORS[server].label}
+            />
+          </div>
+        </>,
+        document.body
+      )}
     </div>
   );
 };

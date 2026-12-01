@@ -1,5 +1,5 @@
 import React from 'react';
-import { RotateCcw } from 'lucide-react';
+import { RotateCcw, X } from 'lucide-react';
 import { useApp } from '@/src/context/AppContext';
 import {
   AMBIENT_LIMITS,
@@ -10,7 +10,9 @@ import {
 import type { AmbientLayoutMode } from '@/src/types/settings';
 
 interface AmbientSettingsControlsProps {
-  variant?: 'card' | 'popover';
+  variant?: 'card' | 'popover' | 'sheet';
+  onClose?: () => void;
+  hideHeader?: boolean;
 }
 
 const VIEW_MODE_OPTIONS: { id: AmbientLayoutMode; label: string }[] = [
@@ -26,6 +28,8 @@ const VIEW_MODE_OPTIONS: { id: AmbientLayoutMode; label: string }[] = [
  */
 export const AmbientSettingsControls: React.FC<AmbientSettingsControlsProps> = ({
   variant = 'card',
+  onClose,
+  hideHeader = false,
 }) => {
   const { playerPrefs, setPlayerPrefs } = useApp();
   const ambient = playerPrefs.ambientSettings ?? DEFAULT_AMBIENT_SETTINGS;
@@ -72,49 +76,149 @@ export const AmbientSettingsControls: React.FC<AmbientSettingsControlsProps> = (
   };
 
   const isCompact = variant === 'popover';
+  const isSheet = variant === 'sheet';
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: isCompact ? 12 : 16 }}>
-      <div
-        style={{
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          gap: 10,
-        }}
-      >
-        <div>
-          <h3 style={{ margin: 0, fontSize: isCompact ? 13 : 15.5, fontWeight: 650 }}>
-            Ambient light
-          </h3>
-          {!isCompact && (
-            <div style={{ fontSize: 12.5, color: 'rgb(var(--c-text2))', marginTop: 3 }}>
-              Real-time WebGL edge lighting powered by the current video frame
-            </div>
-          )}
-        </div>
-        <button
-          type="button"
-          className="watch-pill"
-          style={{ height: 28, padding: '0 10px', fontSize: 11.5 }}
-          title="Reset ambient controls to defaults"
-          onClick={() =>
-            updateAmbient({
-              blur: DEFAULT_AMBIENT_SETTINGS.blur,
-              spread: DEFAULT_AMBIENT_SETTINGS.spread,
-              fadeDuration: DEFAULT_AMBIENT_SETTINGS.fadeDuration,
-              enabledLayouts: { ...DEFAULT_AMBIENT_SETTINGS.enabledLayouts },
-            })
-          }
+    <div
+      style={{
+        display: 'flex',
+        flexDirection: 'column',
+        gap: isSheet ? 18 : isCompact ? 12 : 16,
+      }}
+    >
+      {isSheet && !hideHeader && (
+        <div
+          style={{
+            width: 38,
+            height: 4,
+            borderRadius: 999,
+            background: 'rgba(255, 255, 255, 0.28)',
+            margin: '0 auto 4px',
+          }}
+          aria-hidden="true"
+        />
+      )}
+
+      {!hideHeader ? (
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 10,
+          }}
         >
-          <RotateCcw size={12} />
-          <span>Reset</span>
-        </button>
-      </div>
+          <div>
+            <h3
+              style={{
+                margin: 0,
+                fontSize: isSheet ? 17 : isCompact ? 13 : 15.5,
+                fontWeight: 700,
+                color: '#ffffff',
+              }}
+            >
+              Ambient light
+            </h3>
+            {!isCompact && (
+              <div
+                style={{
+                  fontSize: isSheet ? 12 : 12.5,
+                  color: 'rgb(var(--c-text2))',
+                  marginTop: 2,
+                }}
+              >
+                Real-time WebGL edge lighting powered by video frames
+              </div>
+            )}
+          </div>
+
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <button
+              type="button"
+              className="watch-pill"
+              style={{
+                minHeight: isSheet ? 34 : 28,
+                padding: isSheet ? '0 12px' : '0 10px',
+                fontSize: isSheet ? 12 : 11.5,
+                touchAction: 'manipulation',
+              }}
+              title="Reset ambient controls to defaults"
+              onClick={() =>
+                updateAmbient({
+                  blur: DEFAULT_AMBIENT_SETTINGS.blur,
+                  spread: DEFAULT_AMBIENT_SETTINGS.spread,
+                  fadeDuration: DEFAULT_AMBIENT_SETTINGS.fadeDuration,
+                  enabledLayouts: { ...DEFAULT_AMBIENT_SETTINGS.enabledLayouts },
+                })
+              }
+            >
+              <RotateCcw size={12} />
+              <span>Reset</span>
+            </button>
+
+            {isSheet && onClose && (
+              <button
+                type="button"
+                className="yt-icon-button"
+                style={{
+                  width: 38,
+                  height: 38,
+                  borderRadius: '50%',
+                  background: 'rgba(255, 255, 255, 0.08)',
+                  color: '#ffffff',
+                  touchAction: 'manipulation',
+                }}
+                aria-label="Close ambient tune settings"
+                onClick={onClose}
+              >
+                <X size={18} />
+              </button>
+            )}
+          </div>
+        </div>
+      ) : (
+        <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: -4 }}>
+          <button
+            type="button"
+            className="watch-pill"
+            style={{
+              height: 26,
+              padding: '0 8px',
+              fontSize: 11,
+              touchAction: 'manipulation',
+            }}
+            title="Reset ambient controls to defaults"
+            onClick={() =>
+              updateAmbient({
+                blur: DEFAULT_AMBIENT_SETTINGS.blur,
+                spread: DEFAULT_AMBIENT_SETTINGS.spread,
+                fadeDuration: DEFAULT_AMBIENT_SETTINGS.fadeDuration,
+                enabledLayouts: { ...DEFAULT_AMBIENT_SETTINGS.enabledLayouts },
+              })
+            }
+          >
+            <RotateCcw size={11} />
+            <span>Reset</span>
+          </button>
+        </div>
+      )}
 
       {/* Blur (0-100%) */}
-      <label style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: isCompact ? 12 : 13.5 }}>
+      <label
+        style={{
+          display: 'flex',
+          flexDirection: 'column',
+          gap: isSheet ? 8 : 6,
+          touchAction: 'manipulation',
+        }}
+      >
+        <div
+          style={{
+            display: 'flex',
+            justifyContent: 'space-between',
+            fontSize: isSheet ? 14 : isCompact ? 12 : 13.5,
+          }}
+        >
           <span style={{ fontWeight: 600 }}>Blur</span>
           <strong style={{ fontVariantNumeric: 'tabular-nums' }}>
             {ambient.blur}%
@@ -128,13 +232,31 @@ export const AmbientSettingsControls: React.FC<AmbientSettingsControlsProps> = (
           value={ambient.blur}
           aria-label="Ambient light blur"
           onChange={(e) => updateAmbient({ blur: Number(e.target.value) })}
-          style={{ width: '100%' }}
+          style={{
+            width: '100%',
+            height: isSheet ? 28 : 20,
+            cursor: 'pointer',
+            accentColor: 'rgb(var(--c-accent, 178 156 224))',
+          }}
         />
       </label>
 
       {/* Spread (0-400%) */}
-      <label style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: isCompact ? 12 : 13.5 }}>
+      <label
+        style={{
+          display: 'flex',
+          flexDirection: 'column',
+          gap: isSheet ? 8 : 6,
+          touchAction: 'manipulation',
+        }}
+      >
+        <div
+          style={{
+            display: 'flex',
+            justifyContent: 'space-between',
+            fontSize: isSheet ? 14 : isCompact ? 12 : 13.5,
+          }}
+        >
           <span style={{ fontWeight: 600 }}>Spread</span>
           <strong style={{ fontVariantNumeric: 'tabular-nums' }}>
             {ambient.spread}%
@@ -148,13 +270,31 @@ export const AmbientSettingsControls: React.FC<AmbientSettingsControlsProps> = (
           value={ambient.spread}
           aria-label="Ambient light spread"
           onChange={(e) => updateAmbient({ spread: Number(e.target.value) })}
-          style={{ width: '100%' }}
+          style={{
+            width: '100%',
+            height: isSheet ? 28 : 20,
+            cursor: 'pointer',
+            accentColor: 'rgb(var(--c-accent, 178 156 224))',
+          }}
         />
       </label>
 
       {/* Fade duration (0-2000ms) */}
-      <label style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: isCompact ? 12 : 13.5 }}>
+      <label
+        style={{
+          display: 'flex',
+          flexDirection: 'column',
+          gap: isSheet ? 8 : 6,
+          touchAction: 'manipulation',
+        }}
+      >
+        <div
+          style={{
+            display: 'flex',
+            justifyContent: 'space-between',
+            fontSize: isSheet ? 14 : isCompact ? 12 : 13.5,
+          }}
+        >
           <span style={{ fontWeight: 600 }}>Fade duration</span>
           <strong style={{ fontVariantNumeric: 'tabular-nums' }}>
             {ambient.fadeDuration <= 0 ? 'Off' : `${ambient.fadeDuration} ms`}
@@ -168,15 +308,32 @@ export const AmbientSettingsControls: React.FC<AmbientSettingsControlsProps> = (
           value={ambient.fadeDuration}
           aria-label="Ambient light fade duration"
           onChange={(e) => updateAmbient({ fadeDuration: Number(e.target.value) })}
-          style={{ width: '100%' }}
+          style={{
+            width: '100%',
+            height: isSheet ? 28 : 20,
+            cursor: 'pointer',
+            accentColor: 'rgb(var(--c-accent, 178 156 224))',
+          }}
         />
       </label>
 
       {/* View modes */}
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: isCompact ? 12 : 13.5 }}>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: isSheet ? 10 : 8 }}>
+        <div
+          style={{
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            fontSize: isSheet ? 14 : isCompact ? 12 : 13.5,
+          }}
+        >
           <span style={{ fontWeight: 600 }}>View modes</span>
-          <span style={{ fontSize: 11.5, color: 'rgb(var(--c-text2))' }}>
+          <span
+            style={{
+              fontSize: isSheet ? 12 : 11.5,
+              color: 'rgb(var(--c-text2))',
+            }}
+          >
             {allViewsActive
               ? 'All views'
               : VIEW_MODE_OPTIONS.filter((v) => ambient.enabledLayouts[v.id])
@@ -184,12 +341,26 @@ export const AmbientSettingsControls: React.FC<AmbientSettingsControlsProps> = (
                   .join(' · ')}
           </span>
         </div>
-        <div className="watch-audio-switch" style={{ width: '100%', justifyContent: 'space-between' }}>
+        <div
+          className="watch-audio-switch"
+          style={{
+            width: '100%',
+            justifyContent: 'space-between',
+            padding: isSheet ? 4 : 3,
+          }}
+        >
           <button
             type="button"
             aria-pressed={allViewsActive}
             onClick={toggleAllViews}
-            style={{ flex: '0.85 1 auto', justifyContent: 'center', fontSize: isCompact ? 11.5 : 12, padding: '0 8px' }}
+            style={{
+              flex: '0.85 1 auto',
+              justifyContent: 'center',
+              minHeight: isSheet ? 38 : 28,
+              fontSize: isSheet ? 13 : isCompact ? 11.5 : 12,
+              padding: isSheet ? '0 12px' : '0 8px',
+              touchAction: 'manipulation',
+            }}
           >
             All
           </button>
@@ -202,8 +373,10 @@ export const AmbientSettingsControls: React.FC<AmbientSettingsControlsProps> = (
               style={{
                 flex: opt.id === 'fullscreen' ? '1.35 1 auto' : '1 1 auto',
                 justifyContent: 'center',
-                fontSize: isCompact ? 11.5 : 12,
-                padding: '0 8px',
+                minHeight: isSheet ? 38 : 28,
+                fontSize: isSheet ? 13 : isCompact ? 11.5 : 12,
+                padding: isSheet ? '0 12px' : '0 8px',
+                touchAction: 'manipulation',
               }}
             >
               {opt.label}

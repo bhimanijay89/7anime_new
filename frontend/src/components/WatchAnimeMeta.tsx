@@ -3,10 +3,11 @@ import { Link, useNavigate } from 'react-router-dom';
 import {
   Bell,
   Captions,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
+  ChevronUp,
   ExternalLink,
-  Info,
   Mic,
   Play,
   Star,
@@ -51,8 +52,12 @@ export const WatchAnimeMeta: React.FC<WatchAnimeMetaProps> = ({ anime, watchOrde
   const dislikesCount = baseDislikes + (vote === 'down' ? 1 : 0);
 
   const estimatedViews = (anime.id * 94321 + Math.max(12, anime.episodeCount) * 1842).toLocaleString();
-  const airedLabel = anime.year ? `${anime.season ? `${anime.season} ` : ''}${anime.year}` : '2026';
-  const tagsList = Array.from(new Set([...anime.genres, ...(anime.tags ?? [])])).slice(0, 18);
+  const seasonFormatted = anime.season
+    ? `${anime.season.charAt(0).toUpperCase() + anime.season.slice(1).toLowerCase()} ${anime.year || ''}`.trim()
+    : (anime.year ? String(anime.year) : 'Recent');
+
+  const genres = anime.genres || [];
+  const secondaryTags = (anime.tags || []).filter((t) => !genres.includes(t)).slice(0, 10);
 
   const handleStartWatchTogether = () => {
     const room = createWatchRoom({
@@ -65,249 +70,263 @@ export const WatchAnimeMeta: React.FC<WatchAnimeMetaProps> = ({ anime, watchOrde
   };
 
   const scrollShelf = (dir: -1 | 1) => {
-    shelfRef.current?.scrollBy({ left: dir * 320, behavior: 'smooth' });
+    shelfRef.current?.scrollBy({ left: dir * 300, behavior: 'smooth' });
   };
 
   return (
-    <div className="ytw-ab">
-      {/* Series Metadata Hero Card */}
-      <div className="ytw-ab-hero">
-        <div className="ytw-ab-aside">
-          <Link to={`/anime/${anime.routeId}`} className="ytw-ab-cover">
-            <img src={anime.poster} alt={anime.title} />
+    <article className="ytw-ab" aria-label={`Details for ${anime.title}`}>
+      {/* SECTION A: ANIME HEADER */}
+      <div className="ytw-ab-header-card">
+        <div className="ytw-ab-header-grid">
+          {/* Poster */}
+          <Link to={`/anime/${anime.routeId}`} className="ytw-ab-poster-wrap" aria-label={`View ${anime.title} details`}>
+            <img src={anime.poster} alt={anime.title} className="ytw-ab-poster-img" />
             {anime.score !== null && (
-              <span className="ytw-ab-cover__score">
+              <span className="ytw-ab-poster-score">
                 <Star size={11} fill="#ffd35a" color="#ffd35a" />
                 <span>{anime.score.toFixed(1)}</span>
               </span>
             )}
           </Link>
 
-          <a
-            href={`https://anilist.co/anime/${anime.anilistId ?? ''}`}
-            target="_blank"
-            rel="noreferrer"
-            className="ytw-ab-ext-btn"
-          >
-            <AniListMark size={20} />
-            <span>AniList</span>
-          </a>
+          {/* Title & Key Badges */}
+          <div className="ytw-ab-header-main">
+            <div>
+              <Link to={`/anime/${anime.routeId}`} className="ytw-ab-title">
+                {anime.title}
+              </Link>
+              {anime.native && <div className="ytw-ab-native">{anime.native}</div>}
+            </div>
 
-          <a
-            href={`https://myanimelist.net/anime/${anime.malId ?? ''}`}
-            target="_blank"
-            rel="noreferrer"
-            className="ytw-ab-ext-btn"
-          >
-            <MyAnimeListMark size={20} />
-            <span>MAL</span>
-          </a>
-
-          <button
-            type="button"
-            className="ytw-ab-ext-btn"
-            onClick={() => setTrailerOpen(true)}
-          >
-            <Play size={13} />
-            <span>Trailer</span>
-          </button>
-        </div>
-
-        <div className="ytw-ab-main">
-          <div>
-            <Link to={`/anime/${anime.routeId}`} className="ytw-ab-title">
-              {anime.title}
-            </Link>
-            {anime.native && <div className="ytw-ab-native">{anime.native}</div>}
-            <div className="ytw-ab-stats">
-              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-                <Play size={11} fill="currentColor" />
-                <span>{estimatedViews} views</span>
+            {/* Quick Badge Chips */}
+            <div className="ytw-ab-badge-row">
+              <span className="ytw-ab-meta-pill ytw-ab-meta-pill--accent">
+                {anime.status.toLowerCase().includes('finish') ? 'Finished' : 'Airing'}
               </span>
-              <span>·</span>
-              <span>{anime.type}</span>
-              <span>·</span>
-              <span>{airedLabel}</span>
-              <span>·</span>
-              <span>{anime.episodeCount || 12} episodes</span>
-            </div>
-          </div>
-
-          <div className="ytw-ab-actions">
-            <LibraryStatusTrigger
-              routeId={anime.routeId}
-              variant="inline"
-              label="Add to library"
-              className="ytw-ab-lib-pill"
-            />
-
-            <button
-              type="button"
-              className="ytw-ab-icon-btn"
-              aria-pressed={notifyOn}
-              aria-label="Episode alerts"
-              title={notifyOn ? 'Alerts enabled' : 'Notify on new episodes'}
-              onClick={() => {
-                setNotifyOn((p) => !p);
-                showToast(notifyOn ? 'Episode alerts turned off' : 'Episode alerts enabled');
-              }}
-            >
-              <Bell size={15} />
-            </button>
-
-            <div className="ytw-ab-vote" role="group" aria-label={`Like or dislike ${anime.title}`}>
-              <button
-                type="button"
-                aria-pressed={vote === 'up'}
-                onClick={() => setVote((v) => (v === 'up' ? null : 'up'))}
-              >
-                <ThumbsUp size={14} fill={vote === 'up' ? 'currentColor' : 'none'} />
-                <span>{likesCount}</span>
-              </button>
-              <span className="ytw-ab-vote__sep" aria-hidden="true" />
-              <button
-                type="button"
-                aria-pressed={vote === 'down'}
-                onClick={() => setVote((v) => (v === 'down' ? null : 'down'))}
-              >
-                <ThumbsDown size={14} fill={vote === 'down' ? 'currentColor' : 'none'} />
-                <span>{dislikesCount}</span>
-              </button>
+              <span className="ytw-ab-meta-pill">{anime.type || 'TV'}</span>
+              <span className="ytw-ab-meta-pill">{seasonFormatted}</span>
+              {anime.rating && <span className="ytw-ab-meta-pill">{anime.rating}</span>}
+              <span className="ytw-ab-meta-pill">
+                <Play size={10} fill="currentColor" /> {estimatedViews} views
+              </span>
             </div>
 
-            <button
-              type="button"
-              className="watch-pill"
-              onClick={handleStartWatchTogether}
-              style={{ height: 34, padding: '0 14px' }}
-            >
-              <Tv size={14} />
-              <span>Watch together</span>
-            </button>
-          </div>
+            {/* Action Buttons Row */}
+            <div className="ytw-ab-actions">
+              <LibraryStatusTrigger
+                routeId={anime.routeId}
+                variant="inline"
+                label="Add to library"
+                className="ytw-ab-lib-pill"
+              />
 
-          <div>
-            <div className="ytw-ab-about-label">About the series</div>
-            <p className={`ytw-ab-synopsis ${synExpanded ? 'is-expanded' : ''}`}>
-              {anime.synopsis}
-            </p>
-            {anime.synopsis.length > 260 && (
               <button
                 type="button"
-                className="ytw-ab-more-btn"
-                onClick={() => setSynExpanded((p) => !p)}
+                className="watch-pill ytw-ab-action-pill"
+                onClick={handleStartWatchTogether}
+                title="Start a synchronized watch party"
               >
-                {synExpanded ? 'Show less' : 'Show more'}
+                <Tv size={14} />
+                <span>Watch together</span>
               </button>
-            )}
+
+              <button
+                type="button"
+                className="ytw-ab-icon-btn"
+                aria-pressed={notifyOn}
+                aria-label="Episode alerts"
+                title={notifyOn ? 'Alerts enabled' : 'Notify on new episodes'}
+                onClick={() => {
+                  setNotifyOn((p) => !p);
+                  showToast(notifyOn ? 'Episode alerts turned off' : 'Episode alerts enabled');
+                }}
+              >
+                <Bell size={15} />
+              </button>
+
+              <div className="ytw-ab-vote" role="group" aria-label={`Like or dislike ${anime.title}`}>
+                <button
+                  type="button"
+                  aria-pressed={vote === 'up'}
+                  onClick={() => setVote((v) => (v === 'up' ? null : 'up'))}
+                  title="Like"
+                >
+                  <ThumbsUp size={14} fill={vote === 'up' ? 'currentColor' : 'none'} />
+                  <span>{likesCount}</span>
+                </button>
+                <span className="ytw-ab-vote__sep" aria-hidden="true" />
+                <button
+                  type="button"
+                  aria-pressed={vote === 'down'}
+                  onClick={() => setVote((v) => (v === 'down' ? null : 'down'))}
+                  title="Dislike"
+                >
+                  <ThumbsDown size={14} fill={vote === 'down' ? 'currentColor' : 'none'} />
+                  <span>{dislikesCount}</span>
+                </button>
+              </div>
+
+              <button
+                type="button"
+                className="watch-pill ytw-ab-action-pill"
+                onClick={() => setTrailerOpen(true)}
+                title="Watch trailer"
+              >
+                <Play size={13} fill="currentColor" />
+                <span>Trailer</span>
+              </button>
+            </div>
           </div>
         </div>
       </div>
 
-      {/* Information Metadata Grid */}
-      <section className="ytw-ab__sec ytw-ab__sec--info" aria-label="Information">
-        <header className="ytw-ab__sechead">
-          <Info size={18} style={{ opacity: 0.85 }} />
-          <h3>Information</h3>
-        </header>
+      {/* SECTION B: QUICK INFORMATION TILES */}
+      <section className="ytw-ab-quick-info" aria-label="Quick anime details">
+        <div className="ytw-ab-tile">
+          <span className="ytw-ab-tile__label">Season</span>
+          <Link
+            to={`/anime?season=${encodeURIComponent((anime.season ?? 'fall').toLowerCase())}`}
+            className="ytw-ab-tile__val ytw-ab-tile__link"
+          >
+            {seasonFormatted}
+          </Link>
+        </div>
 
-        <dl className="ytw-ab-info">
-          <div className="ytw-ab-info__row">
-            <dt className="ytw-ab-info__k">Season</dt>
-            <dd className="ytw-ab-info__v">
+        <div className="ytw-ab-tile">
+          <span className="ytw-ab-tile__label">Status</span>
+          <Link
+            to={`/anime?status=${encodeURIComponent(anime.status.toUpperCase())}`}
+            className="ytw-ab-tile__val ytw-ab-tile__link"
+          >
+            {anime.status.toLowerCase().includes('finish') ? 'Finished Airing' : 'Currently Airing'}
+          </Link>
+        </div>
+
+        <div className="ytw-ab-tile">
+          <span className="ytw-ab-tile__label">Studio</span>
+          <span className="ytw-ab-tile__val">
+            {anime.studios && anime.studios.length > 0 ? (
               <Link
-                to={`/anime?season=${encodeURIComponent((anime.season ?? 'fall').toLowerCase())}`}
-                className="ytw-ab__link ytw-ab__link--acc"
+                to={`/anime?studio=${encodeURIComponent(anime.studios[0])}`}
+                className="ytw-ab-tile__link"
               >
-                {anime.season ? anime.season.charAt(0).toUpperCase() + anime.season.slice(1).toLowerCase() : 'Fall'}
+                {anime.studios.join(', ')}
               </Link>
-            </dd>
-          </div>
+            ) : (
+              'Independent'
+            )}
+          </span>
+        </div>
 
-          <div className="ytw-ab-info__row">
-            <dt className="ytw-ab-info__k">Status</dt>
-            <dd className="ytw-ab-info__v">
-              <Link
-                to={`/anime?status=${encodeURIComponent(anime.status.toUpperCase())}`}
-                className="ytw-ab__link ytw-ab__link--acc"
-              >
-                {anime.status.toLowerCase().includes('finish') ? 'Finished' : 'Releasing'}
-              </Link>
-            </dd>
-          </div>
+        <div className="ytw-ab-tile">
+          <span className="ytw-ab-tile__label">Format</span>
+          <span className="ytw-ab-tile__val">{anime.type || 'TV Series'}</span>
+        </div>
 
-          <div className="ytw-ab-info__row">
-            <dt className="ytw-ab-info__k">Studio</dt>
-            <dd className="ytw-ab-info__v">
-              {anime.studios.length > 0 ? (
-                <Link
-                  to={`/anime?studio=${encodeURIComponent(anime.studios[0])}`}
-                  className="ytw-ab__link ytw-ab__link--acc"
-                >
-                  {anime.studios.join(', ')}
-                </Link>
-              ) : (
-                <span>Independent</span>
-              )}
-            </dd>
-          </div>
+        <div className="ytw-ab-tile">
+          <span className="ytw-ab-tile__label">Episodes</span>
+          <span className="ytw-ab-tile__val">
+            {anime.episodeCount ? `${anime.episodeCount} eps` : '12+ eps'}
+            {anime.duration ? ` · ${anime.duration}` : ''}
+          </span>
+        </div>
 
-          <div className="ytw-ab-info__row">
-            <dt className="ytw-ab-info__k">Rated</dt>
-            <dd className="ytw-ab-info__v">{anime.rating ?? 'PG-13'}</dd>
-          </div>
-
-          <div className="ytw-ab-info__row ytw-ab-info__row--wide">
-            <dt className="ytw-ab-info__k">Watch on</dt>
-            <dd className="ytw-ab-info__v">
-              <div className="ytw-ab-run">
-                <a
-                  href={`https://anilist.co/anime/${anime.anilistId ?? ''}`}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="ytw-ab__link ytw-ab__link--acc"
-                >
-                  Official Site <ExternalLink size={11} />
-                </a>
-                <a
-                  href={`https://myanimelist.net/anime/${anime.malId ?? ''}`}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="ytw-ab__link ytw-ab__link--acc"
-                >
-                  MyAnimeList <ExternalLink size={11} />
-                </a>
-                <Link to="/watch-together" className="ytw-ab__link ytw-ab__link--acc">
-                  Watch Party <ExternalLink size={11} />
-                </Link>
-              </div>
-            </dd>
-          </div>
-
-          <div className="ytw-ab-info__row ytw-ab-info__row--wide">
-            <dt className="ytw-ab-info__k">Tags</dt>
-            <dd className="ytw-ab-info__v">
-              <div className="ytw-ab-run">
-                {tagsList.map((tag) => (
-                  <Link
-                    key={tag}
-                    to={`/anime?genre=${encodeURIComponent(tag)}`}
-                    className="ytw-ab__link ytw-ab__link--acc"
-                  >
-                    {tag}
-                  </Link>
-                ))}
-              </div>
-            </dd>
-          </div>
-        </dl>
+        <div className="ytw-ab-tile">
+          <span className="ytw-ab-tile__label">Rating</span>
+          <span className="ytw-ab-tile__val">{anime.rating || 'PG-13 (Teens)'}</span>
+        </div>
       </section>
 
-      {/* Watch Order Shelf */}
+      {/* SECTION C: SYNOPSIS */}
+      <section className="ytw-ab-synopsis-section" aria-label="Synopsis">
+        <h4 className="ytw-ab-subhead">Synopsis</h4>
+        <p className={`ytw-ab-synopsis-text ${synExpanded ? 'is-expanded' : ''}`}>
+          {anime.synopsis || 'No description available for this series.'}
+        </p>
+        {anime.synopsis && anime.synopsis.length > 240 && (
+          <button
+            type="button"
+            className="ytw-ab-expand-btn"
+            onClick={() => setSynExpanded((p) => !p)}
+            aria-expanded={synExpanded}
+          >
+            <span>{synExpanded ? 'Show less' : 'Show more'}</span>
+            {synExpanded ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+          </button>
+        )}
+      </section>
+
+      {/* SECTION D: GENRES & TAGS */}
+      <section className="ytw-ab-genres-section" aria-label="Genres and tags">
+        <h4 className="ytw-ab-subhead">Genres &amp; Themes</h4>
+        <div className="ytw-ab-chips-wrap">
+          {genres.map((genre) => (
+            <Link
+              key={genre}
+              to={`/anime?genre=${encodeURIComponent(genre)}`}
+              className="ytw-ab-genre-chip"
+            >
+              <span>{genre}</span>
+            </Link>
+          ))}
+          {secondaryTags.map((tag) => (
+            <Link
+              key={tag}
+              to={`/anime?genre=${encodeURIComponent(tag)}`}
+              className="ytw-ab-tag-chip"
+            >
+              <span>#{tag}</span>
+            </Link>
+          ))}
+        </div>
+      </section>
+
+      {/* SECTION E: EXTERNAL LINKS & TRACKERS */}
+      <section className="ytw-ab-trackers-section" aria-label="External links">
+        <h4 className="ytw-ab-subhead">External Trackers</h4>
+        <div className="ytw-ab-ext-links">
+          {anime.anilistId && (
+            <a
+              href={`https://anilist.co/anime/${anime.anilistId}`}
+              target="_blank"
+              rel="noreferrer"
+              className="ytw-ab-tracker-pill"
+            >
+              <AniListMark size={17} />
+              <span>AniList</span>
+              <ExternalLink size={11} style={{ opacity: 0.5 }} />
+            </a>
+          )}
+
+          {anime.malId && (
+            <a
+              href={`https://myanimelist.net/anime/${anime.malId}`}
+              target="_blank"
+              rel="noreferrer"
+              className="ytw-ab-tracker-pill"
+            >
+              <MyAnimeListMark size={17} />
+              <span>MyAnimeList</span>
+              <ExternalLink size={11} style={{ opacity: 0.5 }} />
+            </a>
+          )}
+
+          <button
+            type="button"
+            className="ytw-ab-tracker-pill"
+            onClick={() => setTrailerOpen(true)}
+          >
+            <Play size={13} fill="currentColor" />
+            <span>Official Trailer</span>
+          </button>
+        </div>
+      </section>
+
+      {/* SECTION F: WATCH ORDER SHELF */}
       {watchOrder.length > 0 && (
-        <section className="ytw-ab__sec ytw-ab__sec--shelf" aria-label="Watch order">
+        <section className="ytw-ab-watchorder-section" aria-label="Watch order chronology">
           <div className="ytw-order-head">
-            <h3 className="ytw-order-title">Watch order</h3>
+            <h4 className="ytw-order-title">Watch Order</h4>
             {watchOrder.length > 3 && (
               <div className="ytw-order-arrows">
                 <button
@@ -375,7 +394,7 @@ export const WatchAnimeMeta: React.FC<WatchAnimeMetaProps> = ({ anime, watchOrde
         </section>
       )}
 
-      {/* Inline Trailer Preview Dialog */}
+      {/* Trailer Dialog */}
       {trailerOpen && (
         <div
           className="ytdlg-backdrop"
@@ -415,6 +434,6 @@ export const WatchAnimeMeta: React.FC<WatchAnimeMetaProps> = ({ anime, watchOrde
           </div>
         </div>
       )}
-    </div>
+    </article>
   );
 };

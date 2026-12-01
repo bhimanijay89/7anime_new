@@ -22,6 +22,7 @@ import type {
   QualityState,
 } from '@/src/services/player/hls';
 import { EmbedFrame } from './EmbedFrame';
+import { resolveSubtitleStyles } from './SubtitleSettingsControls';
 
 interface GlassPlayerProps {
   anime: AnimeTitle;
@@ -35,6 +36,9 @@ interface GlassPlayerProps {
   onNextEpisode?: () => void;
   hasPrev: boolean;
   hasNext: boolean;
+  onQualityStateChange?: (state: QualityState | null) => void;
+  onRegisterQualitySelector?: (selector: (index: number) => void) => void;
+  onOpenSettings?: (initialTab?: 'quality' | 'ambient' | 'subtitles' | 'playback') => void;
 }
 
 const IFRAME_LOAD_TIMEOUT_MS = 24000;
@@ -49,8 +53,11 @@ export const GlassPlayer: React.FC<GlassPlayerProps> = ({
   onSelectServer,
   onNextEpisode,
   hasNext,
+  onQualityStateChange,
+  onRegisterQualitySelector,
+  onOpenSettings,
 }) => {
-  const { playerPrefs, privacyPrefs, logWatchProgress } = useApp();
+  const { playerPrefs, captionPrefs, privacyPrefs, logWatchProgress } = useApp();
 
   const containerRef = useRef<HTMLDivElement | null>(null);
   const stageRef = useRef<HTMLDivElement | null>(null);
@@ -58,6 +65,7 @@ export const GlassPlayer: React.FC<GlassPlayerProps> = ({
   const streamExpireRefreshCountRef = useRef<number>(0);
 
   const [videoElement, setVideoElement] = useState<HTMLVideoElement | null>(null);
+  const [activeSubtitleCues, setActiveSubtitleCues] = useState<string[]>([]);
   const [resumePositionSec, setResumePositionSec] = useState<number>(0);
   const [isFullscreen, setIsFullscreen] = useState<boolean>(() =>
     typeof document !== 'undefined' ? Boolean(document.fullscreenElement) : false
@@ -113,6 +121,12 @@ export const GlassPlayer: React.FC<GlassPlayerProps> = ({
     },
     [playerPrefs.toastDurationSec]
   );
+
+  useEffect(() => {
+    onRegisterQualitySelector?.((idx: number) => {
+      hlsControllerRef.current?.selectQuality(idx);
+    });
+  }, [onRegisterQualitySelector]);
 
   // Reset stream-expire re-resolve guards and resume position when anime/episode/server changes
   useEffect(() => {
@@ -551,6 +565,64 @@ export const GlassPlayer: React.FC<GlassPlayerProps> = ({
     '--ambient-fade': `${ambientConfig.fadeDuration}ms`,
   } as React.CSSProperties;
 
+  const subStyle = useMemo(() => resolveSubtitleStyles(captionPrefs), [captionPrefs]);
+
+  useEffect(() => {
+    const video = videoElement;
+    if (!video) {
+      setActiveSubtitleCues([]);
+      return;
+    }
+
+    const textTracks = video.textTracks;
+    if (!textTracks) return;
+
+    const syncCues = () => {
+      const cues: string[] = [];
+      for (let i = 0; i < textTracks.length; i++) {
+        const tr = textTracks[i];
+        if (tr.mode === 'showing') {
+          tr.mode = 'hidden';
+        }
+        if (tr.mode === 'hidden' && tr.activeCues) {
+          for (let j = 0; j < tr.activeCues.length; j++) {
+            const cue = tr.activeCues[j] as VTTCue;
+            if (cue && cue.text) {
+              cues.push(cue.text);
+            }
+          }
+        }
+      }
+      setActiveSubtitleCues(cues);
+    };
+
+    const attachTrack = (track: TextTrack) => {
+      if (track.kind === 'subtitles' || track.kind === 'captions') {
+        if (track.mode === 'showing') {
+          track.mode = 'hidden';
+        }
+        track.addEventListener('cuechange', syncCues);
+      }
+    };
+
+    for (let i = 0; i < textTracks.length; i++) {
+      attachTrack(textTracks[i]);
+    }
+
+    const onAddTrack = (e: TrackEvent) => {
+      if (e.track) attachTrack(e.track);
+    };
+
+    textTracks.addEventListener('addtrack', onAddTrack);
+
+    return () => {
+      textTracks.removeEventListener('addtrack', onAddTrack);
+      for (let i = 0; i < textTracks.length; i++) {
+        textTracks[i].removeEventListener('cuechange', syncCues);
+      }
+    };
+  }, [videoElement, reloadKey]);
+
   const hasBlockingError =
     (!resolvedEmbed.ok && !resolvedEmbed.loading) || iframeError || timedOut || Boolean(providerError);
   const isWaitingForIframe =
@@ -570,7 +642,7 @@ export const GlassPlayer: React.FC<GlassPlayerProps> = ({
     <div
       ref={stageRef}
       className="glassplayer-wrap"
-      style={{ width: `${playerPrefs.playerSize}%`, maxWidth: '100%', marginInline: 'auto' }}
+      style={{ width: '100%', maxWidth: '100%', marginInline: 'auto' }}
     >
       {ambientCapabilityActive && liveAmbientStatus !== 'live' && (
         <div
@@ -618,7 +690,10 @@ export const GlassPlayer: React.FC<GlassPlayerProps> = ({
               onLoad={handleIframeLoad}
               onError={handleIframeError}
               onStreamExpired={handleStreamExpired}
-              onQualityStateChange={setQualityState}
+              onQualityStateChange={(qs) => {
+                setQualityState(qs);
+                onQualityStateChange?.(qs);
+              }}
               onQualityWarning={flashOsd}
               onTelemetryChange={privacyPrefs.playbackDiagnostics ? setTelemetry : undefined}
               onVideoElement={setVideoElement}
@@ -697,6 +772,51 @@ export const GlassPlayer: React.FC<GlassPlayerProps> = ({
           </div>
         )}
 
+        {activeSubtitleCues.length > 0 && !hasBlockingError && (
+          <div
+            className="glassplayer__custom-subtitles"
+            style={{
+              position: 'absolute',
+              left: 0,
+              right: 0,
+              bottom: `${subStyle.verticalPercent}%`,
+              zIndex: 6,
+              display: 'flex',
+              flexDirection: 'column',
+              alignItems: 'center',
+              pointerEvents: 'none',
+              padding: '0 16px',
+              transition: 'bottom 0.2s ease',
+            }}
+          >
+            {activeSubtitleCues.map((text, idx) => (
+              <span
+                key={idx}
+                className="glassplayer__subtitle-line"
+                style={{
+                  display: 'inline-block',
+                  fontFamily: subStyle.fontFam,
+                  fontSize: `clamp(13px, ${2.2 * subStyle.fontScale}vw, ${26 * subStyle.fontScale}px)`,
+                  color: captionPrefs.fontColor,
+                  fontWeight: captionPrefs.fontWeight === 'bold' ? 700 : 500,
+                  fontStyle: captionPrefs.italic ? 'italic' : 'normal',
+                  textTransform: captionPrefs.uppercase ? 'uppercase' : 'none',
+                  backgroundColor: subStyle.bgRgba,
+                  textShadow: subStyle.textShadow,
+                  padding: subStyle.bgRgba !== 'transparent' ? '4px 10px' : '2px 4px',
+                  borderRadius: 6,
+                  lineHeight: 1.35,
+                  textAlign: 'center',
+                  maxWidth: '92%',
+                  whiteSpace: 'pre-wrap',
+                  marginBottom: 4,
+                }}
+                dangerouslySetInnerHTML={{ __html: text }}
+              />
+            ))}
+          </div>
+        )}
+
         {osd && (
           <div
             className={`glassplayer__osd ${playerPrefs.toastPosition === 'center' ? 'glassplayer__osd--center' : 'glassplayer__osd--top'
@@ -718,7 +838,13 @@ export const GlassPlayer: React.FC<GlassPlayerProps> = ({
               aria-haspopup="menu"
               aria-expanded={qualityMenuOpen}
               aria-label="Stream quality"
-              onClick={() => setQualityMenuOpen((open) => !open)}
+              onClick={() => {
+                if (onOpenSettings) {
+                  onOpenSettings('quality');
+                } else {
+                  setQualityMenuOpen((open) => !open);
+                }
+              }}
             >
               <span>
                 {qualityState.autoMode
