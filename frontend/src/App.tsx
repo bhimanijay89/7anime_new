@@ -1,6 +1,5 @@
 import React, { Suspense, lazy, useEffect, useRef, useState } from 'react';
 import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom';
-import { ChevronDown, ChevronUp } from 'lucide-react';
 import { AppProvider, useApp } from '@/src/context/AppContext';
 import {
   MobileTabBar,
@@ -72,56 +71,12 @@ const AppLayout: React.FC = () => {
   const [headerHidden, setHeaderHidden] = useState(false);
   const [pinnedOpen, setPinnedOpen] = useState(false);
   const [headerMenuOpen, setHeaderMenuOpen] = useState(false);
-  const [watchNavCollapsed, setWatchNavCollapsed] = useState(false);
-  const [isDocFullscreen, setIsDocFullscreen] = useState<boolean>(() =>
-    typeof document !== 'undefined' ? Boolean(document.fullscreenElement) : false
-  );
 
   const epQuery = parseAnimeEpQuery(search);
   const pageTag = pathname === '/' ? 'home' : pathname.split('/')[1] || 'home';
-  const isWatchRoute =
-    /^\/(anime|ani|watch)\/[^/]+\/\d+/.test(pathname) ||
-    (/^\/(anime|ani|watch)\/[^/]+$/.test(pathname) && epQuery !== null);
   const overArt =
     pathname === '/' ||
     (/^\/(anime|ani)\/[^/]+$/.test(pathname) && epQuery === null);
-
-  useEffect(() => {
-    const onFullscreen = () => {
-      setIsDocFullscreen(Boolean(document.fullscreenElement));
-    };
-    document.addEventListener('fullscreenchange', onFullscreen);
-    return () => document.removeEventListener('fullscreenchange', onFullscreen);
-  }, []);
-
-  // Reset collapsible navbar automatically when leaving watch routes (session watch preference only)
-  useEffect(() => {
-    if (!isWatchRoute && watchNavCollapsed) {
-      setWatchNavCollapsed(false);
-    }
-  }, [isWatchRoute, watchNavCollapsed]);
-
-  // Allow Escape to restore hidden navbar cleanly when no player menu or modal is open
-  useEffect(() => {
-    if (!isWatchRoute || !watchNavCollapsed) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape') return;
-      if (
-        document.fullscreenElement ||
-        searchOpen ||
-        chatOpen ||
-        authOpen ||
-        reportOpen ||
-        requestAnimeOpen ||
-        document.querySelector('.gp-invideo-menu, .gp-invideo-settings')
-      ) {
-        return;
-      }
-      setWatchNavCollapsed(false);
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [isWatchRoute, watchNavCollapsed, searchOpen, chatOpen, authOpen, reportOpen, requestAnimeOpen]);
 
   useEffect(() => {
     const el = scrollRef.current;
@@ -138,13 +93,8 @@ const AppLayout: React.FC = () => {
     }
   }, [pinnedOpen, headerMenuOpen]);
 
-  const effectiveNavCollapsed = isWatchRoute && watchNavCollapsed;
-
   return (
-    <div
-      className="app"
-      data-watch-nav-collapsed={effectiveNavCollapsed ? 'true' : 'false'}
-    >
+    <div className="app">
       <a href="#main-content" className="skip-link">
         Skip to content
       </a>
@@ -154,26 +104,9 @@ const AppLayout: React.FC = () => {
         hidden={headerHidden}
         overArt={overArt}
         pinnedOpen={pinnedOpen}
-        forceHidden={effectiveNavCollapsed}
         onTogglePin={() => setPinnedOpen((p) => !p)}
         onMenuOpenChange={setHeaderMenuOpen}
       />
-
-      {isWatchRoute && !isDocFullscreen && (
-        <button
-          type="button"
-          className={`nav-collapse-tab${effectiveNavCollapsed ? ' is-collapsed' : ''}`}
-          onClick={() => setWatchNavCollapsed((v) => !v)}
-          aria-label={effectiveNavCollapsed ? 'Show navigation' : 'Hide navigation'}
-          aria-pressed={effectiveNavCollapsed}
-          title={effectiveNavCollapsed ? 'Show navigation' : 'Hide navigation'}
-        >
-          {effectiveNavCollapsed ? <ChevronDown size={14} /> : <ChevronUp size={14} />}
-          <span className="nav-collapse-tab__text">
-            {effectiveNavCollapsed ? 'Show navigation' : 'Hide navigation'}
-          </span>
-        </button>
-      )}
 
       <main
         id="main-content"

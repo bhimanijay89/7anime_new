@@ -2524,31 +2524,6 @@
 
 
 /* ==========================================================================
-   Watch Shell Vertical Space Expansion when Navbar is Collapsed
-   ========================================================================== */
-.watch-shell {
-  transition: padding-top 0.28s var(--ease-out-expo, cubic-bezier(0.22, 1, 0.36, 1));
-}
-
-.app:not([data-watch-nav-collapsed='true']) .watch-shell {
-  padding-top: calc(var(--mh-offset) + 28px);
-}
-
-.app[data-watch-nav-collapsed='true'] .watch-shell {
-  padding-top: calc(max(12px, var(--sa-top, 0px)) + 26px);
-}
-
-@media (max-width: 767px) {
-  .app:not([data-watch-nav-collapsed='true']) .watch-shell {
-    padding-top: calc(var(--mh-height) + var(--sa-top, 0px) + 28px);
-  }
-
-  .app[data-watch-nav-collapsed='true'] .watch-shell {
-    padding-top: calc(max(6px, var(--sa-top, 0px)) + 28px);
-  }
-}
-
-/* ==========================================================================
    7Anime In-Video GlassPlayer Overlay Architecture
    ========================================================================== */
 .gp-shell {

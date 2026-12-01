@@ -36,7 +36,6 @@ interface SiteHeaderProps {
   hidden: boolean;
   overArt: boolean;
   pinnedOpen?: boolean;
-  forceHidden?: boolean;
   onTogglePin?: () => void;
   onMenuOpenChange?: (open: boolean) => void;
 }
@@ -46,7 +45,6 @@ export const SiteHeader: React.FC<SiteHeaderProps> = ({
   hidden,
   overArt,
   pinnedOpen = false,
-  forceHidden = false,
   onTogglePin,
   onMenuOpenChange,
 }) => {
@@ -236,8 +234,7 @@ export const SiteHeader: React.FC<SiteHeaderProps> = ({
   const watchlistCount = Object.keys(library.entries).length;
   const historyCount = library.history.length;
 
-  const effectiveHidden =
-    forceHidden || (hidden && !pinnedOpen && !moreOpen && !optionsOpen && !profileOpen);
+  const effectiveHidden = hidden && !pinnedOpen && !moreOpen && !optionsOpen && !profileOpen;
 
   return (
     <header
@@ -245,7 +242,7 @@ export const SiteHeader: React.FC<SiteHeaderProps> = ({
       data-scrolled={scrolled ? 'true' : 'false'}
       data-hidden={effectiveHidden ? 'true' : 'false'}
       data-over-art={overArt ? 'true' : 'false'}
-      data-pinned={forceHidden ? 'false' : pinnedOpen ? 'true' : 'false'}
+      data-pinned={pinnedOpen ? 'true' : 'false'}
     >
       <div className="sitebar__shade" aria-hidden="true" />
       <BrandMark />
