@@ -737,8 +737,9 @@ export const GlassPlayer: React.FC<GlassPlayerProps> = ({
       }
       setPlayerPrefs((p) => ({ ...p, volume: clamped, muted: nextMuted }));
       flashOsd(`Volume ${Math.round(clamped * 100)}%`);
+      bumpControlsActivity();
     },
-    [flashOsd, setPlayerPrefs, videoElement]
+    [bumpControlsActivity, flashOsd, setPlayerPrefs, videoElement]
   );
 
   const handleToggleMute = useCallback(() => {
@@ -753,7 +754,8 @@ export const GlassPlayer: React.FC<GlassPlayerProps> = ({
     }
     setPlayerPrefs((p) => ({ ...p, muted: nextMuted }));
     flashOsd(nextMuted ? 'Muted' : `Volume ${Math.round((volume || 0.5) * 100)}%`);
-  }, [flashOsd, muted, setPlayerPrefs, videoElement, volume]);
+    bumpControlsActivity();
+  }, [bumpControlsActivity, flashOsd, muted, setPlayerPrefs, videoElement, volume]);
 
   const handleSelectSpeed = useCallback(
     (speed: number) => {
@@ -764,8 +766,9 @@ export const GlassPlayer: React.FC<GlassPlayerProps> = ({
       }
       setPlayerPrefs((p) => ({ ...p, playbackSpeed: safe }));
       flashOsd(`Speed ${safe}x`);
+      bumpControlsActivity();
     },
-    [flashOsd, setPlayerPrefs, videoElement]
+    [bumpControlsActivity, flashOsd, setPlayerPrefs, videoElement]
   );
 
   const handleSelectQuality = useCallback(
@@ -778,8 +781,9 @@ export const GlassPlayer: React.FC<GlassPlayerProps> = ({
             : qualityState?.levels.find((l) => l.index === idx)?.label ?? 'Updated';
         flashOsd(`Quality: ${label}`);
       }
+      bumpControlsActivity();
     },
-    [flashOsd, qualityState]
+    [bumpControlsActivity, flashOsd, qualityState]
   );
 
   const handleSelectAudioTrack = useCallback(
@@ -789,8 +793,9 @@ export const GlassPlayer: React.FC<GlassPlayerProps> = ({
         const tr = audioState.tracks.find((t) => t.id === trackId);
         flashOsd(`Audio: ${tr?.name ?? `Track ${trackId + 1}`}`);
       }
+      bumpControlsActivity();
     },
-    [audioState.tracks, flashOsd]
+    [audioState.tracks, bumpControlsActivity, flashOsd]
   );
 
   const toggleFullscreen = useCallback(() => {
@@ -813,10 +818,11 @@ export const GlassPlayer: React.FC<GlassPlayerProps> = ({
   useEffect(() => {
     const handleFullscreenChange = () => {
       setIsFullscreen(Boolean(document.fullscreenElement));
+      bumpControlsActivity();
     };
     document.addEventListener('fullscreenchange', handleFullscreenChange);
     return () => document.removeEventListener('fullscreenchange', handleFullscreenChange);
-  }, []);
+  }, [bumpControlsActivity]);
 
   // Subtitle Track Management (preserves custom ASS/VTT styling + real multi-track & Off switching)
   const applySubtitleTrackMode = useCallback(
@@ -859,8 +865,9 @@ export const GlassPlayer: React.FC<GlassPlayerProps> = ({
         const label = subtitleTracks.find((t) => t.index === trackIdx)?.label ?? `Track ${trackIdx + 1}`;
         flashOsd(`Subtitles: ${label}`);
       }
+      bumpControlsActivity();
     },
-    [applySubtitleTrackMode, flashOsd, subtitleTracks]
+    [applySubtitleTrackMode, bumpControlsActivity, flashOsd, subtitleTracks]
   );
 
   useEffect(() => {
@@ -1115,15 +1122,36 @@ export const GlassPlayer: React.FC<GlassPlayerProps> = ({
       ? "This episode isn't available right now. Please try again in a little while."
       : null);
 
+  const effectiveControlsVisible = controlsVisible || openMenu !== null || !isPlaying;
+
   return (
     <div
       ref={shellRef}
       className="gp-shell"
       onKeyDown={handlePlayerKeyDown}
-      onFocusCapture={() => setFocusWithinPlayer(true)}
+      onFocusCapture={(e) => {
+        let isKeyboardControlFocus = false;
+        if (e.target instanceof HTMLElement && e.target !== containerRef.current) {
+          try {
+            isKeyboardControlFocus = e.target.matches(':focus-visible');
+          } catch {
+            isKeyboardControlFocus = false;
+          }
+        }
+        keyboardFocusRef.current = isKeyboardControlFocus;
+        if (isKeyboardControlFocus) {
+          bumpControlsActivity();
+        }
+      }}
       onBlurCapture={(e) => {
-        if (shellRef.current && !shellRef.current.contains(e.relatedTarget as Node | null)) {
-          setFocusWithinPlayer(false);
+        const related = e.relatedTarget as Node | null;
+        if (
+          !related ||
+          related === containerRef.current ||
+          (shellRef.current && !shellRef.current.contains(related))
+        ) {
+          keyboardFocusRef.current = false;
+          scheduleAutoHide();
         }
       }}
     >
@@ -1150,13 +1178,18 @@ export const GlassPlayer: React.FC<GlassPlayerProps> = ({
           ref={containerRef}
           className={`glassplayer${playerPrefs.theaterMode ? ' is-theater' : ''}${
             isFullscreen ? ' is-fullscreen' : ''
-          }${controlsVisible ? ' is-controls-visible' : ''}`}
+          }${effectiveControlsVisible ? ' is-controls-visible' : ''}`}
           tabIndex={0}
           aria-label={`${anime.title} Episode ${episode.number} video player`}
-          onMouseMove={bumpControlsActivity}
-          onPointerDown={(e) => {
+          onMouseMove={() => {
+            lastPointerTypeRef.current = 'mouse';
             bumpControlsActivity();
-            if (e.pointerType === 'touch') return;
+          }}
+          onMouseLeave={scheduleAutoHide}
+          onPointerDownCapture={(e) => {
+            lastPointerTypeRef.current = e.pointerType || 'mouse';
+            activePointerDownRef.current = true;
+            bumpControlsActivity();
           }}
           onClick={(e) => {
             if (!iframeLoaded || hasBlockingError) return;
@@ -1166,8 +1199,8 @@ export const GlassPlayer: React.FC<GlassPlayerProps> = ({
               setOpenMenu(null);
               return;
             }
-            if (isMobile) {
-              setControlsVisible((v) => !v);
+            if (lastPointerTypeRef.current === 'touch' || isMobile) {
+              bumpControlsActivity();
             } else {
               handleTogglePlay();
             }
@@ -1324,7 +1357,7 @@ export const GlassPlayer: React.FC<GlassPlayerProps> = ({
           {/* Complete In-Video Overlay Controls (Top, Center, Floating Menus/Settings, Bottom Timeline & Bar) */}
           {iframeLoaded && !hasBlockingError && (
             <PlayerOverlayControls
-              visible={controlsVisible || openMenu !== null || !isPlaying}
+              visible={effectiveControlsVisible}
               animeTitle={anime.title}
               episodeNumber={episode.number}
               episodeTitle={episode.title}
@@ -1355,20 +1388,30 @@ export const GlassPlayer: React.FC<GlassPlayerProps> = ({
               onSelectSubtitleTrack={handleSelectSubtitleTrack}
               autoplayNext={playerPrefs.autoplayNext}
               autoplaySupported={resolvedEmbed.capabilities.autoplay}
-              onToggleAutoplay={() =>
-                resolvedEmbed.capabilities.autoplay &&
-                setPlayerPrefs((p) => ({ ...p, autoplayNext: !p.autoplayNext }))
-              }
+              onToggleAutoplay={() => {
+                if (resolvedEmbed.capabilities.autoplay) {
+                  setPlayerPrefs((p) => ({ ...p, autoplayNext: !p.autoplayNext }));
+                  bumpControlsActivity();
+                }
+              }}
               autoSkip={playerPrefs.autoSkip}
               autoSkipSupported={resolvedEmbed.capabilities.autoSkip}
-              onToggleAutoSkip={() =>
-                resolvedEmbed.capabilities.autoSkip &&
-                setPlayerPrefs((p) => ({ ...p, autoSkip: !p.autoSkip }))
-              }
+              onToggleAutoSkip={() => {
+                if (resolvedEmbed.capabilities.autoSkip) {
+                  setPlayerPrefs((p) => ({ ...p, autoSkip: !p.autoSkip }));
+                  bumpControlsActivity();
+                }
+              }}
               theaterMode={playerPrefs.theaterMode}
-              onToggleTheater={() => setPlayerPrefs((p) => ({ ...p, theaterMode: !p.theaterMode }))}
+              onToggleTheater={() => {
+                setPlayerPrefs((p) => ({ ...p, theaterMode: !p.theaterMode }));
+                bumpControlsActivity();
+              }}
               ambientMode={playerPrefs.ambientMode}
-              onToggleAmbient={() => setPlayerPrefs((p) => ({ ...p, ambientMode: !p.ambientMode }))}
+              onToggleAmbient={() => {
+                setPlayerPrefs((p) => ({ ...p, ambientMode: !p.ambientMode }));
+                bumpControlsActivity();
+              }}
               onToggleFullscreen={toggleFullscreen}
               hasPrev={hasPrev}
               hasNext={hasNext}
