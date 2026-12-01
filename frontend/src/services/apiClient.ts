@@ -8,6 +8,9 @@ import type {
   RecentAiredEpisodeItem,
   WeeklyScheduleResponse,
   EpisodeNotificationItem,
+  AnimeCommunityResponse,
+  AnimeReviewsResponse,
+  AnimeLikeState,
 } from '@7anime/shared';
 import { cacheManager } from './cache';
 
@@ -915,6 +918,96 @@ class ApiClient {
    */
   async invalidateSearch(): Promise<number> {
     return cacheManager.invalidateByPrefix('anime:search:');
+  }
+
+  /**
+   * Fetches aggregated anime community data (external favourites, real 7Anime likes, and external text reviews).
+   */
+  async getAnimeCommunity(
+    anilistId: number,
+    malId?: number | null
+  ): Promise<AnimeCommunityResponse | null> {
+    if (!Number.isInteger(anilistId) || anilistId <= 0) return null;
+    const qs =
+      typeof malId === 'number' && Number.isInteger(malId) && malId > 0
+        ? `?malId=${malId}`
+        : '';
+    const res = await this.safeFetch(`/anime/${anilistId}/community${qs}`, {
+      cache: 'no-store',
+      credentials: 'include',
+      timeoutMs: 12000,
+    });
+    if (!res.ok) return null;
+    const json = await res.json();
+    return json?.success && json.data ? (json.data as AnimeCommunityResponse) : null;
+  }
+
+  /**
+   * Fetches external anime text reviews (AniList GraphQL; MAL limitation metadata).
+   */
+  async getAnimeReviews(
+    anilistId: number,
+    malId?: number | null,
+    page = 1
+  ): Promise<AnimeReviewsResponse | null> {
+    if (!Number.isInteger(anilistId) || anilistId <= 0) return null;
+    const params = new URLSearchParams({ page: String(Math.max(1, page)) });
+    if (typeof malId === 'number' && Number.isInteger(malId) && malId > 0) {
+      params.set('malId', String(malId));
+    }
+    const res = await this.safeFetch(`/anime/${anilistId}/reviews?${params.toString()}`, {
+      timeoutMs: 10000,
+    });
+    if (!res.ok) return null;
+    const json = await res.json();
+    return json?.success && json.data ? (json.data as AnimeReviewsResponse) : null;
+  }
+
+  /**
+   * Fetches current 7Anime database like count and userLiked flag.
+   */
+  async getAnimeLikes(anilistId: number): Promise<AnimeLikeState | null> {
+    if (!Number.isInteger(anilistId) || anilistId <= 0) return null;
+    const res = await this.safeFetch(`/anime/${anilistId}/likes`, {
+      cache: 'no-store',
+      credentials: 'include',
+      timeoutMs: 8000,
+    });
+    if (!res.ok) return null;
+    const json = await res.json();
+    return json?.success && json.data ? (json.data as AnimeLikeState) : null;
+  }
+
+  /**
+   * Likes an anime for the authenticated user (persisted in Supabase anime_likes).
+   */
+  async likeAnime(anilistId: number): Promise<AnimeLikeState> {
+    const res = await this.safeFetch(`/anime/${anilistId}/like`, {
+      method: 'POST',
+      credentials: 'include',
+      timeoutMs: 8000,
+    });
+    const json = await res.json().catch(() => null);
+    if (!res.ok || !json?.success || !json.data) {
+      throw new Error(json?.error || json?.message || `Like failed (HTTP ${res.status})`);
+    }
+    return json.data as AnimeLikeState;
+  }
+
+  /**
+   * Removes the authenticated user's like for an anime.
+   */
+  async unlikeAnime(anilistId: number): Promise<AnimeLikeState> {
+    const res = await this.safeFetch(`/anime/${anilistId}/like`, {
+      method: 'DELETE',
+      credentials: 'include',
+      timeoutMs: 8000,
+    });
+    const json = await res.json().catch(() => null);
+    if (!res.ok || !json?.success || !json.data) {
+      throw new Error(json?.error || json?.message || `Unlike failed (HTTP ${res.status})`);
+    }
+    return json.data as AnimeLikeState;
   }
 
   /**

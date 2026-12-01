@@ -11,7 +11,6 @@ import {
   Mic,
   Play,
   Star,
-  ThumbsDown,
   ThumbsUp,
   Tv,
   X,
@@ -20,6 +19,7 @@ import type { AnimeTitle } from '@/src/types/anime';
 import type { WatchOrderItem } from '@/src/utils/watchRelations';
 import { useApp } from '@/src/context/AppContext';
 import { apiClient } from '@/src/services/apiClient';
+import { useAnimeCommunity } from '@/src/hooks/useAnimeCommunity';
 import { LibraryStatusTrigger } from './LibraryStatusTrigger';
 import { AniListMark, MyAnimeListMark } from './TrackerMarks';
 
@@ -36,10 +36,14 @@ export const WatchAnimeMeta: React.FC<WatchAnimeMetaProps> = ({ anime, watchOrde
   useEffect(() => {
     setNotifyOn(apiClient.isAnimeAlertSubscribed(anime.id));
   }, [anime.id]);
-  const [vote, setVote] = useState<'up' | 'down' | null>(null);
   const [synExpanded, setSynExpanded] = useState(false);
   const [trailerOpen, setTrailerOpen] = useState(false);
   const shelfRef = useRef<HTMLDivElement | null>(null);
+
+  const { community, liking: isLiking, toggleLike } = useAnimeCommunity(
+    anime.anilistId ?? anime.id,
+    anime.malId
+  );
 
   useEffect(() => {
     if (!trailerOpen) return;
@@ -50,12 +54,11 @@ export const WatchAnimeMeta: React.FC<WatchAnimeMetaProps> = ({ anime, watchOrde
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [trailerOpen]);
 
-  const baseLikes = 230 + (anime.id % 97);
-  const baseDislikes = 3 + (anime.id % 5);
-  const likesCount = baseLikes + (vote === 'up' ? 1 : 0);
-  const dislikesCount = baseDislikes + (vote === 'down' ? 1 : 0);
+  const userLiked = community?.likes.userLiked ?? false;
+  const likesCount = community?.likes.likeCount ?? 0;
+  const anilistFavs = community?.favourites.anilistFavourites ?? null;
+  const malFavs = community?.favourites.malFavourites ?? null;
 
-  const estimatedViews = (anime.id * 94321 + Math.max(12, anime.episodeCount) * 1842).toLocaleString();
   const seasonFormatted = anime.season
     ? `${anime.season.charAt(0).toUpperCase() + anime.season.slice(1).toLowerCase()} ${anime.year || ''}`.trim()
     : (anime.year ? String(anime.year) : 'Recent');
@@ -110,9 +113,6 @@ export const WatchAnimeMeta: React.FC<WatchAnimeMetaProps> = ({ anime, watchOrde
               <span className="ytw-ab-meta-pill">{anime.type || 'TV'}</span>
               <span className="ytw-ab-meta-pill">{seasonFormatted}</span>
               {anime.rating && <span className="ytw-ab-meta-pill">{anime.rating}</span>}
-              <span className="ytw-ab-meta-pill">
-                <Play size={10} fill="currentColor" /> {estimatedViews} views
-              </span>
             </div>
 
             {/* Action Buttons Row */}
@@ -156,25 +156,18 @@ export const WatchAnimeMeta: React.FC<WatchAnimeMetaProps> = ({ anime, watchOrde
                 <Bell size={15} />
               </button>
 
-              <div className="ytw-ab-vote" role="group" aria-label={`Like or dislike ${anime.title}`}>
+              <div className="ytw-ab-vote" role="group" aria-label={`Like ${anime.title}`}>
                 <button
                   type="button"
-                  aria-pressed={vote === 'up'}
-                  onClick={() => setVote((v) => (v === 'up' ? null : 'up'))}
-                  title="Like"
+                  aria-pressed={userLiked}
+                  disabled={isLiking}
+                  onClick={() => {
+                    void toggleLike();
+                  }}
+                  title={userLiked ? 'Remove 7Anime like' : 'Like on 7Anime'}
                 >
-                  <ThumbsUp size={14} fill={vote === 'up' ? 'currentColor' : 'none'} />
-                  <span>{likesCount}</span>
-                </button>
-                <span className="ytw-ab-vote__sep" aria-hidden="true" />
-                <button
-                  type="button"
-                  aria-pressed={vote === 'down'}
-                  onClick={() => setVote((v) => (v === 'down' ? null : 'down'))}
-                  title="Dislike"
-                >
-                  <ThumbsDown size={14} fill={vote === 'down' ? 'currentColor' : 'none'} />
-                  <span>{dislikesCount}</span>
+                  <ThumbsUp size={14} fill={userLiked ? 'currentColor' : 'none'} />
+                  <span>{likesCount.toLocaleString()}</span>
                 </button>
               </div>
 
@@ -246,6 +239,25 @@ export const WatchAnimeMeta: React.FC<WatchAnimeMetaProps> = ({ anime, watchOrde
         <div className="ytw-ab-tile">
           <span className="ytw-ab-tile__label">Rating</span>
           <span className="ytw-ab-tile__val">{anime.rating || 'PG-13 (Teens)'}</span>
+        </div>
+
+        <div className="ytw-ab-tile">
+          <span className="ytw-ab-tile__label">AniList Favourites</span>
+          <span className="ytw-ab-tile__val">
+            {anilistFavs !== null ? anilistFavs.toLocaleString() : '—'}
+          </span>
+        </div>
+
+        <div className="ytw-ab-tile">
+          <span className="ytw-ab-tile__label">MAL Favourites</span>
+          <span className="ytw-ab-tile__val">
+            {malFavs !== null ? malFavs.toLocaleString() : '—'}
+          </span>
+        </div>
+
+        <div className="ytw-ab-tile">
+          <span className="ytw-ab-tile__label">7Anime Likes</span>
+          <span className="ytw-ab-tile__val">{likesCount.toLocaleString()}</span>
         </div>
       </section>
 

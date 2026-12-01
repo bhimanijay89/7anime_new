@@ -33,6 +33,7 @@ export interface MalAnimeDetails {
   mean?: number; // Score e.g. 8.71
   rank?: number;
   popularity?: number;
+  numFavorites?: number;
   numEpisodes?: number;
   status?: string; // 'finished_airing' | 'currently_airing' | 'not_yet_aired'
   genres?: MalGenre[];
@@ -62,6 +63,7 @@ const MAL_FIELDS = [
   'mean',
   'rank',
   'popularity',
+  'num_favorites',
   'num_episodes',
   'status',
   'genres',
@@ -166,6 +168,37 @@ export class MalProvider {
   }
 
   /**
+   * Fetches official MyAnimeList `num_favorites` count via API v2 without storing in SQL.
+   * Note: Official MAL API v2 does NOT provide anime review endpoints.
+   */
+  public static async getAnimeFavoritesCount(malId: number): Promise<number | null> {
+    if (!Number.isInteger(malId) || malId <= 0 || !this.isConfigured()) {
+      return null;
+    }
+
+    const existing = await this.getAnimeById(malId);
+    if (existing && typeof existing.numFavorites === 'number') {
+      return existing.numFavorites;
+    }
+
+    return malBreaker.execute(
+      async () => {
+        try {
+          const url = `${MAL_API_BASE}/anime/${malId}?fields=id,num_favorites`;
+          const res = await HttpClient.get<{ id?: number; num_favorites?: number }>(url, {
+            headers: { 'X-MAL-CLIENT-ID': config.malClientId! },
+            timeoutMs: 6000,
+          });
+          return typeof res?.num_favorites === 'number' ? res.num_favorites : null;
+        } catch {
+          return null;
+        }
+      },
+      async () => null
+    );
+  }
+
+  /**
    * Searches anime on official MyAnimeList API v2.
    */
   public static async searchAnime(query: string, limit: number = 10): Promise<MalAnimeDetails[]> {
@@ -226,6 +259,7 @@ export class MalProvider {
       mean: raw.mean,
       rank: raw.rank,
       popularity: raw.popularity,
+      numFavorites: typeof raw.num_favorites === 'number' ? raw.num_favorites : undefined,
       numEpisodes: raw.num_episodes || undefined,
       status: raw.status,
       genres: (raw.genres || []).map((g: any) => ({ id: g.id, name: g.name })),

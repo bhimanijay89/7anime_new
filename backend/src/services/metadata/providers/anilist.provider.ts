@@ -1,7 +1,11 @@
 import { HttpClient } from '../../../utils/httpClient.js';
 import { redisCache, SEVEN_DAYS_SECONDS } from '../../cache/redis-cache.service.js';
 import { anilistBreaker } from '../resolver/circuit-breaker.service.js';
-import { AiringScheduleItem, RecentAiredEpisodeItem } from '@7anime/shared';
+import {
+  AiringScheduleItem,
+  ExternalReviewItem,
+  RecentAiredEpisodeItem,
+} from '@7anime/shared';
 
 export interface AniListTitle {
   romaji?: string;
@@ -87,6 +91,7 @@ export interface AniListMedia {
   averageScore?: number;
   meanScore?: number;
   popularity?: number;
+  favourites?: number;
   isAdult?: boolean;
   genres: string[];
   tags: AniListTag[];
@@ -151,6 +156,7 @@ const MEDIA_FRAGMENT = `
   averageScore
   meanScore
   popularity
+  favourites
   isAdult
   genres
   tags {
@@ -264,6 +270,170 @@ export class AniListProvider {
       async (err) => {
         console.warn(`[AniListProvider] Circuit breaker failover for anime ${anilistId}:`, err?.message);
         return null;
+      }
+    );
+  }
+
+  /**
+   * Fetches public written reviews and favourite count for an anime via official AniList GraphQL.
+   */
+  public static async getAnimeReviews(
+    anilistId: number,
+    page: number = 1,
+    perPage: number = 25
+  ): Promise<{
+    available: boolean;
+    malId: number | null;
+    favourites: number | null;
+    reviews: ExternalReviewItem[];
+    total: number;
+    error?: string;
+  }> {
+    if (!Number.isInteger(anilistId) || anilistId <= 0) {
+      return { available: false, malId: null, favourites: null, reviews: [], total: 0, error: 'Invalid AniList ID' };
+    }
+
+    const safePage = Math.max(1, Math.min(20, Math.floor(page)));
+    const safePerPage = Math.max(1, Math.min(50, Math.floor(perPage)));
+
+    const query = `
+      query GetAnimeReviews($id: Int, $page: Int, $perPage: Int) {
+        Media(id: $id, type: ANIME) {
+          id
+          idMal
+          favourites
+          reviews(page: $page, perPage: $perPage, sort: [RATING_DESC]) {
+            pageInfo {
+              total
+              perPage
+              currentPage
+              lastPage
+              hasNextPage
+            }
+            nodes {
+              id
+              summary
+              body
+              score
+              rating
+              ratingAmount
+              private
+              siteUrl
+              createdAt
+              user {
+                id
+                name
+                avatar {
+                  medium
+                }
+              }
+            }
+          }
+        }
+      }
+    `;
+
+    return anilistBreaker.execute(
+      async () => {
+        const response = await HttpClient.post<{
+          data?: {
+            Media?: {
+              id: number;
+              idMal?: number | null;
+              favourites?: number | null;
+              reviews?: {
+                pageInfo?: { total?: number };
+                nodes?: Array<{
+                  id: number;
+                  summary?: string | null;
+                  body?: string | null;
+                  score?: number | null;
+                  rating?: number | null;
+                  ratingAmount?: number | null;
+                  private?: boolean | null;
+                  siteUrl?: string | null;
+                  createdAt?: number | null;
+                  user?: {
+                    id?: number;
+                    name?: string | null;
+                    avatar?: { medium?: string | null } | null;
+                  } | null;
+                }>;
+              };
+            };
+          };
+          errors?: Array<{ message?: string }>;
+        }>(
+          ANILIST_GRAPHQL_URL,
+          {
+            query,
+            variables: { id: anilistId, page: safePage, perPage: safePerPage },
+          },
+          { timeoutMs: 9000 }
+        );
+
+        if (response.errors && response.errors.length > 0) {
+          return {
+            available: false,
+            malId: null,
+            favourites: null,
+            reviews: [],
+            total: 0,
+            error: response.errors[0]?.message || 'AniList GraphQL error',
+          };
+        }
+
+        const media = response.data?.Media;
+        if (!media) {
+          return { available: false, malId: null, favourites: null, reviews: [], total: 0, error: 'Media not found on AniList' };
+        }
+
+        const nodes = media.reviews?.nodes || [];
+        const reviews: ExternalReviewItem[] = [];
+        for (const node of nodes) {
+          if (node.private) continue;
+          const bodyText = typeof node.body === 'string' ? node.body.trim() : '';
+          if (!bodyText) continue;
+
+          const createdIso =
+            typeof node.createdAt === 'number' && Number.isFinite(node.createdAt)
+              ? new Date(node.createdAt * 1000).toISOString()
+              : null;
+
+          reviews.push({
+            id: `anilist-${node.id}`,
+            externalReviewId: node.id,
+            source: 'anilist',
+            author: node.user?.name?.trim() || 'AniList Member',
+            authorAvatar: node.user?.avatar?.medium ?? null,
+            summary: node.summary?.trim() || null,
+            body: bodyText,
+            score: typeof node.score === 'number' && Number.isFinite(node.score) ? node.score : null,
+            rating: typeof node.rating === 'number' ? node.rating : undefined,
+            ratingAmount: typeof node.ratingAmount === 'number' ? node.ratingAmount : undefined,
+            createdAt: createdIso,
+            reviewUrl: node.siteUrl?.trim() || `https://anilist.co/review/${node.id}`,
+          });
+        }
+
+        return {
+          available: true,
+          malId: typeof media.idMal === 'number' ? media.idMal : null,
+          favourites: typeof media.favourites === 'number' ? media.favourites : null,
+          reviews,
+          total: typeof media.reviews?.pageInfo?.total === 'number' ? media.reviews.pageInfo.total : reviews.length,
+        };
+      },
+      async (err) => {
+        console.warn(`[AniListProvider] Failed fetching reviews for anime ${anilistId}:`, err?.message);
+        return {
+          available: false,
+          malId: null,
+          favourites: null,
+          reviews: [],
+          total: 0,
+          error: err?.message || 'AniList temporarily unavailable',
+        };
       }
     );
   }

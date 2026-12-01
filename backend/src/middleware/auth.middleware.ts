@@ -4,6 +4,7 @@ import { supabaseService } from '../services/supabase/supabase.service.js';
 
 export interface AuthenticatedRequest extends Request {
   user?: User;
+  accessToken?: string;
 }
 
 export function extractCookie(req: Request, name: string): string | null {
@@ -48,6 +49,7 @@ export async function requireAuth(req: AuthenticatedRequest, res: Response, next
   }
 
   req.user = user;
+  req.accessToken = token;
   next();
 }
 
@@ -61,6 +63,7 @@ export async function optionalAuth(req: AuthenticatedRequest, res: Response, nex
     const user = await supabaseService.verifyUserToken(token);
     if (user) {
       req.user = user;
+      req.accessToken = token;
     }
   }
 

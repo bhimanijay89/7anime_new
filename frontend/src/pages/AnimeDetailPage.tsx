@@ -12,6 +12,7 @@ import {
   EyeOff,
   Film,
   Grid,
+  Heart,
   List,
   MessageSquare,
   Mic,
@@ -34,14 +35,15 @@ import { filterEpisodeList } from '@/src/utils/catalogFilter';
 import { AnimeCard } from '@/src/components/AnimeCard';
 import { LibraryStatusTrigger } from '@/src/components/LibraryStatusTrigger';
 import { AniListMark, MyAnimeListMark } from '@/src/components/TrackerMarks';
-import { AvatarBadge } from '@/src/components/BrandMark';
+import { ExternalReviewsSectionContent } from '@/src/components/ExternalReviewsSectionContent';
 import { CinematicTrailerBackground } from '@/src/components/CinematicTrailerBackground';
+import { useAnimeCommunity } from '@/src/hooks/useAnimeCommunity';
 import { apiClient } from '@/src/services/apiClient';
 import { ArtworkResolver, ComprehensiveArtwork } from '@/src/services/artworkResolver';
 import { AniListService } from '@/src/services/anilist';
 import { EpisodeThumbnail } from '@/src/components/EpisodeThumbnail';
 import { ErrorState } from '@/src/components/Skeletons';
-import type { AnimeTitle, CommentItem, EpisodeItem, EpisodeKind } from '@/src/types/anime';
+import type { AnimeTitle, EpisodeItem, EpisodeKind } from '@/src/types/anime';
 
 type DetailTab = 'episodes' | 'related' | 'similar' | 'comments' | 'downloads';
 
@@ -74,7 +76,7 @@ function extractAniListId(rawParam?: string): number | null {
 export const AnimeDetailPage: React.FC = () => {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
-  const { t, contentPrefs, playerPrefs, setPlayerPrefs, library, toggleLikeAnime, showToast } = useApp();
+  const { t, contentPrefs, playerPrefs, setPlayerPrefs, showToast } = useApp();
 
   // Live resolved metadata state
   const [anime, setAnime] = useState<AnimeTitle | null>(null);
@@ -194,6 +196,7 @@ export const AnimeDetailPage: React.FC = () => {
           subCount: verifiedSubCount,
           dubCount: 0,
           synopsis: backendData!.description || '',
+          malId: backendData!.externalIds?.malId ?? null,
           anilistId: targetId,
         };
       }
@@ -340,39 +343,17 @@ export const AnimeDetailPage: React.FC = () => {
     return () => window.clearTimeout(timer);
   }, [epSearch]);
   const [showAllTags, setShowAllTags] = useState(false);
-  const [comments, setComments] = useState<CommentItem[]>(() => [
-    {
-      id: 'comm-1',
-      username: 'AoiYukari',
-      avatar: null,
-      avatarColor: '#ec4899',
-      isVip: true,
-      timeAgo: '2h ago',
-      episode: 1,
-      body: 'The visual direction and sound design in this episode are phenomenal! One of the best adaptations this year.',
-      mediaUrl: null,
-      animeTitle: 'Anime',
-      routeId: 'anime',
-      poster: '',
-      likes: 42,
-    },
-    {
-      id: 'comm-2',
-      username: 'KageSenshi',
-      avatar: null,
-      avatarColor: '#6366f1',
-      isVip: false,
-      timeAgo: '5h ago',
-      episode: 1,
-      body: 'Can we talk about the animation in the second half? Studio went all out on the keyframes.',
-      mediaUrl: null,
-      animeTitle: 'Anime',
-      routeId: 'anime',
-      poster: '',
-      likes: 27,
-    },
-  ]);
-  const [commentDraft, setCommentDraft] = useState('');
+
+  const {
+    community,
+    loading: communityLoading,
+    error: communityError,
+    liking: isLiking,
+    toggleLike,
+  } = useAnimeCommunity(
+    anime?.anilistId ?? anime?.id ?? null,
+    anime?.malId ?? resolvedAnime?.externalIds?.malId ?? null
+  );
 
   useEffect(() => {
     setEpLimit(60);
@@ -437,11 +418,14 @@ export const AnimeDetailPage: React.FC = () => {
   const similarTitles = liveRecommendations;
   const relatedTitles = liveRelations;
   const displayTitle = anime ? getDisplayTitle(anime, contentPrefs.titleLanguage === 'original') : '';
-  const isLiked = anime ? library.likedIds.includes(anime.routeId) : false;
+  const isLiked = community?.likes.userLiked ?? false;
+  const realLikeCount = community?.likes.likeCount ?? 0;
+  const anilistFavCount = community?.favourites.anilistFavourites ?? null;
+  const malFavCount = community?.favourites.malFavourites ?? null;
   const isOngoing = anime ? (anime.status.toLowerCase().includes('releas') || anime.status.toLowerCase().includes('air')) : false;
-  const estimatedViews = resolvedAnime?.popularity
+  const realPopularity = resolvedAnime?.popularity
     ? resolvedAnime.popularity.toLocaleString()
-    : (anime ? (anime.id * 1420).toLocaleString() : '0');
+    : '—';
 
   const kindColor = (kind: EpisodeItem['kind']) => {
     if (kind === 'canon') return '#4ade80';
@@ -598,10 +582,28 @@ export const AnimeDetailPage: React.FC = () => {
                 </div>
               )}
               <div>
-                <div className="detail-sidebar-row__label">Views</div>
+                <div className="detail-sidebar-row__label">Popularity</div>
                 <div className="detail-sidebar-row__val" style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
                   <Eye size={13} style={{ opacity: 0.7 }} />
-                  <span>{estimatedViews}</span>
+                  <span>{realPopularity}</span>
+                </div>
+              </div>
+              <div>
+                <div className="detail-sidebar-row__label">AniList Favourites</div>
+                <div className="detail-sidebar-row__val" data-testid="anilist-favourites">
+                  {anilistFavCount !== null ? anilistFavCount.toLocaleString() : '—'}
+                </div>
+              </div>
+              <div>
+                <div className="detail-sidebar-row__label">MyAnimeList Favourites</div>
+                <div className="detail-sidebar-row__val" data-testid="mal-favourites">
+                  {malFavCount !== null ? malFavCount.toLocaleString() : '—'}
+                </div>
+              </div>
+              <div>
+                <div className="detail-sidebar-row__label">7Anime Likes</div>
+                <div className="detail-sidebar-row__val" data-testid="native-likes">
+                  {realLikeCount.toLocaleString()}
                 </div>
               </div>
               <div>
@@ -851,16 +853,18 @@ export const AnimeDetailPage: React.FC = () => {
 
               <button
                 type="button"
-                className="detail-action-circle"
+                className="watch-pill"
                 aria-pressed={isLiked}
-                aria-label="Add to Liked"
-                title="Favorite / Like"
+                aria-label={isLiked ? 'Unlike this anime' : 'Like this anime'}
+                title={isLiked ? 'Remove like' : 'Like anime'}
+                disabled={isLiking}
                 onClick={() => {
-                  toggleLikeAnime(anime.routeId);
-                  showToast(isLiked ? 'Removed like' : 'Added to Liked');
+                  void toggleLike();
                 }}
+                style={{ height: 44, padding: '0 14px', gap: 6 }}
               >
-                <Star size={17} fill={isLiked ? 'currentColor' : 'none'} />
+                <Heart size={16} fill={isLiked ? 'currentColor' : 'none'} />
+                <span>{realLikeCount.toLocaleString()}</span>
               </button>
             </div>
 
@@ -871,7 +875,7 @@ export const AnimeDetailPage: React.FC = () => {
                   { id: 'episodes', label: t('detail.episodes'), count: allEpisodes.length, icon: <List size={14} /> },
                   { id: 'related', label: t('detail.related'), count: relatedTitles.length, icon: <Film size={14} /> },
                   { id: 'similar', label: t('detail.moreLikeThis'), icon: <Sparkles size={14} /> },
-                  { id: 'comments', label: t('detail.comments'), count: comments.length || undefined, icon: <MessageSquare size={14} /> },
+                  { id: 'comments', label: t('detail.comments'), count: community?.reviews.reviews.length || undefined, icon: <MessageSquare size={14} /> },
                   { id: 'downloads', label: t('detail.downloads'), icon: <Download size={14} /> },
                 ] as { id: DetailTab; label: string; count?: number; icon: React.ReactNode }[]
               ).map((tb) => (
@@ -1369,51 +1373,12 @@ export const AnimeDetailPage: React.FC = () => {
             )}
 
             {activeTab === 'comments' && (
-              <div style={{ marginTop: 18, display: 'flex', flexDirection: 'column', gap: 12 }}>
-                <form
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    if (!commentDraft.trim()) return;
-                    setComments((prev) => [
-                      {
-                        id: `c-${Date.now()}`,
-                        username: 'You',
-                        avatar: null,
-                        timeAgo: 'Just now',
-                        episode: 1,
-                        body: commentDraft.trim(),
-                        animeTitle: anime.title,
-                        routeId: anime.routeId,
-                        poster: anime.poster,
-                      },
-                      ...prev,
-                    ]);
-                    setCommentDraft('');
-                  }}
-                  style={{ display: 'flex', gap: 10 }}
-                >
-                  <input
-                    type="text"
-                    value={commentDraft}
-                    onChange={(e) => setCommentDraft(e.target.value)}
-                    placeholder={`Comment on ${anime.title}...`}
-                    className="ytdlg-field"
-                  />
-                  <button type="submit" className="watch-pill" aria-pressed="true" style={{ height: 40, padding: '0 18px' }}>
-                    Post
-                  </button>
-                </form>
-
-                {comments.map((c) => (
-                  <div key={c.id} className="settings-card" style={{ padding: 14 }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 6 }}>
-                      <AvatarBadge username={c.username} avatar={c.avatar} size={24} />
-                      <strong style={{ fontSize: 13 }}>{c.username}</strong>
-                      <span style={{ fontSize: 11.5, color: 'rgb(var(--c-text2))' }}>{c.timeAgo}</span>
-                    </div>
-                    <p style={{ margin: 0, fontSize: 13.5 }}>{c.body}</p>
-                  </div>
-                ))}
+              <div style={{ marginTop: 18 }}>
+                <ExternalReviewsSectionContent
+                  reviewsData={community?.reviews}
+                  loading={communityLoading}
+                  error={communityError}
+                />
               </div>
             )}
 

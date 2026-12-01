@@ -31,7 +31,7 @@ import {
 } from '@/src/services/player/ambientSettings';
 import { discordPresenceService } from '@/src/services/discordPresenceService';
 import type { AuthProvider, UserProfile, WatchStatus } from '@/src/types/user';
-import type { ChatMessage, ForumCategory, ForumThread, WatchRoom } from '@/src/types/community';
+import type { ForumCategory, ForumThread, WatchRoom } from '@/src/types/community';
 import {
   computeWatchTimeMinutes,
   createFolder,
@@ -222,8 +222,6 @@ interface AppContextValue {
   clearRecentSearches: () => void;
 
   // Social
-  chatMessages: ChatMessage[];
-  sendChatMessage: (body: string) => void;
   threads: ForumThread[];
   createThread: (title: string, category: ForumCategory, body: string) => ForumThread;
   replyToThread: (threadId: string, body: string) => void;
@@ -233,8 +231,6 @@ interface AppContextValue {
   // Overlays & UI state
   searchOpen: boolean;
   setSearchOpen: (v: boolean) => void;
-  chatOpen: boolean;
-  setChatOpen: (v: boolean) => void;
   authOpen: boolean;
   setAuthOpen: (v: boolean) => void;
   reportOpen: boolean;
@@ -385,15 +381,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   });
 
-  const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
   const [threads, setThreads] = useState<ForumThread[]>(INITIAL_COMMUNITY_THREADS);
   const [watchRooms, setWatchRooms] = useState<WatchRoom[]>(INITIAL_WATCH_ROOMS);
 
   // Overlays
   const [searchOpen, setSearchOpen] = useState(false);
-  const [chatOpen, setChatOpen] = useState(false);
 
-  // Dynamically hydrate initial chat history & extracted non-English locales only when needed
+  // Dynamically hydrate extracted non-English locales only when needed
   const [, setLocaleBundleRev] = useState(0);
   useEffect(() => {
     let active = true;
@@ -407,16 +401,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     };
   }, [locale]);
 
-  const chatHydratedRef = useRef(false);
-  useEffect(() => {
-    if (!chatOpen || chatHydratedRef.current) return;
-    chatHydratedRef.current = true;
-    import('@/src/data/catalogService')
-      .then((mod) => {
-        setChatMessages((prev) => (prev.length > 0 ? prev : mod.INITIAL_CHAT_MESSAGES));
-      })
-      .catch(() => {});
-  }, [chatOpen]);
   const [authOpen, setAuthOpen] = useState(false);
   const [reportOpen, setReportOpen] = useState(false);
   const [requestAnimeOpen, setRequestAnimeOpen] = useState(false);
@@ -1058,26 +1042,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setRecentSearches([]);
   }, []);
 
-  const sendChatMessage = useCallback(
-    (body: string) => {
-      const trimmed = body.trim();
-      if (!trimmed) return;
-      const now = new Date();
-      const hh = String(now.getHours()).padStart(2, '0');
-      const mm = String(now.getMinutes()).padStart(2, '0');
-      const msg: ChatMessage = {
-        id: `msg-${Date.now()}`,
-        username: user?.username ?? 'Guest',
-        level: user?.level ?? 1,
-        isVip: user?.isVip ?? false,
-        time: `${hh}:${mm}`,
-        body: trimmed,
-      };
-      setChatMessages((prev) => [...prev, msg]);
-    },
-    [user]
-  );
-
   const createThread = useCallback(
     (title: string, category: ForumCategory, body: string) => {
       const thread: ForumThread = {
@@ -1220,8 +1184,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       recentSearches,
       addRecentSearch,
       clearRecentSearches,
-      chatMessages,
-      sendChatMessage,
       threads,
       createThread,
       replyToThread,
@@ -1229,8 +1191,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       createWatchRoom,
       searchOpen,
       setSearchOpen,
-      chatOpen,
-      setChatOpen,
       authOpen,
       setAuthOpen,
       reportOpen,
@@ -1282,15 +1242,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       recentSearches,
       addRecentSearch,
       clearRecentSearches,
-      chatMessages,
-      sendChatMessage,
       threads,
       createThread,
       replyToThread,
       watchRooms,
       createWatchRoom,
       searchOpen,
-      chatOpen,
       authOpen,
       reportOpen,
       requestAnimeOpen,

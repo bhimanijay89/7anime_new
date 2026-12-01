@@ -8,6 +8,9 @@ import { EpisodeResolverService } from '../services/metadata/resolver/episode-re
 import { anilistBreaker, malBreaker, tmdbBreaker } from '../services/metadata/resolver/circuit-breaker.service.js';
 import { redisCache } from '../services/cache/redis-cache.service.js';
 import { episodeSyncService } from '../services/sync/episode-sync.service.js';
+import { communityService } from '../services/community/community.service.js';
+import { supabaseService } from '../services/supabase/supabase.service.js';
+import type { AuthenticatedRequest } from '../middleware/auth.middleware.js';
 import { AnimeSearchResult, RecentAiredEpisodeItem } from '@7anime/shared';
 
 export class AnimeController {
@@ -545,5 +548,153 @@ export class AnimeController {
         error: 'Failed to retrieve anime details.',
       });
     }
+  }
+
+  private static parsePositiveIdParam(rawParam: string | string[] | undefined): number | null {
+    const raw = Array.isArray(rawParam) ? rawParam[0] : rawParam;
+    if (!raw || !/^\d+$/.test(raw.trim())) return null;
+    const parsed = Number.parseInt(raw.trim(), 10);
+    return Number.isInteger(parsed) && parsed > 0 ? parsed : null;
+  }
+
+  /**
+   * GET /api/anime/:anilistId/community?malId=
+   * Returns independent external platform favourite counts, real 7Anime likes, and external text reviews.
+   */
+  public static async getCommunity(req: AuthenticatedRequest, res: Response): Promise<void> {
+    res.setHeader('Cache-Control', 'no-store');
+    const anilistId = AnimeController.parsePositiveIdParam(req.params.anilistId);
+    if (!anilistId) {
+      res.status(400).json({ success: false, error: 'Valid numeric anime ID is required.' });
+      return;
+    }
+
+    const rawMalId = typeof req.query.malId === 'string' && /^\d+$/.test(req.query.malId.trim())
+      ? Number.parseInt(req.query.malId.trim(), 10)
+      : null;
+
+    try {
+      const community = await communityService.getAnimeCommunity(anilistId, {
+        malId: rawMalId,
+        userId: req.user?.id,
+        accessToken: req.accessToken,
+      });
+      res.json({ success: true, data: community });
+    } catch (err) {
+      console.error('[AnimeController.getCommunity] Error:', err);
+      res.status(500).json({ success: false, error: 'Failed to load anime community data.' });
+    }
+  }
+
+  /**
+   * GET /api/anime/:anilistId/reviews?malId=&page=&perPage=
+   */
+  public static async getReviews(req: Request, res: Response): Promise<void> {
+    const anilistId = AnimeController.parsePositiveIdParam(req.params.anilistId);
+    if (!anilistId) {
+      res.status(400).json({ success: false, error: 'Valid numeric anime ID is required.' });
+      return;
+    }
+
+    const page = typeof req.query.page === 'string' ? Number.parseInt(req.query.page, 10) || 1 : 1;
+    const perPage = typeof req.query.perPage === 'string' ? Number.parseInt(req.query.perPage, 10) || 20 : 20;
+    const rawMalId = typeof req.query.malId === 'string' && /^\d+$/.test(req.query.malId.trim())
+      ? Number.parseInt(req.query.malId.trim(), 10)
+      : null;
+
+    try {
+      const data = await communityService.getExternalReviews(anilistId, {
+        malId: rawMalId,
+        page,
+        perPage,
+      });
+      res.json({ success: true, data });
+    } catch (err) {
+      console.error('[AnimeController.getReviews] Error:', err);
+      res.status(500).json({ success: false, error: 'Failed to load external reviews.' });
+    }
+  }
+
+  /**
+   * GET /api/anime/:anilistId/likes
+   */
+  public static async getLikes(req: AuthenticatedRequest, res: Response): Promise<void> {
+    res.setHeader('Cache-Control', 'no-store');
+    const anilistId = AnimeController.parsePositiveIdParam(req.params.anilistId);
+    if (!anilistId) {
+      res.status(400).json({ success: false, error: 'Valid numeric anime ID is required.' });
+      return;
+    }
+
+    try {
+      const likes = await supabaseService.getAnimeLikesState(anilistId, req.user?.id, req.accessToken);
+      res.json({
+        success: true,
+        data: {
+          animeId: likes.animeId,
+          likeCount: likes.likeCount,
+          userLiked: likes.userLiked,
+        },
+      });
+    } catch (err) {
+      console.error('[AnimeController.getLikes] Error:', err);
+      res.status(500).json({ success: false, error: 'Failed to fetch anime likes.' });
+    }
+  }
+
+  /**
+   * POST /api/anime/:anilistId/like
+   */
+  public static async likeAnime(req: AuthenticatedRequest, res: Response): Promise<void> {
+    res.setHeader('Cache-Control', 'no-store');
+    if (!req.user) {
+      res.status(401).json({ success: false, error: 'Authentication required to like an anime.' });
+      return;
+    }
+
+    const anilistId = AnimeController.parsePositiveIdParam(req.params.anilistId);
+    if (!anilistId) {
+      res.status(400).json({ success: false, error: 'Valid numeric anime ID is required.' });
+      return;
+    }
+
+    const result = await supabaseService.likeAnime(anilistId, req.user.id, req.accessToken);
+    if (!result.success || !result.state) {
+      res.status(result.statusCode || 500).json({
+        success: false,
+        error: result.error || 'Failed to save anime like.',
+      });
+      return;
+    }
+
+    res.json({ success: true, data: result.state });
+  }
+
+  /**
+   * DELETE /api/anime/:anilistId/like
+   */
+  public static async unlikeAnime(req: AuthenticatedRequest, res: Response): Promise<void> {
+    res.setHeader('Cache-Control', 'no-store');
+    if (!req.user) {
+      res.status(401).json({ success: false, error: 'Authentication required to unlike an anime.' });
+      return;
+    }
+
+    const anilistId = AnimeController.parsePositiveIdParam(req.params.anilistId);
+    if (!anilistId) {
+      res.status(400).json({ success: false, error: 'Valid numeric anime ID is required.' });
+      return;
+    }
+
+    const result = await supabaseService.unlikeAnime(anilistId, req.user.id, req.accessToken);
+    if (!result.success || !result.state) {
+      res.status(result.statusCode || 500).json({
+        success: false,
+        error: result.error || 'Failed to remove anime like.',
+      });
+      return;
+    }
+
+    res.json({ success: true, data: result.state });
   }
 }

@@ -13,7 +13,6 @@ import type {
   MangaTitle,
 } from '@/src/types/anime';
 import type {
-  ChatMessage,
   ForumThread,
   LeaderboardEntry,
   WatchRoom,
@@ -187,8 +186,6 @@ export const FACETS = facetsRaw as FacetsData;
 
 const rawSocial = socialRaw as {
   leaderboard: Record<string, unknown>[];
-  chatMessages: Record<string, unknown>[];
-  pinnedChat: Record<string, unknown>[];
 };
 
 export const LEADERBOARD_ENTRIES: LeaderboardEntry[] = (rawSocial.leaderboard ?? []).map((item) => ({
@@ -202,33 +199,6 @@ export const LEADERBOARD_ENTRIES: LeaderboardEntry[] = (rawSocial.leaderboard ??
   nameColor: typeof item.nameGlow === 'string' ? item.nameGlow : undefined,
   frame: typeof item.avatarDecoration === 'string' ? item.avatarDecoration : undefined,
 }));
-
-function normalizeChatMessage(raw: Record<string, unknown>): ChatMessage {
-  const u = (raw.user as Record<string, unknown> | undefined) ?? {};
-  const rep = raw.replyTo as Record<string, unknown> | null | undefined;
-  return {
-    id: (raw.id as string | number) ?? Math.random().toString(36),
-    username: String(raw.username ?? u.username ?? u.name ?? 'Member'),
-    avatar: resolveLocalAsset((raw.avatar as string | null) ?? (u.avatarUrl as string | null)),
-    avatarColor: typeof u.avatarColor === 'string' ? u.avatarColor : '#4c4f69',
-    level: Number(raw.level ?? u.level ?? 1),
-    isVip: Boolean(raw.isVip ?? u.isVip),
-    isAdmin: Boolean(raw.isAdmin ?? u.isAdmin),
-    time: String(raw.time ?? formatRelativeTime(raw.createdAt as number | undefined)),
-    body: String(raw.body ?? ''),
-    mediaUrl: resolveLocalAsset((raw.mediaUrl as string | null) ?? (raw.imageUrl as string | null)),
-    replyTo: rep
-      ? {
-          username: String(rep.username ?? rep.name ?? ''),
-          body: String(rep.snippet ?? rep.body ?? ''),
-        }
-      : null,
-  };
-}
-
-export const INITIAL_CHAT_MESSAGES: ChatMessage[] = (rawSocial.chatMessages ?? []).map(normalizeChatMessage);
-
-export const PINNED_CHAT: ChatMessage[] = (rawSocial.pinnedChat ?? []).map(normalizeChatMessage);
 
 export const STILLS_POOL: string[] = Array.from(
   new Set([

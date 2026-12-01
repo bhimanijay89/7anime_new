@@ -1,0 +1,217 @@
+import { useCallback, useEffect, useState } from 'react';
+import type { AnimeCommunityResponse, AnimeLikeState } from '@7anime/shared';
+import { apiClient } from '@/src/services/apiClient';
+import { useApp } from '@/src/context/AppContext';
+
+interface SharedCommunityEntry {
+  data: AnimeCommunityResponse | null;
+  loading: boolean;
+  error: string | null;
+  liking: boolean;
+  fetchedAt: number;
+  listeners: Set<() => void>;
+}
+
+const COMMUNITY_STORE_MAX = 80;
+const COMMUNITY_FRESH_MS = 60_000;
+const communityStore = new Map<string, SharedCommunityEntry>();
+const inFlightRequests = new Map<string, Promise<void>>();
+
+function getStoreKey(animeId: number, userKey: string): string {
+  return `${animeId}::${userKey}`;
+}
+
+function getOrCreateEntry(key: string): SharedCommunityEntry {
+  let entry = communityStore.get(key);
+  if (entry) return entry;
+  if (communityStore.size >= COMMUNITY_STORE_MAX) {
+    const oldest = communityStore.keys().next().value;
+    if (oldest !== undefined) communityStore.delete(oldest);
+  }
+  entry = {
+    data: null,
+    loading: false,
+    error: null,
+    liking: false,
+    fetchedAt: 0,
+    listeners: new Set(),
+  };
+  communityStore.set(key, entry);
+  return entry;
+}
+
+function notifyEntry(entry: SharedCommunityEntry) {
+  for (const listener of entry.listeners) {
+    listener();
+  }
+}
+
+export function resetCommunityStoreForTests(): void {
+  communityStore.clear();
+  inFlightRequests.clear();
+}
+
+/**
+ * Shared hook that loads real external favourites (AniList / MAL),
+ * external text reviews, and real database-backed 7Anime likes for an anime.
+ * Deduplicates concurrent callers (e.g. WatchAnimeMeta + WatchCommentsSection)
+ * and performs optimistic like toggles with rollback on backend failure.
+ */
+export function useAnimeCommunity(
+  anilistIdInput: string | number | null | undefined,
+  malIdInput?: number | null
+) {
+  const { user, setAuthOpen, showToast } = useApp();
+  const parsedId = Number(anilistIdInput);
+  const animeId = Number.isInteger(parsedId) && parsedId > 0 ? parsedId : 0;
+  const userKey = user?.id && apiClient.isAuthenticated() ? user.id : 'anon';
+  const storeKey = animeId > 0 ? getStoreKey(animeId, userKey) : '';
+
+  const [, setTick] = useState(0);
+
+  const loadCommunity = useCallback(
+    async (force = false) => {
+      if (!storeKey || animeId <= 0) return;
+      const entry = getOrCreateEntry(storeKey);
+      if (!force && entry.data && Date.now() - entry.fetchedAt < COMMUNITY_FRESH_MS) {
+        return;
+      }
+
+      const existing = inFlightRequests.get(storeKey);
+      if (existing) {
+        await existing;
+        return;
+      }
+
+      entry.loading = true;
+      entry.error = null;
+      notifyEntry(entry);
+
+      const reqPromise = (async () => {
+        try {
+          const data = await apiClient.getAnimeCommunity(animeId, malIdInput);
+          entry.data = data;
+          entry.fetchedAt = Date.now();
+          if (!data) {
+            entry.error = 'Community data temporarily unavailable.';
+          }
+        } catch (err) {
+          entry.error = err instanceof Error ? err.message : 'Failed to load community data.';
+        } finally {
+          entry.loading = false;
+          inFlightRequests.delete(storeKey);
+          notifyEntry(entry);
+        }
+      })();
+
+      inFlightRequests.set(storeKey, reqPromise);
+      await reqPromise;
+    },
+    [animeId, malIdInput, storeKey]
+  );
+
+  useEffect(() => {
+    if (!storeKey) return;
+    const entry = getOrCreateEntry(storeKey);
+    const listener = () => setTick((t) => t + 1);
+    entry.listeners.add(listener);
+    void loadCommunity(false);
+
+    return () => {
+      entry.listeners.delete(listener);
+    };
+  }, [storeKey, loadCommunity]);
+
+  const entry = storeKey ? communityStore.get(storeKey) : undefined;
+  const community = entry?.data ?? null;
+  const loading = Boolean(entry?.loading && !community);
+  const error = entry?.error ?? null;
+  const liking = Boolean(entry?.liking);
+
+  const toggleLike = useCallback(async () => {
+    if (!storeKey || animeId <= 0) return;
+
+    if (!user || !apiClient.isAuthenticated()) {
+      setAuthOpen(true);
+      showToast('Please sign in with Google or Discord to like anime.');
+      return;
+    }
+
+    const currentEntry = getOrCreateEntry(storeKey);
+    if (currentEntry.liking) return;
+
+    const prevLikes: AnimeLikeState = currentEntry.data?.likes ?? {
+      animeId,
+      likeCount: 0,
+      userLiked: false,
+    };
+
+    const nextLiked = !prevLikes.userLiked;
+    const optimisticLikes: AnimeLikeState = {
+      animeId,
+      likeCount: Math.max(0, prevLikes.likeCount + (nextLiked ? 1 : -1)),
+      userLiked: nextLiked,
+    };
+
+    currentEntry.liking = true;
+    if (currentEntry.data) {
+      currentEntry.data = {
+        ...currentEntry.data,
+        likes: optimisticLikes,
+      };
+    } else {
+      currentEntry.data = {
+        animeId,
+        malId: malIdInput ?? null,
+        favourites: { anilistFavourites: null, malFavourites: null },
+        likes: optimisticLikes,
+        reviews: {
+          animeId,
+          malId: malIdInput ?? null,
+          reviews: [],
+          totalCount: 0,
+          sources: {
+            anilist: { available: false, count: 0 },
+            myanimelist: { available: false, count: 0 },
+          },
+        },
+      };
+    }
+    notifyEntry(currentEntry);
+
+    try {
+      const serverLikes = nextLiked
+        ? await apiClient.likeAnime(animeId)
+        : await apiClient.unlikeAnime(animeId);
+      if (currentEntry.data) {
+        currentEntry.data = {
+          ...currentEntry.data,
+          likes: serverLikes,
+        };
+      }
+      currentEntry.fetchedAt = Date.now();
+    } catch (err) {
+      if (currentEntry.data) {
+        currentEntry.data = {
+          ...currentEntry.data,
+          likes: prevLikes,
+        };
+      }
+      const message = err instanceof Error ? err.message : 'Unable to update like right now.';
+      showToast(message, 'error');
+    } finally {
+      currentEntry.liking = false;
+      notifyEntry(currentEntry);
+    }
+  }, [animeId, malIdInput, setAuthOpen, showToast, storeKey, user]);
+
+  return {
+    animeId,
+    community,
+    loading,
+    error,
+    liking,
+    toggleLike,
+    refresh: () => loadCommunity(true),
+  };
+}

@@ -209,3 +209,52 @@ export interface WeeklyScheduleResponse {
     items: AiringScheduleItem[];
     total: number;
 }
+export interface ExternalFavouritesResponse {
+    anilistFavourites: number | null;
+    malFavourites: number | null;
+}
+export interface AnimeLikeState {
+    animeId: number;
+    likeCount: number;
+    userLiked: boolean;
+}
+export type ReviewSourcePlatform = 'anilist' | 'myanimelist';
+export interface ExternalReviewItem {
+    id: string;
+    externalReviewId: number | string;
+    source: ReviewSourcePlatform;
+    author: string;
+    authorAvatar?: string | null;
+    summary?: string | null;
+    body: string;
+    score: number | null;
+    rating?: number;
+    ratingAmount?: number;
+    createdAt: string | null;
+    reviewUrl: string | null;
+}
+export interface AnimeReviewsResponse {
+    animeId: number;
+    malId: number | null;
+    reviews: ExternalReviewItem[];
+    totalCount: number;
+    sources: {
+        anilist: {
+            available: boolean;
+            count: number;
+            error?: string;
+        };
+        myanimelist: {
+            available: boolean;
+            count: number;
+            limitation?: string;
+        };
+    };
+}
+export interface AnimeCommunityResponse {
+    animeId: number;
+    malId: number | null;
+    favourites: ExternalFavouritesResponse;
+    likes: AnimeLikeState;
+    reviews: AnimeReviewsResponse;
+}

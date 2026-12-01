@@ -31,7 +31,6 @@ const TermsPage = lazy(() => import('@/src/pages/DocsPages').then((m) => ({ defa
 
 // Lazy-load portaled modals and drawers on first interaction
 const SearchModal = lazy(() => import('@/src/components/SearchModal').then((m) => ({ default: m.SearchModal })));
-const ChatDrawer = lazy(() => import('@/src/components/ChatDrawer').then((m) => ({ default: m.ChatDrawer })));
 const AuthModal = lazy(() => import('@/src/components/Dialogs').then((m) => ({ default: m.AuthModal })));
 const ReportModal = lazy(() => import('@/src/components/Dialogs').then((m) => ({ default: m.ReportModal })));
 const RequestAnimeDialog = lazy(() => import('@/src/components/Dialogs').then((m) => ({ default: m.RequestAnimeDialog })));
@@ -58,9 +57,8 @@ const AnimeOrWatchRoute: React.FC = () => {
 };
 
 const AppLayout: React.FC = () => {
-  const { searchOpen, chatOpen, authOpen, reportOpen, requestAnimeOpen } = useApp();
+  const { searchOpen, authOpen, reportOpen, requestAnimeOpen } = useApp();
   const mountSearch = useMountedOnce(searchOpen);
-  const mountChat = useMountedOnce(chatOpen);
   const mountAuth = useMountedOnce(authOpen);
   const mountReport = useMountedOnce(reportOpen);
   const mountRequest = useMountedOnce(requestAnimeOpen);
@@ -175,7 +173,6 @@ const AppLayout: React.FC = () => {
       {/* Portaled Overlays */}
       <Suspense fallback={null}>
         {mountSearch && <SearchModal />}
-        {mountChat && <ChatDrawer />}
         {mountAuth && <AuthModal />}
         {mountReport && <ReportModal />}
         {mountRequest && <RequestAnimeDialog />}

@@ -139,7 +139,6 @@ const UI_STRINGS_EN: Record<string, string> = {
   // Community, Watch Together, Leaderboard, Settings
   'community.title': 'Community',
   'community.forum': 'Forum',
-  'community.liveChat': 'Live chat',
   'community.newThread': 'New thread',
   'community.topMembers': 'Top members',
   'wt.title': 'Watch Together',

@@ -1,5 +1,6 @@
 import { createClient, SupabaseClient, User } from '@supabase/supabase-js';
 import crypto from 'node:crypto';
+import type { AnimeLikeState } from '@7anime/shared';
 import { config } from '../../config/env.js';
 import { MemoryCacheService } from '../cache/memory-cache.service.js';
 
@@ -425,6 +426,168 @@ class SupabaseService {
       return { success: true };
     } catch (err: unknown) {
       return { success: false, error: err instanceof Error ? err.message : String(err) };
+    }
+  }
+
+  /**
+   * Returns a request-scoped Supabase client carrying the authenticated user JWT
+   * (so PostgreSQL RLS `auth.uid()` succeeds even without SUPABASE_SERVICE_ROLE_KEY),
+   * or falls back to adminClient / anonymous publishable client when read-only.
+   */
+  public getUserScopedClient(accessToken?: string): SupabaseClient | null {
+    if (this.adminClient) return this.adminClient;
+    if (accessToken && config.supabaseUrl && config.supabasePublishableKey) {
+      return createClient(config.supabaseUrl, config.supabasePublishableKey, {
+        auth: {
+          persistSession: false,
+          autoRefreshToken: false,
+        },
+        global: {
+          headers: {
+            Authorization: `Bearer ${accessToken}`,
+          },
+        },
+      });
+    }
+    return this.client;
+  }
+
+  /**
+   * Reads the real 7Anime database like count and caller's like state from `public.anime_likes`.
+   */
+  public async getAnimeLikesState(
+    animeId: number,
+    userId?: string,
+    accessToken?: string
+  ): Promise<AnimeLikeState & { unavailableReason?: string }> {
+    const fallback: AnimeLikeState = { animeId, likeCount: 0, userLiked: false };
+    if (!Number.isInteger(animeId) || animeId <= 0) {
+      return fallback;
+    }
+
+    const db = this.getUserScopedClient(accessToken);
+    if (!db) {
+      return { ...fallback, unavailableReason: 'Supabase client not configured' };
+    }
+
+    try {
+      const countQuery = db
+        .from('anime_likes')
+        .select('*', { count: 'exact', head: true })
+        .eq('anime_id', animeId);
+
+      const userQuery = userId
+        ? db
+            .from('anime_likes')
+            .select('id')
+            .eq('anime_id', animeId)
+            .eq('user_id', userId)
+            .maybeSingle()
+        : Promise.resolve({ data: null, error: null });
+
+      const [countRes, userRes] = await Promise.all([countQuery, userQuery]);
+
+      if (countRes.error) {
+        if (countRes.error.code === '42P01' || countRes.error.code === 'PGRST205') {
+          return { ...fallback, unavailableReason: 'anime_likes table migration pending' };
+        }
+        return { ...fallback, unavailableReason: countRes.error.message };
+      }
+
+      return {
+        animeId,
+        likeCount: typeof countRes.count === 'number' ? countRes.count : 0,
+        userLiked: Boolean(!userRes.error && userRes.data),
+      };
+    } catch (err: unknown) {
+      return {
+        ...fallback,
+        unavailableReason: err instanceof Error ? err.message : String(err),
+      };
+    }
+  }
+
+  /**
+   * Inserts a unique `(user_id, anime_id)` like row and returns the updated aggregate count.
+   * Duplicate likes are prevented at the database level via `uq_anime_likes_user_anime`.
+   */
+  public async likeAnime(
+    animeId: number,
+    userId: string,
+    accessToken?: string
+  ): Promise<{ success: boolean; state?: AnimeLikeState; error?: string; statusCode?: number }> {
+    if (!Number.isInteger(animeId) || animeId <= 0 || !userId) {
+      return { success: false, error: 'Valid anime ID and authenticated user are required.', statusCode: 400 };
+    }
+
+    const db = this.getUserScopedClient(accessToken);
+    if (!db) {
+      return { success: false, error: 'Database service unavailable.', statusCode: 503 };
+    }
+
+    try {
+      const { error } = await db
+        .from('anime_likes')
+        .insert({ user_id: userId, anime_id: animeId });
+
+      // Unique violation 23505 -> user already liked this anime; treat cleanly as idempotent state
+      if (error && error.code !== '23505') {
+        if (error.code === '42P01' || error.code === 'PGRST205') {
+          return { success: false, error: 'Likes table has not been migrated in Supabase yet.', statusCode: 503 };
+        }
+        return { success: false, error: error.message, statusCode: 500 };
+      }
+
+      const state = await this.getAnimeLikesState(animeId, userId, accessToken);
+      return { success: true, state: { animeId: state.animeId, likeCount: state.likeCount, userLiked: true } };
+    } catch (err: unknown) {
+      return {
+        success: false,
+        error: err instanceof Error ? err.message : String(err),
+        statusCode: 500,
+      };
+    }
+  }
+
+  /**
+   * Deletes the authenticated user's like row for `anime_id` and returns updated aggregate state.
+   */
+  public async unlikeAnime(
+    animeId: number,
+    userId: string,
+    accessToken?: string
+  ): Promise<{ success: boolean; state?: AnimeLikeState; error?: string; statusCode?: number }> {
+    if (!Number.isInteger(animeId) || animeId <= 0 || !userId) {
+      return { success: false, error: 'Valid anime ID and authenticated user are required.', statusCode: 400 };
+    }
+
+    const db = this.getUserScopedClient(accessToken);
+    if (!db) {
+      return { success: false, error: 'Database service unavailable.', statusCode: 503 };
+    }
+
+    try {
+      const { error } = await db
+        .from('anime_likes')
+        .delete()
+        .eq('anime_id', animeId)
+        .eq('user_id', userId);
+
+      if (error) {
+        if (error.code === '42P01' || error.code === 'PGRST205') {
+          return { success: false, error: 'Likes table has not been migrated in Supabase yet.', statusCode: 503 };
+        }
+        return { success: false, error: error.message, statusCode: 500 };
+      }
+
+      const state = await this.getAnimeLikesState(animeId, userId, accessToken);
+      return { success: true, state: { animeId: state.animeId, likeCount: state.likeCount, userLiked: false } };
+    } catch (err: unknown) {
+      return {
+        success: false,
+        error: err instanceof Error ? err.message : String(err),
+        statusCode: 500,
+      };
     }
   }
 }
