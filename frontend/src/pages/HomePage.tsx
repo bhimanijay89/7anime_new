@@ -16,7 +16,7 @@ import { useApp } from '@/src/context/AppContext';
 import {
   FACETS,
   getDisplayTitle,
-} from '@/src/data/catalogService';
+} from '@/src/data/catalogHelpers';
 import type { AnimeTitle, RankSource, TimeframeKey } from '@/src/types/anime';
 import { AnimeCard } from '@/src/components/AnimeCard';
 import { LibraryStatusTrigger } from '@/src/components/LibraryStatusTrigger';
@@ -44,6 +44,7 @@ export const HomePage: React.FC = () => {
   const {
     t,
     dir,
+    timeZone,
     contentPrefs,
     library,
     backupBannerDismissed,
@@ -71,7 +72,6 @@ export const HomePage: React.FC = () => {
 
   const [commentTab, setCommentTab] = useState<'newest' | 'top'>('newest');
 
-  // Live AniList data state
   const [feedData, setFeedData] = useState<HomepageFeedData | null>(null);
   const [recentAiring, setRecentAiring] = useState<RecentAiredEpisodeItem[]>([]);
   const [isLoading, setIsLoading] = useState(true);
@@ -80,17 +80,20 @@ export const HomePage: React.FC = () => {
   const loadFeed = async () => {
     setIsLoading(true);
     setError(null);
+
+    // Fire recent-airing enrichment without blocking above-the-fold Spotlight or AniList rails
+    void apiClient
+      .getRecentAiring(1, 12)
+      .then((recent) => {
+        if (Array.isArray(recent) && recent.length > 0) {
+          setRecentAiring(recent);
+        }
+      })
+      .catch(() => {});
+
     try {
-      const [feedRes, recentRes] = await Promise.allSettled([
-        AniListService.getHomepageFeed(),
-        apiClient.getRecentAiring(1, 12),
-      ]);
-      if (feedRes.status === 'fulfilled') {
-        setFeedData(feedRes.value);
-      }
-      if (recentRes.status === 'fulfilled') {
-        setRecentAiring(recentRes.value);
-      }
+      const feed = await AniListService.getHomepageFeed();
+      setFeedData(feed);
     } catch (err: unknown) {
       console.error('[HomePage] Failed to fetch AniList homepage feed:', err);
       const errMsg = err instanceof Error ? err.message : 'Failed to load live catalog from AniList';
@@ -101,6 +104,7 @@ export const HomePage: React.FC = () => {
   };
 
   const [spotlightLogos, setSpotlightLogos] = useState<Record<string, string>>({});
+  const [batchLogosSettled, setBatchLogosSettled] = useState(false);
 
   useEffect(() => {
     loadFeed();
@@ -114,10 +118,13 @@ export const HomePage: React.FC = () => {
   // Fetch genuine transparent TMDB logos asynchronously for spotlight carousel slides
   useEffect(() => {
     if (slides.length === 0) return;
+    let cancelled = false;
+    setBatchLogosSettled(false);
     const ids = slides.map((s) => s.id);
     apiClient
       .getBatchLogos(ids)
       .then((logosMap) => {
+        if (cancelled) return;
         const map: Record<string, string> = {};
         for (const [id, logoObj] of Object.entries(logosMap)) {
           if (logoObj?.logoUrl) {
@@ -126,7 +133,13 @@ export const HomePage: React.FC = () => {
         }
         setSpotlightLogos(map);
       })
-      .catch(() => {});
+      .catch(() => {})
+      .finally(() => {
+        if (!cancelled) setBatchLogosSettled(true);
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [slides]);
 
   const activeSlide = slides[slideIdx] ?? slides[0];
@@ -137,9 +150,9 @@ export const HomePage: React.FC = () => {
     setSpotlightLogoError(false);
   }, [activeSlide?.id]);
 
-  // Priority fetch for currently active hero slide logo if not yet populated
+  // Fallback single-logo fetch only after batch request finishes without a hit for the active slide
   useEffect(() => {
-    if (!activeSlide?.id) return;
+    if (!batchLogosSettled || !activeSlide?.id) return;
     const strId = String(activeSlide.id);
     if (!spotlightLogos[strId] && !activeSlide.logo) {
       apiClient
@@ -151,7 +164,7 @@ export const HomePage: React.FC = () => {
         })
         .catch(() => {});
     }
-  }, [activeSlide?.id, spotlightLogos]);
+  }, [batchLogosSettled, activeSlide?.id, activeSlide?.logo, spotlightLogos]);
 
   useEffect(() => {
     if (paused || slides.length <= 1) return;
@@ -341,7 +354,13 @@ export const HomePage: React.FC = () => {
           <div className="spot-visual">
             {currentBanner && (
               <div className="spot-ambient">
-                <img src={currentBanner} alt="" className="spot-ambient-image" />
+                <img
+                  src={activeSlide?.poster ?? currentBanner}
+                  alt=""
+                  className="spot-ambient-image"
+                  loading="lazy"
+                  decoding="async"
+                />
               </div>
             )}
 
@@ -352,15 +371,22 @@ export const HomePage: React.FC = () => {
                   transform: `translateX(${dir === 'rtl' ? slideIdx * 100 : -slideIdx * 100}%)`,
                 }}
               >
-                {slides.map((slide) => {
+                {slides.map((slide, idx) => {
                   const displayTitle = getDisplayTitle(
                     slide,
                     contentPrefs.titleLanguage === 'original'
                   );
+                  const isHeroOrActive = idx === 0 || idx === slideIdx;
                   return (
                     <div key={slide.routeId} className="spot-slide">
                       <div className="spot-visual-art">
-                        <img src={slide.banner ?? slide.poster} alt={displayTitle} />
+                        <img
+                          src={slide.banner ?? slide.poster}
+                          alt={displayTitle}
+                          loading={isHeroOrActive ? 'eager' : 'lazy'}
+                          decoding={idx === 0 ? 'sync' : 'async'}
+                          fetchPriority={idx === 0 ? 'high' : 'low'}
+                        />
                         <div className="spot-cinematic-grade" />
                       </div>
                     </div>
@@ -773,7 +799,7 @@ export const HomePage: React.FC = () => {
                 key={`ant-${anime.routeId}`}
                 anime={anime}
                 variant="rail"
-                anticipatedBadge={formatUpcomingCountdown(anime)}
+                anticipatedBadge={formatUpcomingCountdown(anime, undefined, timeZone)}
               />
             ))}
           </MediaCarousel>

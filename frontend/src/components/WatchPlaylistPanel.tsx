@@ -413,6 +413,14 @@ export const WatchPlaylistPanel: React.FC<WatchPlaylistPanelProps> = ({
                     )}
                     {ep.hasSub && <span className="watch-ep-row__badge">SUB</span>}
                     {ep.hasDub && <span className="watch-ep-row__badge">DUB</span>}
+                    {ep.source === 'episode_sync' && ep.isPlayable === false && (
+                      <span
+                        className="watch-ep-row__badge"
+                        style={{ color: '#fbbf24', borderColor: 'rgba(251, 191, 36, 0.35)' }}
+                      >
+                        PROCESSING
+                      </span>
+                    )}
                   </div>
                   {ep.synopsis && (
                     <p className="watch-ep-row__syn">{ep.synopsis}</p>

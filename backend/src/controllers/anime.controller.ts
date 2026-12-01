@@ -7,7 +7,8 @@ import { LogoResolverService } from '../services/metadata/resolver/logo-resolver
 import { EpisodeResolverService } from '../services/metadata/resolver/episode-resolver.service.js';
 import { anilistBreaker, malBreaker, tmdbBreaker } from '../services/metadata/resolver/circuit-breaker.service.js';
 import { redisCache } from '../services/cache/redis-cache.service.js';
-import { AnimeSearchResult } from '@7anime/shared';
+import { episodeSyncService } from '../services/sync/episode-sync.service.js';
+import { AnimeSearchResult, RecentAiredEpisodeItem } from '@7anime/shared';
 
 export class AnimeController {
   /**
@@ -107,9 +108,58 @@ export class AnimeController {
       const recentEpisodes = await redisCache.getOrSet(
         cacheKey,
         async () => {
-          return AniListProvider.getRecentAiringEpisodes(page, limit);
+          const base = await AniListProvider.getRecentAiringEpisodes(page, limit);
+          if (page !== 1) return base;
+
+          const synced = await episodeSyncService.getRecentCatalogEpisodes(limit).catch(() => []);
+          if (synced.length === 0) return base;
+
+          const syncedByKey = new Map(synced.map((s) => [`${s.anilistId}:${s.episodeNumber}`, s]));
+          const seen = new Set<string>();
+          const merged: RecentAiredEpisodeItem[] = [];
+
+          for (const ep of base) {
+            const key = `${ep.anilistId}:${ep.episode}`;
+            seen.add(key);
+            const s = syncedByKey.get(key);
+            merged.push(
+              s
+                ? {
+                    ...ep,
+                    seasonNumber: s.seasonNumber,
+                    thumbnail: ep.thumbnail || s.thumbnailUrl || s.posterUrl,
+                    poster: ep.poster || s.posterUrl,
+                  }
+                : ep
+            );
+          }
+
+          for (const s of synced) {
+            const key = `${s.anilistId}:${s.episodeNumber}`;
+            if (seen.has(key)) continue;
+            seen.add(key);
+            merged.push({
+              id: s.airingAt + s.episodeNumber,
+              anilistId: s.anilistId,
+              routeId: s.routeId,
+              title: s.animeTitle,
+              episode: s.episodeNumber,
+              seasonNumber: s.seasonNumber,
+              airingAt: s.airingAt,
+              timeAgoText: 'Just aired',
+              thumbnail: s.thumbnailUrl || s.posterUrl,
+              poster: s.posterUrl,
+              duration: '24m',
+              hasSub: true,
+              hasDub: false,
+            });
+          }
+
+          return merged
+            .sort((a, b) => b.airingAt - a.airingAt)
+            .slice(0, limit);
         },
-        900 // 15 minutes TTL
+        300 // 5 minutes TTL so synced episode updates surface quickly
       );
 
       res.json({
@@ -126,14 +176,57 @@ export class AnimeController {
   }
 
   /**
+   * GET /api/anime/notifications/recent?limit=20
+   * Returns newly available episode notifications (unique per episode).
+   */
+  public static async getRecentEpisodeNotifications(req: Request, res: Response): Promise<void> {
+    try {
+      const limit = Math.min(Math.max(parseInt((req.query.limit as string) || '20', 10), 1), 50);
+      const items = await episodeSyncService.getRecentNotifications(limit);
+      res.setHeader('Cache-Control', 'public, max-age=60, s-maxage=120, stale-while-revalidate=300');
+      res.json({
+        success: true,
+        data: items,
+      });
+    } catch (err) {
+      console.error('[AnimeController.getRecentEpisodeNotifications] Error:', err);
+      res.status(500).json({
+        success: false,
+        error: 'Failed to load recent episode notifications.',
+      });
+    }
+  }
+
+  /**
+   * GET /api/anime/sync/status
+   * Returns live episode scheduler & durable queue summary.
+   */
+  public static async getEpisodeSyncStatus(_req: Request, res: Response): Promise<void> {
+    try {
+      const summary = await episodeSyncService.getStatus();
+      res.json({
+        success: true,
+        data: summary,
+      });
+    } catch (err) {
+      console.error('[AnimeController.getEpisodeSyncStatus] Error:', err);
+      res.status(500).json({
+        success: false,
+        error: 'Failed to retrieve episode sync status.',
+      });
+    }
+  }
+
+  /**
    * GET /api/anime/schedule?start=&end=&page=&limit=
    * Returns weekly airing schedule between start and end timestamps.
    */
   public static async getWeeklySchedule(req: Request, res: Response): Promise<void> {
     try {
-      const now = Math.floor(Date.now() / 1000);
-      const start = req.query.start ? parseInt(req.query.start as string, 10) : now - 3 * 86400;
-      const end = req.query.end ? parseInt(req.query.end as string, 10) : now + 4 * 86400;
+      // Quantize omitted default timestamps to 5-minute buckets so requests don't bust cache every second
+      const bucketNow = Math.floor(Date.now() / 1000 / 300) * 300;
+      const start = req.query.start ? parseInt(req.query.start as string, 10) : bucketNow - 3 * 86400;
+      const end = req.query.end ? parseInt(req.query.end as string, 10) : bucketNow + 4 * 86400;
       const page = parseInt((req.query.page as string) || '1', 10);
       const limit = Math.min(parseInt((req.query.limit as string) || '50', 10), 50);
 
@@ -151,7 +244,7 @@ export class AnimeController {
         data: {
           start,
           end,
-          timezone: 'Asia/Kolkata',
+          timezone: 'UTC',
           items: scheduleResult.items,
           total: scheduleResult.total,
         },

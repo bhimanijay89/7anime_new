@@ -150,15 +150,33 @@ export class MemoryLruCache {
     }
   }
 
-  private estimateSize(value: any): number {
-    try {
-      if (value === null || value === undefined) return 8;
-      if (typeof value === 'boolean') return 4;
-      if (typeof value === 'number') return 8;
-      if (typeof value === 'string') return value.length * 2;
-      return JSON.stringify(value).length * 2;
-    } catch {
-      return 512;
+  private estimateSize(value: unknown, depth = 0): number {
+    if (value === null || value === undefined) return 8;
+    if (typeof value === 'boolean') return 4;
+    if (typeof value === 'number') return 8;
+    if (typeof value === 'string') return value.length * 2;
+    if (depth >= 2) return 256;
+    if (Array.isArray(value)) {
+      if (value.length === 0) return 16;
+      const sampleCount = Math.min(value.length, 4);
+      let sampleBytes = 0;
+      for (let i = 0; i < sampleCount; i++) {
+        sampleBytes += this.estimateSize(value[i], depth + 1);
+      }
+      return Math.round((sampleBytes / sampleCount) * value.length);
     }
+    if (typeof value === 'object') {
+      const entries = Object.entries(value as Record<string, unknown>);
+      const limit = Math.min(entries.length, 16);
+      let bytes = 32;
+      for (let i = 0; i < limit; i++) {
+        bytes += entries[i][0].length * 2 + this.estimateSize(entries[i][1], depth + 1);
+      }
+      if (entries.length > limit) {
+        bytes = Math.round((bytes / limit) * entries.length);
+      }
+      return bytes;
+    }
+    return 128;
   }
 }

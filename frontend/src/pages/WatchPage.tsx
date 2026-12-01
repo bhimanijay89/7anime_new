@@ -1,32 +1,23 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
+import '@/src/styles/glassplayer.css';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import {
   Captions,
-  ChevronLeft,
-  ChevronRight,
   Flag,
   Info,
-  Maximize2,
   Mic,
-  Monitor,
   Server,
-  Sliders,
-  Sparkles,
-  Type,
   X,
 } from 'lucide-react';
 import { useApp } from '@/src/context/AppContext';
-import { useIsMobile } from '@/src/hooks/useMediaQuery';
 import {
   STILLS_POOL,
 } from '@/src/data/catalogService';
 import {
   type WatchOrderItem,
 } from '@/src/utils/watchRelations';
+import { getAdjacentEpisodeNumber } from '@/src/utils/catalogFilter';
 import { GlassPlayer } from '@/src/components/GlassPlayer';
-import { WatchSettingsSheet, type SettingsTabId } from '@/src/components/WatchSettingsSheet';
-import type { QualityState } from '@/src/services/player/hls';
 import { WatchPlaylistPanel } from '@/src/components/WatchPlaylistPanel';
 import { WatchAnimeMeta } from '@/src/components/WatchAnimeMeta';
 import { WatchCommentsSection } from '@/src/components/WatchCommentsSection';
@@ -351,28 +342,15 @@ export const WatchPage: React.FC = () => {
     );
   }, [episodes, epNum, anime?.tmdbSeasonNumber, anime?.title]);
 
-  const isMobile = useIsMobile();
-  const [skipFiller, setSkipFiller] = useState(false);
+  const skipFiller = Boolean(playerPrefs.skipFiller);
+  const toggleSkipFiller = () =>
+    setPlayerPrefs((p) => ({ ...p, skipFiller: !p.skipFiller }));
   const [audioMode, setAudioMode] = useState<'sub' | 'dub'>(playerPrefs.preferredAudio || 'sub');
   const [server, setServer] = useState<PlayerServerId>(() =>
     normalizePlayerServer(playerPrefs.defaultServer)
   );
   const [backupNoticeDismissed, setBackupNoticeDismissed] = useState(false);
-  const [settingsOpen, setSettingsOpen] = useState(false);
-  const [settingsTab, setSettingsTab] = useState<SettingsTabId>('playback');
-  const [qualityState, setQualityState] = useState<QualityState | null>(null);
-  const selectQualityFnRef = useRef<((idx: number) => void) | null>(null);
   const [synExpanded, setSynExpanded] = useState(false);
-
-  useEffect(() => {
-    if (settingsOpen && isMobile) {
-      const orig = document.body.style.overflow;
-      document.body.style.overflow = 'hidden';
-      return () => {
-        document.body.style.overflow = orig;
-      };
-    }
-  }, [settingsOpen, isMobile]);
 
   const [resolvedEmbed, setResolvedEmbed] = useState<ResolvedEmbedResult>(() =>
     createLoadingEmbed(server)
@@ -455,25 +433,16 @@ export const WatchPage: React.FC = () => {
     if (anime) navigate(`/anime/${anime.routeId}?ep=${n}`);
   };
 
-  const getNextEpisodeNumber = (currentNum: number, forward: boolean = true) => {
-    if (!skipFiller) {
-      return forward ? currentNum + 1 : currentNum - 1;
-    }
-    if (forward) {
-      const remaining = episodes.filter((e) => e.number > currentNum);
-      const nextEligible = remaining.find((e) => e.kind !== 'filler');
-      return nextEligible ? nextEligible.number : currentNum + 1;
-    } else {
-      const previous = episodes.filter((e) => e.number < currentNum).sort((a, b) => b.number - a.number);
-      const prevEligible = previous.find((e) => e.kind !== 'filler');
-      return prevEligible ? prevEligible.number : currentNum - 1;
-    }
-  };
-
-  const nextTargetEp = getNextEpisodeNumber(currentEpisode.number, true);
-  const prevTargetEp = getNextEpisodeNumber(currentEpisode.number, false);
-  const hasNext = episodes.some((e) => e.number === nextTargetEp);
-  const hasPrev = episodes.some((e) => e.number === prevTargetEp);
+  const nextTargetEp = getAdjacentEpisodeNumber(episodes, currentEpisode.number, {
+    skipFiller,
+    forward: true,
+  });
+  const prevTargetEp = getAdjacentEpisodeNumber(episodes, currentEpisode.number, {
+    skipFiller,
+    forward: false,
+  });
+  const hasNext = nextTargetEp !== null;
+  const hasPrev = prevTargetEp !== null;
 
   if (isLoading) {
     return (
@@ -524,210 +493,9 @@ export const WatchPage: React.FC = () => {
             onSelectServer={handleSelectServer}
             hasPrev={hasPrev}
             hasNext={hasNext}
-            onPrevEpisode={() => hasPrev && goToEpisode(prevTargetEp)}
-            onNextEpisode={() => hasNext && goToEpisode(nextTargetEp)}
-            onQualityStateChange={setQualityState}
-            onRegisterQualitySelector={(fn) => {
-              selectQualityFnRef.current = fn;
-            }}
-            onOpenSettings={(tab) => {
-              if (tab) setSettingsTab(tab);
-              setSettingsOpen(true);
-            }}
+            onPrevEpisode={() => prevTargetEp !== null && goToEpisode(prevTargetEp)}
+            onNextEpisode={() => nextTargetEp !== null && goToEpisode(nextTargetEp)}
           />
-
-          {/* Player Controls Toolbar */}
-          <div className="watch-toolbar">
-            <div className="watch-toolbar__pills">
-              <button
-                type="button"
-                className="watch-pill"
-                disabled={!resolvedEmbed.capabilities.autoplay}
-                aria-pressed={resolvedEmbed.capabilities.autoplay ? playerPrefs.autoplayNext : false}
-                title={
-                  resolvedEmbed.capabilities.autoNext
-                    ? 'Autoplay & Auto-next enabled'
-                    : resolvedEmbed.capabilities.autoplay
-                      ? 'Autoplay enabled (Auto-next unavailable on this server)'
-                      : 'Autoplay unavailable on this server'
-                }
-                style={{
-                  opacity: resolvedEmbed.capabilities.autoplay ? 1 : 0.38,
-                  cursor: resolvedEmbed.capabilities.autoplay ? 'pointer' : 'not-allowed',
-                }}
-                onClick={() =>
-                  resolvedEmbed.capabilities.autoplay &&
-                  setPlayerPrefs((p) => ({ ...p, autoplayNext: !p.autoplayNext }))
-                }
-              >
-                <span>{t('watch.autoplay')}</span>
-              </button>
-              <button
-                type="button"
-                className="watch-pill"
-                disabled={!resolvedEmbed.capabilities.autoSkip}
-                aria-pressed={resolvedEmbed.capabilities.autoSkip ? playerPrefs.autoSkip : false}
-                title={
-                  resolvedEmbed.capabilities.autoSkip
-                    ? 'Auto-skip intro / outro'
-                    : `Auto-skip is not available on ${SERVER_DESCRIPTORS[server].label}`
-                }
-                style={{
-                  opacity: resolvedEmbed.capabilities.autoSkip ? 1 : 0.38,
-                  cursor: resolvedEmbed.capabilities.autoSkip ? 'pointer' : 'not-allowed',
-                }}
-                onClick={() =>
-                  resolvedEmbed.capabilities.autoSkip &&
-                  setPlayerPrefs((p) => ({ ...p, autoSkip: !p.autoSkip }))
-                }
-              >
-                <span>{t('watch.autoskip')}</span>
-              </button>
-              <button
-                type="button"
-                className="watch-pill"
-                aria-pressed={playerPrefs.theaterMode}
-                onClick={() => setPlayerPrefs((p) => ({ ...p, theaterMode: !p.theaterMode }))}
-              >
-                <Monitor size={13} />
-                <span>{t('watch.theater')}</span>
-              </button>
-              <button
-                type="button"
-                className="watch-pill"
-                aria-pressed={playerPrefs.ambientMode}
-                onClick={() => setPlayerPrefs((p) => ({ ...p, ambientMode: !p.ambientMode }))}
-              >
-                <Sparkles size={13} />
-                <span>{t('watch.ambient')}</span>
-              </button>
-
-              <div style={{ position: 'relative' }}>
-                <button
-                  type="button"
-                  className="watch-pill"
-                  aria-expanded={settingsOpen && settingsTab === 'ambient'}
-                  aria-label="Ambient light settings"
-                  title="Ambient light settings (Blur, Spread, Fade)"
-                  onClick={() => {
-                    setSettingsTab('ambient');
-                    setSettingsOpen((p) => !p);
-                  }}
-                >
-                  <Sliders size={13} />
-                  <span>Ambient tune</span>
-                </button>
-                {settingsOpen && !isMobile && settingsTab === 'ambient' && (
-                  <WatchSettingsSheet
-                    variant="popover"
-                    initialTab="ambient"
-                    onClose={() => setSettingsOpen(false)}
-                    qualityState={qualityState}
-                    onSelectQuality={(idx) => selectQualityFnRef.current?.(idx)}
-                    autoSkipAvailable={resolvedEmbed.capabilities.autoSkip}
-                    serverLabel={SERVER_DESCRIPTORS[server].label}
-                  />
-                )}
-              </div>
-
-              <div style={{ position: 'relative' }}>
-                <button
-                  type="button"
-                  className="watch-pill"
-                  aria-expanded={settingsOpen && settingsTab === 'subtitles'}
-                  aria-label="Subtitle appearance settings"
-                  title="Subtitle styling (Font, size, color, background, outline)"
-                  onClick={() => {
-                    setSettingsTab('subtitles');
-                    setSettingsOpen((p) => !p);
-                  }}
-                >
-                  <Type size={13} />
-                  <span>Subtitles</span>
-                </button>
-                {settingsOpen && !isMobile && settingsTab === 'subtitles' && (
-                  <WatchSettingsSheet
-                    variant="popover"
-                    initialTab="subtitles"
-                    onClose={() => setSettingsOpen(false)}
-                    qualityState={qualityState}
-                    onSelectQuality={(idx) => selectQualityFnRef.current?.(idx)}
-                    autoSkipAvailable={resolvedEmbed.capabilities.autoSkip}
-                    serverLabel={SERVER_DESCRIPTORS[server].label}
-                  />
-                )}
-              </div>
-
-              <div style={{ position: 'relative' }}>
-                <button
-                  type="button"
-                  className="watch-pill"
-                  aria-expanded={settingsOpen && (settingsTab === 'quality' || settingsTab === 'playback')}
-                  aria-label="Player and stream settings"
-                  title="Player settings (Quality, Autoplay, Auto-skip, Lights off)"
-                  onClick={() => {
-                    setSettingsTab(qualityState && qualityState.levels.length > 1 ? 'quality' : 'playback');
-                    setSettingsOpen((p) => !p);
-                  }}
-                >
-                  <Sliders size={13} />
-                  <span>Settings</span>
-                  {qualityState && (
-                    <span style={{ fontSize: 11, opacity: 0.65, marginLeft: 2 }}>
-                      {qualityState.autoMode ? 'Auto' : qualityState.levels.find((l) => l.index === qualityState.selectedLevel)?.label}
-                    </span>
-                  )}
-                </button>
-                {settingsOpen && !isMobile && (settingsTab === 'quality' || settingsTab === 'playback') && (
-                  <WatchSettingsSheet
-                    variant="popover"
-                    initialTab={settingsTab}
-                    onClose={() => setSettingsOpen(false)}
-                    qualityState={qualityState}
-                    onSelectQuality={(idx) => selectQualityFnRef.current?.(idx)}
-                    autoSkipAvailable={resolvedEmbed.capabilities.autoSkip}
-                    serverLabel={SERVER_DESCRIPTORS[server].label}
-                  />
-                )}
-              </div>
-              <button
-                type="button"
-                className="watch-pill"
-                onClick={() => {
-                  const el = document.querySelector('.glassplayer') as HTMLElement | null;
-                  el?.requestFullscreen?.().catch(() => { });
-                }}
-              >
-                <Maximize2 size={13} />
-                <span>Fullscreen</span>
-              </button>
-            </div>
-
-            <div className="watch-toolbar__pills">
-              <button
-                type="button"
-                className="watch-pill watch-pill--icon"
-                disabled={!hasPrev}
-                aria-label="Previous episode"
-                title="Previous episode"
-                onClick={() => hasPrev && goToEpisode(prevTargetEp)}
-                style={{ opacity: hasPrev ? 1 : 0.4 }}
-              >
-                <ChevronLeft size={16} />
-              </button>
-              <button
-                type="button"
-                className="watch-pill watch-pill--icon"
-                disabled={!hasNext}
-                aria-label="Next episode"
-                title="Next episode"
-                onClick={() => hasNext && goToEpisode(nextTargetEp)}
-                style={{ opacity: hasNext ? 1 : 0.4 }}
-              >
-                <ChevronRight size={16} />
-              </button>
-            </div>
-          </div>
 
           {/* Episode Title & Synopsis */}
           <div className="watch-ep-summary" style={{ marginTop: 18 }}>
@@ -880,7 +648,7 @@ export const WatchPage: React.FC = () => {
                 currentEp={currentEpisode.number}
                 onSelectEpisode={goToEpisode}
                 skipFiller={skipFiller}
-                onToggleSkipFiller={() => setSkipFiller((p) => !p)}
+                onToggleSkipFiller={toggleSkipFiller}
               />
               <WatchSidebarExtras relatedAnime={relatedAnime} />
             </div>
@@ -894,7 +662,7 @@ export const WatchPage: React.FC = () => {
               currentEp={currentEpisode.number}
               onSelectEpisode={goToEpisode}
               skipFiller={skipFiller}
-              onToggleSkipFiller={() => setSkipFiller((p) => !p)}
+              onToggleSkipFiller={toggleSkipFiller}
             />
             <WatchSidebarExtras relatedAnime={relatedAnime} />
           </div>
@@ -904,28 +672,6 @@ export const WatchPage: React.FC = () => {
           <WatchCommentsSection anime={anime} currentEp={currentEpisode.number} />
         </div>
       </div>
-
-      {settingsOpen && isMobile && createPortal(
-        <>
-          <div
-            className="sheet-mobile-scrim"
-            onClick={() => setSettingsOpen(false)}
-            aria-hidden="true"
-          />
-          <div className="ambient-tune-sheet" role="dialog" aria-modal="true" aria-label="Player settings">
-            <WatchSettingsSheet
-              variant="sheet"
-              initialTab={settingsTab}
-              onClose={() => setSettingsOpen(false)}
-              qualityState={qualityState}
-              onSelectQuality={(idx) => selectQualityFnRef.current?.(idx)}
-              autoSkipAvailable={resolvedEmbed.capabilities.autoSkip}
-              serverLabel={SERVER_DESCRIPTORS[server].label}
-            />
-          </div>
-        </>,
-        document.body
-      )}
     </div>
   );
 };

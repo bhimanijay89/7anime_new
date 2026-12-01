@@ -40,17 +40,36 @@ export function getLocaleDir(tag: LocaleTag): TextDir {
   return getLocaleEntry(tag).dir;
 }
 
-export function detectBrowserLocale(languages: readonly string[] = []): LocaleTag {
-  for (const raw of languages) {
-    if (isValidLocale(raw)) return raw;
+export function getNavigatorLanguages(): readonly string[] {
+  if (typeof navigator === 'undefined') return [];
+  if (Array.isArray(navigator.languages) && navigator.languages.length > 0) {
+    return navigator.languages;
   }
+  return navigator.language ? [navigator.language] : [];
+}
+
+export function detectBrowserLocale(languages: readonly string[] = []): LocaleTag {
+  // 1. Exact case-insensitive BCP 47 tag match (e.g. 'de-de' -> 'de-DE', 'en-in' -> 'en-IN')
   for (const raw of languages) {
-    const base = String(raw).split('-')[0]?.toLowerCase();
+    const normalized = String(raw || '').trim().toLowerCase();
+    if (!normalized) continue;
+    const exact = LOCALES.find((entry) => entry.tag.toLowerCase() === normalized);
+    if (exact) return exact.tag;
+  }
+  // 2. Base language prefix fallback (generic 'en' resolves to DEFAULT_LOCALE 'en-US')
+  for (const raw of languages) {
+    const base = String(raw || '').trim().split('-')[0]?.toLowerCase();
     if (!base) continue;
+    if (base === 'en') return DEFAULT_LOCALE;
     const match = LOCALES.find(
       (entry) => entry.tag.split('-')[0]?.toLowerCase() === base
     );
     if (match) return match.tag;
   }
   return DEFAULT_LOCALE;
+}
+
+export function getDetectedBrowserLanguageName(languages: readonly string[] = getNavigatorLanguages()): string {
+  const matched = detectBrowserLocale(languages);
+  return getLocaleEntry(matched).label;
 }

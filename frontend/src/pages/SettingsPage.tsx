@@ -11,6 +11,7 @@ import {
   Shield,
   Sun,
   User,
+  X,
 } from 'lucide-react';
 import { useLocation, useSearchParams } from 'react-router-dom';
 import { AccountSection, ACCOUNT_SUBS, type AccountSub } from '@/src/components/AccountSection';
@@ -18,9 +19,11 @@ import { useApp } from '@/src/context/AppContext';
 import { ACCENT_SWATCHES, THEME_OPTIONS } from '@/src/utils/themeUtils';
 import { ProfileStyleModal } from '@/src/components/profile/ProfileStyleModal';
 import { AmbientSettingsControls } from '@/src/components/AmbientSettingsControls';
+import { SubtitleSettingsControls } from '@/src/components/SubtitleSettingsControls';
 import { apiClient } from '@/src/services/apiClient';
 import { discordPresenceService, type PresenceState } from '@/src/services/discordPresenceService';
 import { cacheManager, imageTracker, type CacheMetrics } from '@/src/services/cache';
+import { COMMON_TIMEZONES, getTimeZoneDisplayLabel } from '@/src/utils/scheduleTimezone';
 
 type SettingsSection =
   | 'account'
@@ -33,8 +36,15 @@ export const SettingsPage: React.FC = () => {
   const {
     t,
     locale,
+    localePreference,
+    detectedLocaleLabel,
     locales,
     setLocale,
+    resetLocaleToAuto,
+    timeZone,
+    timeZonePreference,
+    detectedTimeZone,
+    setTimeZonePreference,
     user,
     setAuthOpen,
     signOut,
@@ -213,7 +223,7 @@ export const SettingsPage: React.FC = () => {
   };
 
   return (
-    <div className="page-shell pf-page">
+    <div className="page-shell pf-page settings-page">
       <div className="page-header">
         <div className="page-header__left">
           <h1 className="page-title">{t('settings.title')}</h1>
@@ -223,7 +233,7 @@ export const SettingsPage: React.FC = () => {
       <div className="settings-layout">
         <aside className="pf-nav" aria-label="Settings sections">
           <label className="pf-nav__search">
-            <Search size={15} aria-hidden="true" />
+            <Search size={15} aria-hidden="true" style={{ flexShrink: 0 }} />
             <input
               type="text"
               value={filterQuery}
@@ -231,6 +241,16 @@ export const SettingsPage: React.FC = () => {
               placeholder="Search settings"
               aria-label="Search settings"
             />
+            {filterQuery && (
+              <button
+                type="button"
+                className="settings-search-clear"
+                onClick={() => setFilterQuery('')}
+                aria-label="Clear settings search"
+              >
+                <X size={14} />
+              </button>
+            )}
           </label>
 
           <div className="pf-nav__list">
@@ -300,10 +320,10 @@ export const SettingsPage: React.FC = () => {
           </div>
         </aside>
 
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 28 }}>
+        <div className="settings-content">
           {showSection('account') && (
-            <section id="settings-account" style={{ scrollMarginTop: 84 }}>
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 12, marginBottom: 14 }}>
+            <section id="settings-account" className="settings-section">
+              <div className="settings-section__head" style={{ justifyContent: 'space-between', flexWrap: 'wrap', gap: 12 }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 9 }}>
                   <User size={18} />
                   <h2 style={{ margin: 0, fontSize: 20, fontWeight: 750 }}>{t('settings.account')}</h2>
@@ -313,7 +333,7 @@ export const SettingsPage: React.FC = () => {
                     type="button"
                     className="watch-pill"
                     onClick={() => setIsStyleModalOpen(true)}
-                    style={{ height: 32, padding: '0 14px', fontSize: 12.5, fontWeight: 650 }}
+                    style={{ minHeight: 36, padding: '0 14px', fontSize: 12.5, fontWeight: 650 }}
                   >
                     Change profile style
                   </button>
@@ -323,24 +343,14 @@ export const SettingsPage: React.FC = () => {
                 <AccountSection onActive={handleSpy} />
               ) : (
                 <div className="settings-card">
-                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 12 }}>
+                  <div className="settings-guest-row">
                     <p style={{ margin: 0, fontSize: 13.5, color: 'rgb(var(--c-text2))' }}>
                       Browsing as a guest. Your list stays on this device.
                     </p>
                     <button
                       type="button"
+                      className="settings-signin-btn"
                       onClick={() => setAuthOpen(true)}
-                      style={{
-                        height: 36,
-                        padding: '0 18px',
-                        borderRadius: 999,
-                        border: 0,
-                        background: '#ffffff',
-                        color: '#09090b',
-                        fontSize: 13,
-                        fontWeight: 700,
-                        cursor: 'pointer',
-                      }}
                     >
                       {t('nav.signIn')}
                     </button>
@@ -351,44 +361,39 @@ export const SettingsPage: React.FC = () => {
           )}
 
           {showSection('appearance') && (
-            <section id="settings-appearance" style={{ scrollMarginTop: 84, display: 'flex', flexDirection: 'column', gap: 14 }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 9 }}>
+            <section id="settings-appearance" className="settings-section">
+              <div className="settings-section__head">
                 <Palette size={18} />
                 <h2 style={{ margin: 0, fontSize: 18, fontWeight: 700 }}>{t('settings.appearance')}</h2>
               </div>
 
-              <div className="settings-card" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-                <h3 style={{ margin: 0, fontSize: 15, fontWeight: 650 }}>Language</h3>
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 12 }}>
-                  <div>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <div className="settings-card settings-card--stack" style={{ gap: 14 }}>
+                <h3 style={{ margin: 0, fontSize: 15, fontWeight: 650 }}>Language &amp; region</h3>
+                <div className="settings-row">
+                  <div className="settings-row__info">
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                       <span style={{ fontSize: 13.5, fontWeight: 600 }}>Interface language</span>
-                      <span
-                        style={{
-                          padding: '2px 7px',
-                          borderRadius: 6,
-                          background: 'rgba(255,255,255,0.08)',
-                          fontSize: 10,
-                          fontWeight: 700,
-                          letterSpacing: '0.04em',
-                          color: 'rgb(var(--c-text2))',
-                        }}
-                      >
-                        THIS DEVICE
-                      </span>
+                      <span className="settings-badge-tag">THIS DEVICE</span>
                     </div>
                     <div style={{ fontSize: 12.5, color: 'rgb(var(--c-text2))', marginTop: 3 }}>
-                      Browser language: English
+                      Browser language: {detectedLocaleLabel}
                     </div>
                   </div>
 
                   <select
-                    className="watch-panel__select"
-                    style={{ width: 'auto', minWidth: 140, borderRadius: 999, paddingInline: 14 }}
-                    value={locale}
-                    onChange={(e) => setLocale(e.target.value as typeof locale)}
+                    className="watch-panel__select settings-select"
+                    value={localePreference}
+                    onChange={(e) => {
+                      const next = e.target.value;
+                      if (next === 'auto') {
+                        resetLocaleToAuto();
+                      } else {
+                        setLocale(next as typeof locale);
+                      }
+                    }}
                     aria-label="Interface language"
                   >
+                    <option value="auto">Auto ({detectedLocaleLabel})</option>
                     {locales.map((loc) => (
                       <option key={loc.tag} value={loc.tag}>
                         {loc.label}
@@ -396,15 +401,44 @@ export const SettingsPage: React.FC = () => {
                     ))}
                   </select>
                 </div>
+
+                <div className="settings-row">
+                  <div className="settings-row__info">
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                      <span style={{ fontSize: 13.5, fontWeight: 600 }}>Schedule time zone</span>
+                      <span className="settings-badge-tag">THIS DEVICE</span>
+                    </div>
+                    <div style={{ fontSize: 12.5, color: 'rgb(var(--c-text2))', marginTop: 3 }}>
+                      Detected time zone: {getTimeZoneDisplayLabel(detectedTimeZone, locale)}
+                    </div>
+                  </div>
+
+                  <select
+                    className="watch-panel__select settings-select"
+                    value={timeZonePreference}
+                    onChange={(e) => setTimeZonePreference(e.target.value)}
+                    aria-label="Schedule time zone"
+                  >
+                    <option value="auto">Auto ({detectedTimeZone})</option>
+                    {!COMMON_TIMEZONES.some((z) => z.id === timeZone) && (
+                      <option value={timeZone}>{timeZone}</option>
+                    )}
+                    {COMMON_TIMEZONES.map((tz) => (
+                      <option key={tz.id} value={tz.id}>
+                        {tz.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
               </div>
 
-              <div className="settings-card" style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
+              <div className="settings-card settings-card--stack" style={{ gap: 16 }}>
+                <div className="settings-row">
                   <div>
                     <h3 style={{ margin: 0, fontSize: 15.5, fontWeight: 650 }}>Theme &amp; accent</h3>
                     <div style={{ fontSize: 12.5, color: 'rgb(var(--c-text2))', marginTop: 4 }}>Theme</div>
                   </div>
-                  <label style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: 13, cursor: 'pointer' }}>
+                  <label className="settings-inline-check">
                     <input
                       type="checkbox"
                       checked={themePrefs.followSystem}
@@ -424,6 +458,7 @@ export const SettingsPage: React.FC = () => {
                         key={th.id}
                         type="button"
                         className={`theme-swatch ${active ? 'is-active' : ''}`}
+                        aria-pressed={active}
                         style={{
                           background: th.swatchBg,
                           color: th.isLight ? '#18181b' : '#ffffff',
@@ -436,9 +471,9 @@ export const SettingsPage: React.FC = () => {
                           <span className="theme-swatch__dot" style={{ background: th.swatchDot }} />
                           <span className="theme-swatch__bar" style={{ background: th.swatchSurface }} />
                         </div>
-                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', width: '100%' }}>
-                          <span>{th.label}</span>
-                          {active && <Check size={13} />}
+                        <div className="theme-swatch__footer">
+                          <span className="theme-swatch__label">{th.label}</span>
+                          {active && <Check size={13} style={{ flexShrink: 0 }} />}
                         </div>
                       </button>
                     );
@@ -446,7 +481,7 @@ export const SettingsPage: React.FC = () => {
                 </div>
 
                 {themePrefs.theme === 'custom' && (
-                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(130px, 1fr))', gap: 12, paddingTop: 8 }}>
+                  <div className="settings-custom-colors">
                     {(
                       [
                         { k: 'bg', l: 'Background' },
@@ -472,28 +507,28 @@ export const SettingsPage: React.FC = () => {
                   </div>
                 )}
 
-                <div style={{ borderTop: '1px solid rgba(255,255,255,0.08)', paddingTop: 14, display: 'flex', flexDirection: 'column', gap: 14 }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-                    {ACCENT_SWATCHES.map((hex) => (
-                      <button
-                        key={hex}
-                        type="button"
-                        aria-label={`Accent ${hex}`}
-                        onClick={() => setThemePrefs((p) => ({ ...p, accentColor: hex }))}
-                        style={{
-                          width: 26,
-                          height: 26,
-                          borderRadius: '50%',
-                          border: themePrefs.accentColor === hex ? '2.5px solid rgb(var(--c-text))' : '1px solid rgba(128,128,140,0.42)',
-                          background: hex,
-                          cursor: 'pointer',
-                        }}
-                      />
-                    ))}
+                <div className="settings-divider" />
+
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+                  <div className="settings-accent-swatches">
+                    {ACCENT_SWATCHES.map((hex) => {
+                      const active = themePrefs.accentColor === hex;
+                      return (
+                        <button
+                          key={hex}
+                          type="button"
+                          className={`settings-accent-dot ${active ? 'is-active' : ''}`}
+                          aria-label={`Accent ${hex}`}
+                          aria-pressed={active}
+                          onClick={() => setThemePrefs((p) => ({ ...p, accentColor: hex }))}
+                          style={{ background: hex }}
+                        />
+                      );
+                    })}
                   </div>
 
-                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10 }}>
-                    <span style={{ fontSize: 13.5 }}>Text size</span>
+                  <div className="settings-row">
+                    <span style={{ fontSize: 13.5, fontWeight: 550 }}>Text size</span>
                     <div className="watch-audio-switch">
                       {(['small', 'medium', 'large'] as const).map((sz) => (
                         <button
@@ -508,7 +543,7 @@ export const SettingsPage: React.FC = () => {
                     </div>
                   </div>
 
-                  <label style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: 13.5, cursor: 'pointer' }}>
+                  <label className="settings-toggle-row">
                     <span>UI animations &amp; transitions</span>
                     <input
                       type="checkbox"
@@ -517,7 +552,7 @@ export const SettingsPage: React.FC = () => {
                     />
                   </label>
 
-                  <label style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: 13.5, cursor: 'pointer' }}>
+                  <label className="settings-toggle-row">
                     <span>Frosted glass backdrop blur</span>
                     <input
                       type="checkbox"
@@ -531,17 +566,21 @@ export const SettingsPage: React.FC = () => {
               <div className="settings-card">
                 <AmbientSettingsControls variant="card" />
               </div>
+
+              <div className="settings-card">
+                <SubtitleSettingsControls variant="card" />
+              </div>
             </section>
           )}
 
           {showSection('notifications') && (
-            <section id="settings-notifications" style={{ scrollMarginTop: 84, display: 'flex', flexDirection: 'column', gap: 12 }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 9 }}>
+            <section id="settings-notifications" className="settings-section">
+              <div className="settings-section__head">
                 <Bell size={18} />
                 <h2 style={{ margin: 0, fontSize: 18, fontWeight: 700 }}>{t('settings.notifications')} &amp; Privacy</h2>
               </div>
-              <div className="settings-card" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-                <label style={{ display: 'flex', justifyContent: 'space-between', fontSize: 13.5, cursor: 'pointer' }}>
+              <div className="settings-card settings-card--stack" style={{ gap: 10 }}>
+                <label className="settings-toggle-row">
                   <span>Anonymous audience analytics</span>
                   <input
                     type="checkbox"
@@ -551,7 +590,7 @@ export const SettingsPage: React.FC = () => {
                     }
                   />
                 </label>
-                <label style={{ display: 'flex', justifyContent: 'space-between', fontSize: 13.5, cursor: 'pointer' }}>
+                <label className="settings-toggle-row">
                   <span>Playback buffering diagnostics</span>
                   <input
                     type="checkbox"
@@ -566,51 +605,42 @@ export const SettingsPage: React.FC = () => {
           )}
 
           {showSection('discord') && (
-            <section id="settings-discord" style={{ scrollMarginTop: 84, display: 'flex', flexDirection: 'column', gap: 12 }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 9 }}>
+            <section id="settings-discord" className="settings-section">
+              <div className="settings-section__head">
                 <Radio size={18} />
                 <h2 style={{ margin: 0, fontSize: 18, fontWeight: 700 }}>Discord Rich Presence</h2>
               </div>
-              <div className="settings-card" style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+              <div className="settings-card settings-card--stack" style={{ gap: 14 }}>
                 <p style={{ margin: 0, fontSize: 13.5, color: 'rgb(var(--c-text2))', lineHeight: 1.5 }}>
                   Display the anime currently playing on 7Anime in your Discord profile activity via the local desktop companion. Runs 100% locally with zero cloud database requests.
                 </p>
 
                 {/* Connection Status Indicator */}
-                <div
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    padding: '12px 16px',
-                    borderRadius: 10,
-                    background: 'rgba(255, 255, 255, 0.03)',
-                    border: '1px solid rgba(255, 255, 255, 0.07)',
-                  }}
-                >
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                <div className="settings-status-box">
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0, flex: '1 1 200px' }}>
                     <span
                       style={{
                         width: 8,
                         height: 8,
                         borderRadius: '50%',
+                        flexShrink: 0,
                         backgroundColor:
                           !discordPrefs.enabled
-                            ? 'rgba(255, 255, 255, 0.3)'
+                            ? 'rgba(128, 128, 140, 0.45)'
                             : presenceState.status === 'CONNECTED' && presenceState.discordConnected
                               ? '#22c55e'
                               : presenceState.status === 'CONNECTED'
                                 ? '#eab308'
                                 : presenceState.status === 'CONNECTING'
                                   ? '#3b82f6'
-                                  : 'rgba(255, 255, 255, 0.4)',
+                                  : 'rgba(128, 128, 140, 0.55)',
                         boxShadow:
                           presenceState.status === 'CONNECTED' && presenceState.discordConnected
                             ? '0 0 10px rgba(34, 197, 94, 0.5)'
                             : 'none',
                       }}
                     />
-                    <div style={{ display: 'flex', flexDirection: 'column' }}>
+                    <div style={{ display: 'flex', flexDirection: 'column', minWidth: 0 }}>
                       <span style={{ fontSize: 13.5, fontWeight: 600 }}>
                         {!discordPrefs.enabled
                           ? 'Presence Disabled (Opt-in)'
@@ -622,7 +652,7 @@ export const SettingsPage: React.FC = () => {
                                 ? 'Companion Connected · Discord Desktop Not Detected'
                                 : 'Companion Offline · Local Desktop Bridge Not Running'}
                       </span>
-                      <span style={{ fontSize: 11.5, color: 'rgb(var(--c-text3))' }}>
+                      <span style={{ fontSize: 11.5, color: 'rgb(var(--c-text2))' }}>
                         {!discordPrefs.enabled
                           ? 'Enable below to start sharing activity.'
                           : presenceState.status === 'CONNECTED' && presenceState.discordConnected
@@ -638,7 +668,7 @@ export const SettingsPage: React.FC = () => {
                     <button
                       type="button"
                       className="watch-pill"
-                      style={{ height: 28, fontSize: 12, padding: '0 12px' }}
+                      style={{ minHeight: 34, fontSize: 12, padding: '0 12px', flexShrink: 0 }}
                       onClick={() => discordPresenceService.connect()}
                     >
                       Retry
@@ -647,10 +677,10 @@ export const SettingsPage: React.FC = () => {
                 </div>
 
                 {/* Preference Toggles */}
-                <label style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 13.5, cursor: 'pointer' }}>
-                  <div>
+                <label className="settings-toggle-row">
+                  <div className="settings-row__info">
                     <div style={{ fontWeight: 600 }}>Enable Discord Presence</div>
-                    <div style={{ fontSize: 11.5, color: 'rgb(var(--c-text3))' }}>Allow local companion to broadcast your viewing activity</div>
+                    <div className="settings-toggle-hint">Allow local companion to broadcast your viewing activity</div>
                   </div>
                   <input
                     type="checkbox"
@@ -664,18 +694,15 @@ export const SettingsPage: React.FC = () => {
                 </label>
 
                 <label
+                  className="settings-toggle-row"
                   style={{
-                    display: 'flex',
-                    justifyContent: 'space-between',
-                    alignItems: 'center',
-                    fontSize: 13.5,
                     cursor: discordPrefs.enabled ? 'pointer' : 'not-allowed',
                     opacity: discordPrefs.enabled ? 1 : 0.5,
                   }}
                 >
-                  <div>
+                  <div className="settings-row__info">
                     <div style={{ fontWeight: 600 }}>Automatically share current anime</div>
-                    <div style={{ fontSize: 11.5, color: 'rgb(var(--c-text3))' }}>Update Discord activity as soon as video playback starts</div>
+                    <div className="settings-toggle-hint">Update Discord activity as soon as video playback starts</div>
                   </div>
                   <input
                     type="checkbox"
@@ -686,18 +713,15 @@ export const SettingsPage: React.FC = () => {
                 </label>
 
                 <label
+                  className="settings-toggle-row"
                   style={{
-                    display: 'flex',
-                    justifyContent: 'space-between',
-                    alignItems: 'center',
-                    fontSize: 13.5,
                     cursor: discordPrefs.enabled ? 'pointer' : 'not-allowed',
                     opacity: discordPrefs.enabled ? 1 : 0.5,
                   }}
                 >
-                  <div>
+                  <div className="settings-row__info">
                     <div style={{ fontWeight: 600 }}>Hide anime title</div>
-                    <div style={{ fontSize: 11.5, color: 'rgb(var(--c-text3))' }}>Shows generic "Watching Anime" instead of specific title</div>
+                    <div className="settings-toggle-hint">Shows generic "Watching Anime" instead of specific title</div>
                   </div>
                   <input
                     type="checkbox"
@@ -708,18 +732,15 @@ export const SettingsPage: React.FC = () => {
                 </label>
 
                 <label
+                  className="settings-toggle-row"
                   style={{
-                    display: 'flex',
-                    justifyContent: 'space-between',
-                    alignItems: 'center',
-                    fontSize: 13.5,
                     cursor: discordPrefs.enabled ? 'pointer' : 'not-allowed',
                     opacity: discordPrefs.enabled ? 1 : 0.5,
                   }}
                 >
-                  <div>
+                  <div className="settings-row__info">
                     <div style={{ fontWeight: 600 }}>Hide episode information</div>
-                    <div style={{ fontSize: 11.5, color: 'rgb(var(--c-text3))' }}>Hides season and episode counts from your activity</div>
+                    <div className="settings-toggle-hint">Hides season and episode counts from your activity</div>
                   </div>
                   <input
                     type="checkbox"
@@ -730,7 +751,7 @@ export const SettingsPage: React.FC = () => {
                 </label>
 
                 {/* Companion Action Button & Setup Guide */}
-                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, paddingTop: 4 }}>
+                <div className="settings-actions-row">
                   <button
                     type="button"
                     className="watch-pill"
@@ -740,41 +761,30 @@ export const SettingsPage: React.FC = () => {
                       showToast('Discord activity cleared');
                     }}
                   >
-                    Disconnect & Clear Activity
+                    Disconnect &amp; Clear Activity
                   </button>
                 </div>
 
-                <div
-                  style={{
-                    marginTop: 6,
-                    padding: '12px 14px',
-                    borderRadius: 8,
-                    background: 'rgba(255, 255, 255, 0.02)',
-                    border: '1px dashed rgba(255, 255, 255, 0.1)',
-                    fontSize: 12,
-                    color: 'rgb(var(--c-text3))',
-                    lineHeight: 1.6,
-                  }}
-                >
-                  <strong style={{ color: 'rgb(var(--c-text1))' }}>How to launch the Companion:</strong>
+                <div className="settings-guide-box">
+                  <strong style={{ color: 'rgb(var(--c-text))' }}>How to launch the Companion:</strong>
                   <br />
-                  Run <code style={{ color: 'var(--c-accent, #b29ce0)', background: 'rgba(0,0,0,0.3)', padding: '2px 6px', borderRadius: 4 }}>npm run companion</code> in your terminal on this computer. It connects to your Discord desktop client over local named pipes.
+                  Run <code className="settings-inline-code">npm run companion</code> in your terminal on this computer. It connects to your Discord desktop client over local named pipes.
                 </div>
               </div>
             </section>
           )}
 
           {showSection('data') && (
-            <section id="settings-data" style={{ scrollMarginTop: 84, display: 'flex', flexDirection: 'column', gap: 12 }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 9 }}>
+            <section id="settings-data" className="settings-section">
+              <div className="settings-section__head">
                 <Shield size={18} />
                 <h2 style={{ margin: 0, fontSize: 18, fontWeight: 700 }}>{t('settings.yourData')}</h2>
               </div>
-              <div className="settings-card" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+              <div className="settings-card settings-card--stack" style={{ gap: 14 }}>
                 <p style={{ margin: 0, fontSize: 13.5, color: 'rgb(var(--c-text2))' }}>
                   All local watch progress, lists, folders, and appearance preferences stay right in your browser unless you sign in to sync.
                 </p>
-                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10 }}>
+                <div className="settings-actions-row">
                   <button type="button" className="watch-pill" onClick={handleExport}>
                     Export storage JSON
                   </button>
@@ -793,8 +803,7 @@ export const SettingsPage: React.FC = () => {
                   </button>
                   <button
                     type="button"
-                    className="watch-pill"
-                    style={{ color: '#fda4af', borderColor: 'rgba(251,113,133,0.35)' }}
+                    className="watch-pill settings-danger-btn"
                     onClick={resetDeviceData}
                   >
                     Reset all device data
@@ -803,12 +812,12 @@ export const SettingsPage: React.FC = () => {
               </div>
 
               {/* Centralized Intelligent Cache Diagnostics Card */}
-              <div className="settings-card" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+              <div className="settings-card settings-card--stack" style={{ gap: 14 }}>
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                    <Database size={16} style={{ color: 'rgb(var(--c-accent))' }} />
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+                    <Database size={16} style={{ color: 'rgb(var(--c-accent))', flexShrink: 0 }} />
                     <span style={{ fontSize: 15, fontWeight: 700 }}>
-                      Intelligent Cache System (L1 Memory & L2 IndexedDB)
+                      Intelligent Cache System (L1 Memory &amp; L2 IndexedDB)
                     </span>
                   </div>
                   <span
@@ -829,42 +838,36 @@ export const SettingsPage: React.FC = () => {
                   Multi-tier caching prevents duplicate network requests, accelerates page navigation with Stale-While-Revalidate, and persists public metadata across browser sessions.
                 </p>
 
-                <div
-                  style={{
-                    display: 'grid',
-                    gridTemplateColumns: 'repeat(auto-fit, minmax(130px, 1fr))',
-                    gap: 10,
-                  }}
-                >
-                  <div style={{ padding: 10, borderRadius: 8, background: 'rgba(255,255,255,0.03)', border: '1px solid rgba(255,255,255,0.06)' }}>
-                    <div style={{ fontSize: 11, color: 'rgb(var(--c-text2))' }}>L1 Memory Hits</div>
-                    <div style={{ fontSize: 17, fontWeight: 700, marginTop: 2 }}>{cacheStats.hitsL1}</div>
+                <div className="settings-cache-grid">
+                  <div className="settings-cache-tile">
+                    <div className="settings-cache-tile__label">L1 Memory Hits</div>
+                    <div className="settings-cache-tile__val">{cacheStats.hitsL1}</div>
                   </div>
-                  <div style={{ padding: 10, borderRadius: 8, background: 'rgba(255,255,255,0.03)', border: '1px solid rgba(255,255,255,0.06)' }}>
-                    <div style={{ fontSize: 11, color: 'rgb(var(--c-text2))' }}>L2 Persistent Hits</div>
-                    <div style={{ fontSize: 17, fontWeight: 700, marginTop: 2 }}>{cacheStats.hitsL2}</div>
+                  <div className="settings-cache-tile">
+                    <div className="settings-cache-tile__label">L2 Persistent Hits</div>
+                    <div className="settings-cache-tile__val">{cacheStats.hitsL2}</div>
                   </div>
-                  <div style={{ padding: 10, borderRadius: 8, background: 'rgba(255,255,255,0.03)', border: '1px solid rgba(255,255,255,0.06)' }}>
-                    <div style={{ fontSize: 11, color: 'rgb(var(--c-text2))' }}>Deduplicated</div>
-                    <div style={{ fontSize: 17, fontWeight: 700, marginTop: 2 }}>{cacheStats.deduplications}</div>
+                  <div className="settings-cache-tile">
+                    <div className="settings-cache-tile__label">Deduplicated</div>
+                    <div className="settings-cache-tile__val">{cacheStats.deduplications}</div>
                   </div>
-                  <div style={{ padding: 10, borderRadius: 8, background: 'rgba(255,255,255,0.03)', border: '1px solid rgba(255,255,255,0.06)' }}>
-                    <div style={{ fontSize: 11, color: 'rgb(var(--c-text2))' }}>SWR Refreshes</div>
-                    <div style={{ fontSize: 17, fontWeight: 700, marginTop: 2 }}>{cacheStats.revalidations}</div>
+                  <div className="settings-cache-tile">
+                    <div className="settings-cache-tile__label">SWR Refreshes</div>
+                    <div className="settings-cache-tile__val">{cacheStats.revalidations}</div>
                   </div>
-                  <div style={{ padding: 10, borderRadius: 8, background: 'rgba(255,255,255,0.03)', border: '1px solid rgba(255,255,255,0.06)' }}>
-                    <div style={{ fontSize: 11, color: 'rgb(var(--c-text2))' }}>Cache Entries</div>
-                    <div style={{ fontSize: 17, fontWeight: 700, marginTop: 2 }}>{cacheStats.entryCountL1}</div>
+                  <div className="settings-cache-tile">
+                    <div className="settings-cache-tile__label">Cache Entries</div>
+                    <div className="settings-cache-tile__val">{cacheStats.entryCountL1}</div>
                   </div>
-                  <div style={{ padding: 10, borderRadius: 8, background: 'rgba(255,255,255,0.03)', border: '1px solid rgba(255,255,255,0.06)' }}>
-                    <div style={{ fontSize: 11, color: 'rgb(var(--c-text2))' }}>Estimated Size</div>
-                    <div style={{ fontSize: 17, fontWeight: 700, marginTop: 2 }}>
+                  <div className="settings-cache-tile">
+                    <div className="settings-cache-tile__label">Estimated Size</div>
+                    <div className="settings-cache-tile__val">
                       {(cacheStats.bytesEstimate / 1024).toFixed(1)} KB
                     </div>
                   </div>
                 </div>
 
-                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 4 }}>
+                <div className="settings-actions-row" style={{ marginTop: 4 }}>
                   <button
                     type="button"
                     className="watch-pill"

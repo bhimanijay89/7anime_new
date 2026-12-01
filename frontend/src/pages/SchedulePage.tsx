@@ -13,8 +13,9 @@ import { useApp } from '@/src/context/AppContext';
 import {
   assignEpisodesToCalendar,
   computeWeeklyCalendar,
-  formatIstTime,
+  formatLocalTime,
   formatScheduleCountdown,
+  getTimeZoneDisplayLabel,
   ScheduleService,
   type ScheduleDay,
   type WeeklyScheduleData,
@@ -26,7 +27,11 @@ type FormatFilter = 'ALL' | 'TV' | 'MOVIE' | 'ONA_OVA' | 'SPECIAL';
 type StatusFilter = 'ALL' | 'UPCOMING' | 'RELEASED';
 
 export const SchedulePage: React.FC = () => {
-  const { t } = useApp();
+  const { t, locale, timeZone } = useApp();
+  const timeZoneDisplay = useMemo(
+    () => getTimeZoneDisplayLabel(timeZone, locale),
+    [timeZone, locale]
+  );
 
   // Navigation week offset (0 = current week, -1 = last week, +1 = next week)
   const [weekOffset, setWeekOffset] = useState<number>(0);
@@ -49,10 +54,10 @@ export const SchedulePage: React.FC = () => {
     return () => clearInterval(timer);
   }, []);
 
-  // Compute 7-day calendar skeleton for current weekOffset in Asia/Kolkata (IST)
+  // Compute 7-day calendar skeleton for current weekOffset in active local timezone
   const baseCalendar: WeeklyScheduleData = useMemo(() => {
-    return computeWeeklyCalendar(weekOffset);
-  }, [weekOffset]);
+    return computeWeeklyCalendar(weekOffset, new Date(), timeZone, locale);
+  }, [weekOffset, timeZone, locale]);
 
   // Set default active day on week transition
   useEffect(() => {
@@ -90,10 +95,10 @@ export const SchedulePage: React.FC = () => {
     fetchSchedule();
   }, [baseCalendar.startSec, baseCalendar.endSec]);
 
-  // Group items by calendar day in IST
+  // Group items by local calendar day
   const fullCalendar: WeeklyScheduleData = useMemo(() => {
-    return assignEpisodesToCalendar(baseCalendar, allWeekItems);
-  }, [baseCalendar, allWeekItems]);
+    return assignEpisodesToCalendar(baseCalendar, allWeekItems, timeZone);
+  }, [baseCalendar, allWeekItems, timeZone]);
 
   // Get episodes for the active day tab
   const activeDay = useMemo(() => {
@@ -166,7 +171,7 @@ export const SchedulePage: React.FC = () => {
                     fontWeight: 600,
                   }}
                 >
-                  Asia/Kolkata (IST = UTC+5:30)
+                  {timeZoneDisplay}
                 </span>
               </p>
             </div>
@@ -476,7 +481,7 @@ export const SchedulePage: React.FC = () => {
           message={
             searchQuery || formatFilter !== 'ALL' || statusFilter !== 'ALL'
               ? 'No scheduled episodes match the selected filter criteria for this day.'
-              : `There are no scheduled releases catalogued for this day in Asia/Kolkata (IST).`
+              : `There are no scheduled releases catalogued for this day in ${timeZoneDisplay}.`
           }
           onReset={() => {
             setSearchQuery('');
@@ -495,7 +500,7 @@ export const SchedulePage: React.FC = () => {
         >
           {filteredEpisodes.map((ep: AiringScheduleItem) => {
             const isReleased = ep.status === 'released' || nowSec >= ep.airingAt;
-            const istTime = formatIstTime(ep.airingAt);
+            const localAirTime = formatLocalTime(ep.airingAt, timeZone, locale);
             const countdown = formatScheduleCountdown(ep.airingAt, nowSec);
 
             return (
@@ -592,7 +597,7 @@ export const SchedulePage: React.FC = () => {
                         }}
                       >
                         <Clock size={12} style={{ opacity: 0.6 }} />
-                        {istTime}
+                        {localAirTime}
                       </span>
 
                       <span

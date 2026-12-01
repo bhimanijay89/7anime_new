@@ -1,6 +1,7 @@
 import { Request, Response } from 'express';
 import crypto from 'node:crypto';
 import { config } from '../config/env.js';
+import { episodeSyncStore } from '../services/sync/episode-sync.store.js';
 import { supabaseService } from '../services/supabase/supabase.service.js';
 import { mailerService } from '../services/mail/mailer.service.js';
 import { AuthenticatedRequest, extractBearerToken, extractCookie } from '../middleware/auth.middleware.js';
@@ -897,4 +898,42 @@ export async function sendPasswordReset(req: Request, res: Response) {
     success: true,
     message: `Password reset email dispatched to ${email}`,
   });
+}
+
+/**
+ * Lists the authenticated user's subscribed episode release alerts.
+ */
+export async function getUserAlerts(req: AuthenticatedRequest, res: Response) {
+  if (!req.user) {
+    return res.status(401).json({ success: false, error: 'Unauthorized' });
+  }
+  const alerts = await episodeSyncStore.getUserAlerts(req.user.id);
+  return res.json({ success: true, data: alerts });
+}
+
+/**
+ * Enables or disables episode release notifications for an anime.
+ */
+export async function setUserAlert(req: AuthenticatedRequest, res: Response) {
+  if (!req.user) {
+    return res.status(401).json({ success: false, error: 'Unauthorized' });
+  }
+  const { anilistId, animeTitle, routeId, posterUrl, enabled } = req.body ?? {};
+  const idNum = Number(anilistId);
+  if (!Number.isInteger(idNum) || idNum <= 0 || !animeTitle || !routeId) {
+    return res.status(400).json({
+      success: false,
+      error: 'anilistId, animeTitle, and routeId are required',
+    });
+  }
+
+  const record = await episodeSyncStore.setUserAlert({
+    userId: req.user.id,
+    anilistId: idNum,
+    animeTitle: String(animeTitle),
+    routeId: String(routeId),
+    posterUrl: posterUrl ? String(posterUrl) : undefined,
+    enabled: Boolean(enabled),
+  });
+  return res.json({ success: true, data: record });
 }

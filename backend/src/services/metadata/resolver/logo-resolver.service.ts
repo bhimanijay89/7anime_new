@@ -34,9 +34,6 @@ export class LogoResolverService {
 
     // Versioned cache key (v10) to immediately bypass any historical misattributed logos (e.g. Blindspot)
     const cacheKey = `anime:logo:v10:${anilistId}`;
-    void redisCache.del(`anime:logo:${anilistId}`);
-    void redisCache.del(`anime:logo:v2:${anilistId}`);
-    void redisCache.del(`anime:logo:v3:${anilistId}`);
 
     // 1. Check Redis Cache
     try {
@@ -209,12 +206,39 @@ export class LogoResolverService {
   ): Promise<Record<number, AnimeLogoResult | null>> {
     const uniqueIds = Array.from(new Set(anilistIds.filter((id) => Number.isInteger(id) && id > 0)));
     const results: Record<number, AnimeLogoResult | null> = {};
+    if (uniqueIds.length === 0) return results;
 
-    for (let i = 0; i < uniqueIds.length; i += concurrencyLimit) {
-      const chunk = uniqueIds.slice(i, i + concurrencyLimit);
+    // 1. Resolve cached logos first so we only query AniList/TMDB for misses
+    const uncachedIds: number[] = [];
+    await Promise.all(
+      uniqueIds.map(async (id) => {
+        const cached = await redisCache.get<CachedLogoPayload>(`anime:logo:v10:${id}`);
+        if (cached) {
+          if (cached.notFound) {
+            results[id] = null;
+          } else if (cached.logo && cached.logo.logoUrl && cached.logo.filePath) {
+            results[id] = cached.logo;
+          } else {
+            uncachedIds.push(id);
+          }
+        } else {
+          uncachedIds.push(id);
+        }
+      })
+    );
+
+    if (uncachedIds.length === 0) return results;
+
+    // 2. Prefetch all missed AniList media records in a single GraphQL batch call
+    const mediaMap = await AniListProvider.getMediaByIds(uncachedIds).catch(
+      () => ({} as Record<number, AniListMedia>)
+    );
+
+    for (let i = 0; i < uncachedIds.length; i += concurrencyLimit) {
+      const chunk = uncachedIds.slice(i, i + concurrencyLimit);
       const chunkPromises = chunk.map(async (id) => {
         try {
-          const logo = await this.resolveLogo(id);
+          const logo = await this.resolveLogo(id, undefined, undefined, undefined, mediaMap[id]);
           return { id, logo };
         } catch {
           return { id, logo: null };

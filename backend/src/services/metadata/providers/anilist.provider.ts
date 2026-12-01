@@ -269,6 +269,64 @@ export class AniListProvider {
   }
 
   /**
+   * Batch-fetches AniList media records via a single Page { media(id_in: ...) } GraphQL call,
+   * reusing cached entries and warming individual Redis keys for missed IDs.
+   */
+  public static async getMediaByIds(anilistIds: number[]): Promise<Record<number, AniListMedia>> {
+    const unique = Array.from(new Set(anilistIds.filter((id) => Number.isInteger(id) && id > 0)));
+    const result: Record<number, AniListMedia> = {};
+    if (unique.length === 0) return result;
+
+    const missing: number[] = [];
+    await Promise.all(
+      unique.map(async (id) => {
+        const cached = await redisCache.get<AniListMedia>(`anilist:anime:${id}`);
+        if (cached) {
+          result[id] = cached;
+        } else {
+          missing.push(id);
+        }
+      })
+    );
+
+    if (missing.length === 0) return result;
+
+    const fetchedMap = await anilistBreaker.execute<Record<number, AniListMedia>>(
+      async () => {
+        const query = `
+          query GetAnimeBatch($ids: [Int], $perPage: Int) {
+            Page(page: 1, perPage: $perPage) {
+              media(id_in: $ids, type: ANIME) {
+                ${MEDIA_FRAGMENT}
+              }
+            }
+          }
+        `;
+
+        const response = await HttpClient.post<{ data?: { Page?: { media?: AniListMedia[] } }; errors?: any[] }>(
+          ANILIST_GRAPHQL_URL,
+          {
+            query,
+            variables: { ids: missing.slice(0, 50), perPage: Math.min(missing.length, 50) },
+          },
+          { timeoutMs: 9000 }
+        );
+
+        const list = response.data?.Page?.media || [];
+        const batch: Record<number, AniListMedia> = {};
+        for (const m of list) {
+          batch[m.id] = m;
+          void redisCache.set(`anilist:anime:${m.id}`, m, SEVEN_DAYS_SECONDS);
+        }
+        return batch;
+      },
+      async () => ({})
+    );
+
+    return { ...result, ...fetchedMap };
+  }
+
+  /**
    * Searches anime by text query with pagination and shared Redis caching.
    */
   public static async searchAnime(

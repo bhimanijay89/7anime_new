@@ -6,8 +6,8 @@ import type {
   AnimeExternalIds,
   AnimeEpisodeCatalogue,
   RecentAiredEpisodeItem,
-  AiringScheduleItem,
   WeeklyScheduleResponse,
+  EpisodeNotificationItem,
 } from '@7anime/shared';
 import { cacheManager } from './cache';
 
@@ -185,29 +185,56 @@ class ApiClient {
   }
 
   /**
-   * Resilient fetch with automatic fallback between configured baseUrl and relative /api Vite proxy.
+   * Resilient fetch with timeout protection and automatic fallback between configured baseUrl and relative /api Vite proxy.
    */
-  public async safeFetch(urlPath: string, options: RequestInit = {}): Promise<Response> {
-    const customHeaders = (options.headers as Record<string, string>) || {};
+  public async safeFetch(
+    urlPath: string,
+    options: RequestInit & { timeoutMs?: number } = {}
+  ): Promise<Response> {
+    const { timeoutMs = 10000, signal: callerSignal, ...fetchOptions } = options;
+    const customHeaders = (fetchOptions.headers as Record<string, string>) || {};
     const headers = this.getHeaders(customHeaders);
     const cleanPath = urlPath.startsWith('/') ? urlPath : `/${urlPath}`;
     const primaryUrl = `${this.baseUrl}${cleanPath}`;
 
+    const controller = new AbortController();
+    const timer = timeoutMs > 0 ? setTimeout(() => controller.abort(), timeoutMs) : null;
+    const onCallerAbort = () => controller.abort();
+    if (callerSignal) {
+      if (callerSignal.aborted) controller.abort();
+      else callerSignal.addEventListener('abort', onCallerAbort, { once: true });
+    }
+
     try {
-      const res = await fetch(primaryUrl, { ...options, headers });
+      const res = await fetch(primaryUrl, {
+        ...fetchOptions,
+        headers,
+        signal: controller.signal,
+      });
       return res;
     } catch (primaryErr) {
       // If direct backend request fails (e.g. port/origin network block during local development),
       // seamlessly fallback to the relative /api dev proxy on the same origin.
-      if (typeof window !== 'undefined' && (primaryUrl.startsWith('http://localhost:') || primaryUrl.startsWith('http://127.0.0.1:'))) {
+      if (
+        !callerSignal?.aborted &&
+        typeof window !== 'undefined' &&
+        (primaryUrl.startsWith('http://localhost:') || primaryUrl.startsWith('http://127.0.0.1:'))
+      ) {
         const proxyUrl = `/api${cleanPath}`;
         try {
-          return await fetch(proxyUrl, { ...options, headers });
+          return await fetch(proxyUrl, {
+            ...fetchOptions,
+            headers,
+            signal: controller.signal,
+          });
         } catch {
           throw primaryErr;
         }
       }
       throw primaryErr;
+    } finally {
+      if (timer) clearTimeout(timer);
+      if (callerSignal) callerSignal.removeEventListener('abort', onCallerAbort);
     }
   }
 
@@ -520,9 +547,6 @@ class ApiClient {
     if (forceRefresh) {
       await cacheManager.delete(key);
     }
-    void cacheManager.delete(`anime:detail:${anilistId}`);
-    void cacheManager.delete(`anime:detail:v9:${anilistId}`);
-    void cacheManager.delete(`anime:detail:v10:${anilistId}`);
     return cacheManager.getOrFetch<ResolvedAnime | null>(
       key,
       async () => {
@@ -552,7 +576,6 @@ class ApiClient {
     if (forceRefresh) {
       await cacheManager.delete(key);
     }
-    void cacheManager.delete(`anime:artwork:${anilistId}`);
     return cacheManager.getOrFetch<ArtworkResolution | null>(
       key,
       async () => {
@@ -607,15 +630,11 @@ class ApiClient {
     if (forceRefresh) {
       await cacheManager.delete(key);
     }
-    // Purge obsolete legacy cache keys
-    void cacheManager.delete(`anime:logo:${anilistId}`);
-    void cacheManager.delete(`anime:logo:v2:${anilistId}`);
-    void cacheManager.delete(`anime:logo:v3:${anilistId}`);
 
     return cacheManager.getOrFetch<AnimeLogoResult | null>(
       key,
       async () => {
-        const res = await this.safeFetch(`/anime/${anilistId}/logo`);
+        const res = await this.safeFetch(`/anime/${anilistId}/logo`, { timeoutMs: 4500 });
         if (!res.ok) return null;
         const json = await res.json();
         return json.success && json.data ? (json.data as AnimeLogoResult) : null;
@@ -643,9 +662,6 @@ class ApiClient {
     // 1. Check local multi-tier cache for each ID
     await Promise.all(
       anilistIds.map(async (id) => {
-        void cacheManager.delete(`anime:logo:${id}`);
-        void cacheManager.delete(`anime:logo:v2:${id}`);
-        void cacheManager.delete(`anime:logo:v3:${id}`);
         const key = `anime:logo:v10:${id}`;
         const cached = await cacheManager.get<AnimeLogoResult | null>(key);
         if (cached !== null && cached !== undefined) {
@@ -663,8 +679,8 @@ class ApiClient {
 
     try {
       const idsParam = missingIds.join(',');
-      const res = await fetch(`${this.baseUrl}/anime/logos?ids=${encodeURIComponent(idsParam)}`, {
-        headers: this.getHeaders(),
+      const res = await this.safeFetch(`/anime/logos?ids=${encodeURIComponent(idsParam)}`, {
+        timeoutMs: 4500,
       });
       if (!res.ok) return results;
       const json = await res.json();
@@ -739,11 +755,6 @@ class ApiClient {
     if (forceRefresh) {
       await cacheManager.delete(key);
     }
-    // Purge obsolete legacy cache keys if present in L1/L2
-    void cacheManager.delete(`anime:episodes:${anilistId}`);
-    void cacheManager.delete(`anime:episodes:v8:${anilistId}`);
-    void cacheManager.delete(`anime:episodes:v9:${anilistId}`);
-    void cacheManager.delete(`anime:episodes:v10:${anilistId}`);
 
     return cacheManager.getOrFetch<AnimeEpisodeCatalogue | null>(
       key,
@@ -771,8 +782,8 @@ class ApiClient {
     return cacheManager.getOrFetch<RecentAiredEpisodeItem[]>(
       key,
       async () => {
-        const res = await fetch(`${this.baseUrl}/anime/recent-airing?page=${page}&limit=${limit}`, {
-          headers: this.getHeaders(),
+        const res = await this.safeFetch(`/anime/recent-airing?page=${page}&limit=${limit}`, {
+          timeoutMs: 4000,
         });
         if (!res.ok) return [];
         const json = await res.json();
@@ -784,6 +795,78 @@ class ApiClient {
         tags: ['recent-airing'],
       }
     );
+  }
+
+  /**
+   * Fetches newly available episode notifications emitted by the schedule-driven sync engine.
+   */
+  async getRecentNotifications(limit = 20): Promise<EpisodeNotificationItem[]> {
+    const key = `anime:notifications:recent:${limit}`;
+    return cacheManager.getOrFetch<EpisodeNotificationItem[]>(
+      key,
+      async () => {
+        const res = await this.safeFetch(`/anime/notifications/recent?limit=${limit}`, {
+          timeoutMs: 4500,
+        });
+        if (!res.ok) return [];
+        const json = await res.json();
+        return json.success && Array.isArray(json.data) ? (json.data as EpisodeNotificationItem[]) : [];
+      },
+      {
+        ttlMs: 2 * 60 * 1000,
+        staleTtlMs: 5 * 60 * 1000,
+        tags: ['notifications'],
+      }
+    );
+  }
+
+  /**
+   * Returns locally persisted anime alert IDs (synced with backend when signed in).
+   */
+  getLocalSubscribedAlertIds(): number[] {
+    try {
+      const raw = localStorage.getItem('7anime:alerts:v1');
+      if (!raw) return [];
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed) ? parsed.map(Number).filter((n) => Number.isInteger(n) && n > 0) : [];
+    } catch {
+      return [];
+    }
+  }
+
+  isAnimeAlertSubscribed(anilistId: number | string | undefined | null): boolean {
+    const idNum = Number(anilistId);
+    if (!Number.isInteger(idNum) || idNum <= 0) return false;
+    return this.getLocalSubscribedAlertIds().includes(idNum);
+  }
+
+  async setAnimeAlertSubscribed(input: {
+    anilistId: number;
+    animeTitle: string;
+    routeId: string;
+    posterUrl?: string;
+    enabled: boolean;
+  }): Promise<boolean> {
+    const current = new Set(this.getLocalSubscribedAlertIds());
+    if (input.enabled) current.add(input.anilistId);
+    else current.delete(input.anilistId);
+    try {
+      localStorage.setItem('7anime:alerts:v1', JSON.stringify(Array.from(current)));
+    } catch {}
+
+    if (this.authToken) {
+      try {
+        await this.safeFetch('/auth/alerts', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(input),
+          timeoutMs: 4000,
+        });
+      } catch {
+        // Local persistence still preserves subscription offline or on transient errors
+      }
+    }
+    return input.enabled;
   }
 
   /**

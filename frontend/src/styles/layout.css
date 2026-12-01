@@ -351,6 +351,7 @@ button {
 }
 
 .yt-icon-button {
+  position: relative;
   display: grid;
   place-items: center;
   width: 40px;
@@ -361,7 +362,22 @@ button {
   background: transparent;
   color: rgba(255, 255, 255, 0.88);
   cursor: pointer;
+  touch-action: manipulation;
   transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+@media (pointer: coarse), (max-width: 768px) {
+  .yt-icon-button::after {
+    content: '';
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    transform: translate(-50%, -50%);
+    min-width: 44px;
+    min-height: 44px;
+    width: 100%;
+    height: 100%;
+  }
 }
 
 .yt-icon-button:hover,
@@ -1156,6 +1172,7 @@ button {
     color: rgba(255, 255, 255, 0.52);
     text-decoration: none;
     cursor: pointer;
+    touch-action: manipulation;
     -webkit-tap-highlight-color: transparent;
     transition: color 0.16s ease, transform 0.14s ease;
   }
@@ -1259,3 +1276,103 @@ button {
   }
 }
 
+
+
+/* ==========================================================================
+   Angular Chamfered Collapsible Navbar Toggle (Watch Player Immersion)
+   ========================================================================== */
+.nav-collapse-tab {
+  position: fixed;
+  top: calc(12px + var(--sa-top, 0px) + var(--mh-height, 54px) - 1px);
+  left: 50%;
+  transform: translate3d(-50%, 0, 0);
+  z-index: 2025;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 22px;
+  padding: 0 18px;
+  border: 0;
+  background: transparent;
+  color: rgba(242, 236, 252, 0.88);
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  cursor: pointer;
+  touch-action: manipulation;
+  filter: drop-shadow(0 6px 14px rgba(0, 0, 0, 0.55));
+  transition:
+    top 0.28s var(--ease-out-expo, cubic-bezier(0.22, 1, 0.36, 1)),
+    color 0.16s ease,
+    transform 0.18s ease;
+}
+
+.nav-collapse-tab::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -2;
+  background: rgba(178, 156, 224, 0.45);
+  clip-path: polygon(0 0, 100% 0, calc(100% - 11px) 100%, 11px 100%);
+  transition: background-color 0.18s ease;
+}
+
+.nav-collapse-tab::after {
+  content: '';
+  position: absolute;
+  inset: 0 1px 1px 1px;
+  z-index: -1;
+  background: rgba(16, 12, 25, 0.92);
+  backdrop-filter: blur(18px) saturate(160%);
+  -webkit-backdrop-filter: blur(18px) saturate(160%);
+  clip-path: polygon(0 0, 100% 0, calc(100% - 10.5px) 100%, 10.5px 100%);
+  transition: background-color 0.18s ease;
+}
+
+.nav-collapse-tab:hover {
+  color: #ffffff;
+  transform: translate3d(-50%, 1px, 0);
+}
+
+.nav-collapse-tab:hover::before,
+.nav-collapse-tab.is-collapsed:hover::before {
+  background: rgba(196, 181, 253, 0.85);
+}
+
+.nav-collapse-tab:hover::after {
+  background: rgba(34, 24, 54, 0.96);
+}
+
+.nav-collapse-tab:focus-visible {
+  outline: 2px solid rgb(var(--c-accent, 178 156 224));
+  outline-offset: 2px;
+}
+
+.nav-collapse-tab.is-collapsed {
+  top: var(--sa-top, 0px);
+}
+
+.nav-collapse-tab__text {
+  line-height: 1;
+}
+
+@media (max-width: 767px) {
+  .nav-collapse-tab {
+    top: calc(var(--sa-top, 0px) + var(--mh-height, 54px) - 1px);
+    height: 24px;
+    padding: 0 16px;
+  }
+
+  .nav-collapse-tab.is-collapsed {
+    top: var(--sa-top, 0px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .nav-collapse-tab,
+  .watch-shell {
+    transition: none;
+  }
+}

@@ -1,4 +1,5 @@
 import React, { useState, useRef } from 'react';
+import '@/src/styles/profile.css';
 import { Link, useParams } from 'react-router-dom';
 import { Award, Camera, Clock, Edit3, Share2, Sparkles } from 'lucide-react';
 import { useApp } from '@/src/context/AppContext';

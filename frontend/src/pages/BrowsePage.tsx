@@ -1,8 +1,8 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { Check, ChevronDown, ChevronLeft, ChevronRight, Search, SlidersHorizontal, X } from 'lucide-react';
 import { useApp } from '@/src/context/AppContext';
-import { FACETS } from '@/src/data/catalogService';
+import { FACETS } from '@/src/data/catalogHelpers';
 import type { AnimeSortKey, AnimeTitle, BrowseFilters } from '@/src/types/anime';
 import { AnimeCard } from '@/src/components/AnimeCard';
 import { AniListService, type AniListPageInfo } from '@/src/services/anilist';
@@ -137,6 +137,20 @@ export const BrowsePage: React.FC = () => {
   });
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [searchDraft, setSearchDraft] = useState(filters.q);
+  const fetchReqSeqRef = useRef(0);
+
+  useEffect(() => {
+    setSearchDraft(filters.q);
+  }, [filters.q]);
+
+  useEffect(() => {
+    if (searchDraft === filters.q) return;
+    const timer = window.setTimeout(() => {
+      setParam('q', searchDraft.trim() || null);
+    }, 280);
+    return () => window.clearTimeout(timer);
+  }, [searchDraft]);
 
   const years = useMemo(() => {
     const currentYear = new Date().getFullYear();
@@ -144,18 +158,23 @@ export const BrowsePage: React.FC = () => {
   }, []);
 
   const fetchAnime = async () => {
+    const seq = ++fetchReqSeqRef.current;
     setIsLoading(true);
     setError(null);
     try {
       const res = await AniListService.browseAnime(filters, page, 24);
+      if (seq !== fetchReqSeqRef.current) return;
       setItems(res.items);
       setPageInfo(res.pageInfo);
     } catch (err: unknown) {
+      if (seq !== fetchReqSeqRef.current) return;
       console.error('[BrowsePage] Failed to fetch AniList data:', err);
       const errMsg = err instanceof Error ? err.message : 'Failed to search AniList catalog';
       setError(errMsg);
     } finally {
-      setIsLoading(false);
+      if (seq === fetchReqSeqRef.current) {
+        setIsLoading(false);
+      }
     }
   };
 
@@ -233,14 +252,17 @@ export const BrowsePage: React.FC = () => {
           <Search size={15} style={{ opacity: 0.65 }} />
           <input
             type="text"
-            value={filters.q}
-            onChange={(e) => setParam('q', e.target.value || null)}
+            value={searchDraft}
+            onChange={(e) => setSearchDraft(e.target.value)}
             placeholder={t('browse.searchPlaceholder')}
           />
-          {filters.q && (
+          {searchDraft && (
             <button
               type="button"
-              onClick={() => setParam('q', null)}
+              onClick={() => {
+                setSearchDraft('');
+                setParam('q', null);
+              }}
               style={{ border: 0, background: 'transparent', color: 'inherit', cursor: 'pointer', padding: 0 }}
             >
               <X size={14} />

@@ -12,6 +12,7 @@ import { ExternalIdResolverService } from './external-id-resolver.service.js';
 import { FillerClassifierService } from './filler-classifier.service.js';
 import { AnimeIdentityValidator } from './anime-identity-validator.service.js';
 import { redisCache, SEVEN_DAYS_SECONDS } from '../../cache/redis-cache.service.js';
+import { episodeSyncService } from '../../sync/episode-sync.service.js';
 
 const inFlightEpisodeRequests = new Map<number, Promise<AnimeEpisodeCatalogue | null>>();
 const SHORT_CACHE_SECONDS = 300; // 5 minutes for dynamic / resolving / partial states
@@ -176,18 +177,21 @@ export class EpisodeResolverService {
           }
         }
 
-        // Optional MAL check if confirmedAiredCount is 0 and MAL ID exists
-        if (confirmedAiredCount === 0 && media.idMal) {
-          try {
-            const malData = await MalProvider.getAnimeById(media.idMal);
-            if (malData) {
-              if (malData.status === 'finished_airing' && malData.numEpisodes) {
-                confirmedAiredCount = malData.numEpisodes;
-              }
-            }
-          } catch {
-            // Non-blocking
-          }
+        // Fire independent lookups (MAL, External IDs, Filler Classification) concurrently
+        const malPromise =
+          confirmedAiredCount === 0 && media.idMal
+            ? MalProvider.getAnimeById(media.idMal).catch(() => null)
+            : Promise.resolve(null);
+        const extIdsPromise = ExternalIdResolverService.resolve(anilistId).catch(() => null);
+        const fillerPromise = FillerClassifierService.classifyAnime(
+          primaryTitle,
+          media.title?.romaji,
+          media.synonyms || []
+        ).catch(() => null);
+
+        const [malData, extIds] = await Promise.all([malPromise, extIdsPromise]);
+        if (malData && malData.status === 'finished_airing' && malData.numEpisodes) {
+          confirmedAiredCount = malData.numEpisodes;
         }
 
         // 8. Multi-Source Upstream Provider Metadata Collection
@@ -195,7 +199,6 @@ export class EpisodeResolverService {
         let primarySourceUsed: string = 'none';
 
         // 8.1 Provider Priority 1: TMDB TV Season Resolution
-        const extIds = await ExternalIdResolverService.resolve(anilistId);
         const tmdbId = extIds?.tmdbId;
         const mediaType = extIds?.mediaType;
 
@@ -378,14 +381,10 @@ export class EpisodeResolverService {
 
         // 11. Enrich Verified Released Episodes with Canon / Mixed / Filler Classifications
         try {
-          const classificationMap = await FillerClassifierService.classifyAnime(
-            primaryTitle,
-            media.title?.romaji,
-            media.synonyms || []
-          );
+          const classificationMap = await fillerPromise;
 
           for (const [epNum, ep] of verifiedReleasedMap.entries()) {
-            const info = classificationMap.get(epNum);
+            const info = classificationMap?.get(epNum);
             if (info) {
               ep.classification = info.classification;
               ep.classificationSource = info.source;
@@ -463,6 +462,60 @@ export class EpisodeResolverService {
               });
             }
           }
+        }
+
+        // 12.5 Merge durable schedule-synced episodes (created at airing time independently of HLS readiness)
+        try {
+          const syncedRows = await episodeSyncService.getCatalogEpisodesForAnime(anilistId);
+          if (syncedRows.length > 0) {
+            const posterFallback =
+              isValidImageUrl(media.coverImage?.large || media.coverImage?.extraLarge)
+                ? (media.coverImage?.large || media.coverImage?.extraLarge)
+                : undefined;
+            const epByNum = new Map<number, VerifiedEpisode>();
+            for (const ep of catalogueEpisodes) {
+              epByNum.set(ep.number, ep);
+            }
+            for (const synced of syncedRows) {
+              const existing = epByNum.get(synced.episodeNumber);
+              if (existing) {
+                if (!existing.thumbnail) {
+                  const thumb = synced.thumbnailUrl || synced.posterUrl || posterFallback;
+                  if (thumb && isValidImageUrl(thumb)) {
+                    existing.thumbnail = thumb;
+                  }
+                }
+                if (!existing.seasonNumber) {
+                  existing.seasonNumber = synced.seasonNumber;
+                }
+              } else {
+                const thumb = synced.thumbnailUrl || synced.posterUrl || posterFallback;
+                const validThumb = thumb && isValidImageUrl(thumb) ? thumb : undefined;
+                const added: VerifiedEpisode = {
+                  number: synced.episodeNumber,
+                  title: synced.title || `Episode ${synced.episodeNumber}`,
+                  airDate: new Date(synced.airingAt * 1000).toISOString().slice(0, 10),
+                  duration: media.duration,
+                  thumbnail: validThumb,
+                  isFiller: false,
+                  classification: 'UNKNOWN',
+                  classificationSource: 'episode_sync',
+                  hasSub: true,
+                  hasDub: false,
+                  metadataVerified: synced.metadataVerified,
+                  isPlayable: true,
+                  seasonNumber: synced.seasonNumber,
+                  source: 'episode_sync',
+                };
+                catalogueEpisodes.push(added);
+                epByNum.set(synced.episodeNumber, added);
+                airedEpisodeCount = Math.max(airedEpisodeCount, synced.episodeNumber);
+              }
+            }
+            catalogueEpisodes.sort((a, b) => a.number - b.number);
+          }
+        } catch {
+          // Non-fatal: continue with provider metadata if sync store read fails
         }
 
         // 13. Accurate Statistics & Honest Completeness Status

@@ -61,8 +61,12 @@ export interface AmbientSettings {
 export interface PlayerPreferences {
   preferredAudio: 'sub' | 'dub';
   defaultServer: PlayerServer;
+  playbackSpeed?: number;
+  volume?: number;
+  muted?: boolean;
   autoplayNext: boolean;
   autoSkip: boolean;
+  skipFiller?: boolean;
   markWatchedPercent: number;
   skipStepSec: number;
   longSkipSec: number;

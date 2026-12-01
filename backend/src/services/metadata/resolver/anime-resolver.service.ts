@@ -41,9 +41,6 @@ export class AnimeResolverService {
    */
   public static async resolveById(anilistId: number): Promise<ResolvedAnime | null> {
     const cacheKey = `resolved:anime:v11:${anilistId}`;
-    // Purge obsolete legacy cache keys
-    void redisCache.del(`resolved:anime:${anilistId}`);
-    void redisCache.del(`resolved:anime:v10:${anilistId}`);
 
     // 1. Check Shared Global 7-Day Redis Cache
     const cached = await redisCache.get<ResolvedAnime>(cacheKey);
@@ -94,39 +91,33 @@ export class AnimeResolverService {
     // 1. Resolve External IDs (AniList, MAL, TMDB, IMDb, OMDb)
     const extIds = await ExternalIdResolverService.resolveFromMedia(media);
 
-    // 2. Resolve Artwork (Logo, Backdrop, Poster, Banner, Trailer)
-    const artResult = await ArtworkResolverService.resolveArtwork(
-      media,
-      extIds.tmdbId,
-      extIds.mediaType
-    );
+    // 2. Resolve Artwork, TMDB Rating, and MAL Rating in parallel
+    const [artSettled, tmdbRatingSettled, malRatingSettled] = await Promise.allSettled([
+      ArtworkResolverService.resolveArtwork(media, extIds.tmdbId, extIds.mediaType),
+      extIds.tmdbId && extIds.mediaType
+        ? extIds.mediaType === 'movie'
+          ? TmdbProvider.getMovieDetails(extIds.tmdbId)
+          : TmdbProvider.getTvDetails(extIds.tmdbId)
+        : Promise.resolve(null),
+      extIds.malId && MalProvider.isConfigured()
+        ? MalProvider.getAnimeById(extIds.malId)
+        : Promise.resolve(null),
+    ]);
 
-    // 3. Resolve Ratings
+    const artResult =
+      artSettled.status === 'fulfilled'
+        ? artSettled.value
+        : await ArtworkResolverService.resolveArtwork(media, undefined, undefined);
+
     let tmdbRating: number | undefined = undefined;
-    if (extIds.tmdbId && extIds.mediaType) {
-      try {
-        const details = extIds.mediaType === 'movie'
-          ? await TmdbProvider.getMovieDetails(extIds.tmdbId)
-          : await TmdbProvider.getTvDetails(extIds.tmdbId);
-
-        if (details?.vote_average && details.vote_average > 0) {
-          tmdbRating = Number(details.vote_average.toFixed(1));
-        }
-      } catch {
-        // Non-fatal
-      }
+    if (tmdbRatingSettled.status === 'fulfilled' && tmdbRatingSettled.value?.vote_average) {
+      const avg = tmdbRatingSettled.value.vote_average;
+      if (avg > 0) tmdbRating = Number(avg.toFixed(1));
     }
 
     let malRating: number | undefined = undefined;
-    if (extIds.malId && MalProvider.isConfigured()) {
-      try {
-        const malDetails = await MalProvider.getAnimeById(extIds.malId);
-        if (malDetails?.mean) {
-          malRating = Number(malDetails.mean.toFixed(1));
-        }
-      } catch {
-        // Non-fatal
-      }
+    if (malRatingSettled.status === 'fulfilled' && malRatingSettled.value?.mean) {
+      malRating = Number(malRatingSettled.value.mean.toFixed(1));
     }
 
     const metadataSources: string[] = ['anilist'];

@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom';
 import { Captions, Mic, Star } from 'lucide-react';
 import type { AnimeTitle } from '@/src/types/anime';
 import { useApp } from '@/src/context/AppContext';
-import { getDisplayTitle } from '@/src/data/catalogService';
+import { getDisplayTitle } from '@/src/data/catalogHelpers';
 import { LibraryStatusTrigger } from './LibraryStatusTrigger';
 
 import type { UpcomingBadgeInfo } from '@/src/utils/homeSchedule';

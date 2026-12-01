@@ -1,5 +1,7 @@
 import { createClient, SupabaseClient, User } from '@supabase/supabase-js';
+import crypto from 'node:crypto';
 import { config } from '../../config/env.js';
+import { MemoryCacheService } from '../cache/memory-cache.service.js';
 
 export interface UserProfile {
   id: string;
@@ -43,6 +45,8 @@ export interface WatchHistoryItem {
 
 class SupabaseService {
   private client: SupabaseClient | null = null;
+  private adminClient: SupabaseClient | null = null;
+  private tokenVerifyCache = new MemoryCacheService(60 * 1000, 500);
   private isConfigured: boolean = false;
   private isInitialized: boolean = false;
   private isConnected: boolean = false;
@@ -75,6 +79,9 @@ class SupabaseService {
         }
 
         this.client = createClient(config.supabaseUrl, config.supabasePublishableKey, options);
+        if (config.supabaseServiceRoleKey) {
+          this.adminClient = createClient(config.supabaseUrl, config.supabaseServiceRoleKey, options);
+        }
         this.isInitialized = true;
         this.initError = null;
         console.log('[SupabaseService] Client initialized successfully for project:', new URL(config.supabaseUrl).host);
@@ -96,6 +103,14 @@ class SupabaseService {
 
   public getClient(): SupabaseClient | null {
     return this.client;
+  }
+
+  public getAdminClient(): SupabaseClient | null {
+    return this.adminClient;
+  }
+
+  public hasAdminClient(): boolean {
+    return this.adminClient !== null;
   }
 
   public isReady(): boolean {
@@ -197,16 +212,24 @@ class SupabaseService {
   }
 
   /**
-   * Verifies an incoming session token / JWT via Supabase GoTrue Auth.
+   * Verifies an incoming session token / JWT via Supabase GoTrue Auth,
+   * using a short 60s hashed in-memory cache to avoid redundant round-trips on burst requests.
    */
   public async verifyUserToken(token: string): Promise<User | null> {
-    if (!this.client) return null;
+    if (!this.client || !token) return null;
+
+    const tokenHash = crypto.createHash('sha256').update(token).digest('hex');
+    const cached = this.tokenVerifyCache.get<User>(tokenHash);
+    if (cached) {
+      return cached;
+    }
 
     try {
       const { data, error } = await this.client.auth.getUser(token);
       if (error || !data.user) {
         return null;
       }
+      this.tokenVerifyCache.set(tokenHash, data.user, 60 * 1000);
       return data.user;
     } catch {
       return null;

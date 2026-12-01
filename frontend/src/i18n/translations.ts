@@ -1,9 +1,27 @@
-import extractedRaw from './extracted-locales.json';
 import type { LocaleTag } from '@/src/types/i18n';
 import { DEFAULT_LOCALE } from './locales';
 
 type ExtractedDict = Record<string, Record<string, Record<string, string>>>;
-const extracted = extractedRaw as ExtractedDict;
+let extracted: ExtractedDict = {};
+let extractedLoadPromise: Promise<boolean> | null = null;
+
+/**
+ * Lazily loads the extracted multi-language dictionary only when a non-English
+ * locale is active, keeping 180+ KB of i18n JSON out of the initial JS bundle.
+ */
+export async function ensureLocaleLoaded(locale: LocaleTag): Promise<boolean> {
+  if (locale === DEFAULT_LOCALE) return false;
+  if (Object.keys(extracted).length > 0) return false;
+  if (!extractedLoadPromise) {
+    extractedLoadPromise = import('./extracted-locales.json')
+      .then((mod) => {
+        extracted = (mod.default ?? mod) as ExtractedDict;
+        return true;
+      })
+      .catch(() => false);
+  }
+  return extractedLoadPromise;
+}
 
 const UI_STRINGS_EN: Record<string, string> = {
   // Primary Navigation

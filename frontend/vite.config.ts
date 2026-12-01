@@ -21,6 +21,22 @@ export default defineConfig(({ mode }) => {
         '@7anime/shared': path.resolve(import.meta.dirname, '../shared/types/index.ts'),
       },
     },
+    build: {
+      rolldownOptions: {
+        output: {
+          manualChunks(id) {
+            if (!id.includes('node_modules')) return undefined;
+            if (id.includes('@supabase/')) return 'vendor-supabase';
+            if (id.includes('youtube-ambientlight')) return 'vendor-ambilight';
+            if (id.includes('lucide-react')) return 'vendor-icons';
+            if (id.includes('react-router') || id.includes('/react-dom/') || id.includes('\\react-dom\\') || id.includes('/react/') || id.includes('\\react\\')) {
+              return 'vendor-react';
+            }
+            return undefined;
+          },
+        },
+      },
+    },
     server: {
       port: 5173,
       proxy: {

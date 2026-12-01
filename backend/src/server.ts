@@ -1,10 +1,12 @@
 import express from 'express';
 import cors from 'cors';
+import zlib from 'node:zlib';
 import { config, getSanitizedConfigStatus, loadedEnvPath, validateEnvironment } from './config/env.js';
 import { supabaseService } from './services/supabase/supabase.service.js';
 import { healthRouter } from './routes/health.route.js';
 import { animeRouter } from './routes/anime.route.js';
 import { authRouter } from './routes/auth.route.js';
+import { episodeSyncService } from './services/sync/episode-sync.service.js';
 
 const app = express();
 
@@ -57,6 +59,45 @@ app.use(cors(corsOptions));
 app.options('*', cors(corsOptions));
 
 app.use(express.json({ limit: '1mb' }));
+
+// Lightweight zero-dependency gzip compression for JSON & text responses >= 1 KB
+app.use((req, res, next) => {
+  const accept = String(req.headers['accept-encoding'] || '');
+  if (!accept.includes('gzip') || req.method === 'HEAD') {
+    return next();
+  }
+
+  const origSend = res.send.bind(res);
+  (res as any).send = (body: unknown) => {
+    if (res.headersSent || res.statusCode === 304 || res.statusCode === 204 || res.getHeader('Content-Encoding')) {
+      return origSend(body as any);
+    }
+    const buf =
+      typeof body === 'string'
+        ? Buffer.from(body)
+        : Buffer.isBuffer(body)
+          ? body
+          : body && typeof body === 'object'
+            ? Buffer.from(JSON.stringify(body))
+            : null;
+    if (!buf || buf.length < 1024) {
+      return origSend(body as any);
+    }
+    if (body && typeof body === 'object' && !Buffer.isBuffer(body) && !res.getHeader('Content-Type')) {
+      res.setHeader('Content-Type', 'application/json; charset=utf-8');
+    }
+    try {
+      const gz = zlib.gzipSync(buf, { level: 4 });
+      res.setHeader('Content-Encoding', 'gzip');
+      res.setHeader('Vary', 'Accept-Encoding');
+      res.removeHeader('Content-Length');
+      return origSend(gz);
+    } catch {
+      return origSend(body as any);
+    }
+  };
+  next();
+});
 
 // Lightweight root health check for Render web service monitors
 app.use('/health', healthRouter);
@@ -111,11 +152,15 @@ const server = app.listen(PORT, HOST, () => {
   if (validation.warnings.length > 0) {
     validation.warnings.forEach((warn) => console.log(`[7Anime Backend Warning] ${warn}`));
   }
+
+  // Start durable schedule-driven episode synchronization engine (no-op in test env)
+  episodeSyncService.startScheduler();
 });
 
 // Graceful shutdown handling for Render zero-downtime deploys
 const gracefulShutdown = (signal: string) => {
   console.log(`[7Anime Backend] Received ${signal}. Starting graceful shutdown...`);
+  episodeSyncService.stopScheduler();
   server.close(() => {
     console.log('[7Anime Backend] HTTP server closed cleanly. Exiting process.');
     process.exit(0);

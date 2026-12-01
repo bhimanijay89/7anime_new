@@ -3,12 +3,18 @@ import { supabase, signOutSupabase } from '@/src/services/supabase';
 import {
   DEFAULT_LOCALE,
   detectBrowserLocale,
+  getDetectedBrowserLanguageName,
   getLocaleDir,
   getLocaleEntry,
+  getNavigatorLanguages,
   isValidLocale,
   LOCALES,
 } from '@/src/i18n/locales';
-import { translate } from '@/src/i18n/translations';
+import {
+  detectUserTimeZone,
+  isValidTimeZone,
+} from '@/src/utils/scheduleTimezone';
+import { translate, ensureLocaleLoaded } from '@/src/i18n/translations';
 import type { LocaleEntry, LocaleTag, TextDir } from '@/src/types/i18n';
 import type {
   AmbientSettings,
@@ -40,14 +46,14 @@ import {
 } from '@/src/utils/libraryStore';
 import { applyThemeToDocument } from '@/src/utils/themeUtils';
 import {
-  INITIAL_CHAT_MESSAGES,
   INITIAL_COMMUNITY_THREADS,
   INITIAL_WATCH_ROOMS,
-} from '@/src/data/catalogService';
+} from '@/src/data/catalogHelpers';
 import { apiClient, UserProfileResponse } from '@/src/services/apiClient';
 
 const STORAGE_KEYS = {
   locale: '7anime:locale:v1',
+  timeZone: '7anime:timezone:v1',
   theme: '7anime:theme:v1',
   content: '7anime:content:v1',
   player: '7anime:player:v1',
@@ -89,6 +95,7 @@ export const DEFAULT_PLAYER_PREFS: PlayerPreferences = {
   defaultServer: 'server1',
   autoplayNext: true,
   autoSkip: true,
+  skipFiller: false,
   markWatchedPercent: 90,
   skipStepSec: 10,
   longSkipSec: 90,
@@ -159,12 +166,19 @@ interface ToastMessage {
 }
 
 interface AppContextValue {
-  // i18n
+  // i18n & timezone
   locale: LocaleTag;
+  localePreference: 'auto' | LocaleTag;
+  detectedLocaleLabel: string;
   localeEntry: LocaleEntry;
   locales: readonly LocaleEntry[];
   dir: TextDir;
   setLocale: (tag: LocaleTag) => void;
+  resetLocaleToAuto: () => void;
+  timeZone: string;
+  timeZonePreference: 'auto' | string;
+  detectedTimeZone: string;
+  setTimeZonePreference: (tz: 'auto' | string) => void;
   t: (key: string, params?: Record<string, string | number>) => string;
 
   // Preferences
@@ -236,15 +250,39 @@ interface AppContextValue {
 const AppContext = createContext<AppContextValue | null>(null);
 
 export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const [localePreference, setLocalePreferenceState] = useState<'auto' | LocaleTag>(() => {
+    try {
+      const saved = localStorage.getItem(STORAGE_KEYS.locale);
+      if (isValidLocale(saved)) return saved;
+    } catch {
+      // ignore storage read errors
+    }
+    return 'auto';
+  });
+
   const [locale, setLocaleState] = useState<LocaleTag>(() => {
     try {
       const saved = localStorage.getItem(STORAGE_KEYS.locale);
       if (isValidLocale(saved)) return saved;
-      return detectBrowserLocale(typeof navigator !== 'undefined' ? navigator.languages : []);
+      return detectBrowserLocale(getNavigatorLanguages());
     } catch {
       return DEFAULT_LOCALE;
     }
   });
+
+  const [timeZonePreference, setTimeZonePreferenceState] = useState<'auto' | string>(() => {
+    try {
+      const saved = localStorage.getItem(STORAGE_KEYS.timeZone);
+      if (isValidTimeZone(saved)) return saved;
+    } catch {
+      // ignore storage read errors
+    }
+    return 'auto';
+  });
+
+  const detectedTimeZone = useMemo(() => detectUserTimeZone(), []);
+  const timeZone = timeZonePreference === 'auto' ? detectedTimeZone : timeZonePreference;
+  const detectedLocaleLabel = useMemo(() => getDetectedBrowserLanguageName(), []);
 
   const [themePrefs, setThemePrefs] = useState<ThemePreferences>(() =>
     readJson(STORAGE_KEYS.theme, DEFAULT_THEME_PREFS)
@@ -347,13 +385,38 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   });
 
-  const [chatMessages, setChatMessages] = useState<ChatMessage[]>(INITIAL_CHAT_MESSAGES);
+  const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
   const [threads, setThreads] = useState<ForumThread[]>(INITIAL_COMMUNITY_THREADS);
   const [watchRooms, setWatchRooms] = useState<WatchRoom[]>(INITIAL_WATCH_ROOMS);
 
   // Overlays
   const [searchOpen, setSearchOpen] = useState(false);
   const [chatOpen, setChatOpen] = useState(false);
+
+  // Dynamically hydrate initial chat history & extracted non-English locales only when needed
+  const [, setLocaleBundleRev] = useState(0);
+  useEffect(() => {
+    let active = true;
+    void ensureLocaleLoaded(locale).then((newlyLoaded) => {
+      if (active && newlyLoaded) {
+        setLocaleBundleRev((r) => r + 1);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [locale]);
+
+  const chatHydratedRef = useRef(false);
+  useEffect(() => {
+    if (!chatOpen || chatHydratedRef.current) return;
+    chatHydratedRef.current = true;
+    import('@/src/data/catalogService')
+      .then((mod) => {
+        setChatMessages((prev) => (prev.length > 0 ? prev : mod.INITIAL_CHAT_MESSAGES));
+      })
+      .catch(() => {});
+  }, [chatOpen]);
   const [authOpen, setAuthOpen] = useState(false);
   const [reportOpen, setReportOpen] = useState(false);
   const [requestAnimeOpen, setRequestAnimeOpen] = useState(false);
@@ -368,16 +431,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }, 2800);
   }, []);
 
-  // Apply locale & dir to <html>
+  // Apply locale & dir to <html> (never auto-persists automatic browser detection as a manual override)
   useEffect(() => {
     const dir = getLocaleDir(locale);
     document.documentElement.setAttribute('lang', locale);
     document.documentElement.setAttribute('dir', dir);
-    try {
-      localStorage.setItem(STORAGE_KEYS.locale, locale);
-    } catch {
-      // ignore storage quota errors
-    }
   }, [locale]);
 
   // Apply theme & accent to <html>
@@ -412,10 +470,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     } catch {}
   }, [privacyPrefs]);
 
+  // Debounced persistence for library state to avoid main-thread JSON serialization on rapid progress updates
   useEffect(() => {
-    try {
-      localStorage.setItem(STORAGE_KEYS.library, JSON.stringify(library));
-    } catch {}
+    const timer = window.setTimeout(() => {
+      try {
+        localStorage.setItem(STORAGE_KEYS.library, JSON.stringify(library));
+      } catch {}
+    }, 400);
+    return () => window.clearTimeout(timer);
   }, [library]);
 
   useEffect(() => {
@@ -473,7 +535,43 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   }, []);
 
   const setLocale = useCallback((tag: LocaleTag) => {
-    if (isValidLocale(tag)) setLocaleState(tag);
+    if (!isValidLocale(tag)) return;
+    setLocalePreferenceState(tag);
+    setLocaleState(tag);
+    try {
+      localStorage.setItem(STORAGE_KEYS.locale, tag);
+    } catch {
+      // ignore storage quota errors
+    }
+  }, []);
+
+  const resetLocaleToAuto = useCallback(() => {
+    setLocalePreferenceState('auto');
+    setLocaleState(detectBrowserLocale(getNavigatorLanguages()));
+    try {
+      localStorage.removeItem(STORAGE_KEYS.locale);
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
+
+  const setTimeZonePreference = useCallback((tz: 'auto' | string) => {
+    if (tz === 'auto') {
+      setTimeZonePreferenceState('auto');
+      try {
+        localStorage.removeItem(STORAGE_KEYS.timeZone);
+      } catch {
+        // ignore storage errors
+      }
+      return;
+    }
+    if (!isValidTimeZone(tz)) return;
+    setTimeZonePreferenceState(tz);
+    try {
+      localStorage.setItem(STORAGE_KEYS.timeZone, tz);
+    } catch {
+      // ignore storage errors
+    }
   }, []);
 
   const t = useCallback(
@@ -945,8 +1043,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setPlayerPrefs(DEFAULT_PLAYER_PREFS);
     setCaptionPrefs(DEFAULT_CAPTION_PREFS);
     setRecentSearches([]);
+    resetLocaleToAuto();
+    setTimeZonePreference('auto');
     showToast('Device data reset');
-  }, [showToast]);
+  }, [resetLocaleToAuto, setTimeZonePreference, showToast]);
 
   const addRecentSearch = useCallback((q: string) => {
     const clean = q.trim();
@@ -1069,67 +1169,137 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const watchTimeMinutes = useMemo(() => computeWatchTimeMinutes(library), [library]);
 
-  const value: AppContextValue = {
-    locale,
-    localeEntry: getLocaleEntry(locale),
-    locales: LOCALES,
-    dir: getLocaleDir(locale),
-    setLocale,
-    t,
-    themePrefs,
-    setThemePrefs,
-    contentPrefs,
-    setContentPrefs,
-    playerPrefs,
-    setPlayerPrefs,
-    captionPrefs,
-    setCaptionPrefs,
-    privacyPrefs,
-    setPrivacyPrefs,
-    discordPrefs,
-    setDiscordPrefs,
-    resetPlayerPrefs,
-    user,
-    signIn,
-    signOut,
-    updateUserProfile,
-    library,
-    setAnimeStatus,
-    removeAnimeFromLibrary,
-    toggleAnimeInFolder,
-    addLibraryFolder,
-    logWatchProgress,
-    toggleLikeAnime,
-    clearHistory,
-    exportStorageJson,
-    importBackupJson,
-    resetDeviceData,
-    watchTimeMinutes,
-    recentSearches,
-    addRecentSearch,
-    clearRecentSearches,
-    chatMessages,
-    sendChatMessage,
-    threads,
-    createThread,
-    replyToThread,
-    watchRooms,
-    createWatchRoom,
-    searchOpen,
-    setSearchOpen,
-    chatOpen,
-    setChatOpen,
-    authOpen,
-    setAuthOpen,
-    reportOpen,
-    setReportOpen,
-    requestAnimeOpen,
-    setRequestAnimeOpen,
-    backupBannerDismissed,
-    dismissBackupBanner: () => setBackupBannerDismissed(true),
-    showToast,
-    toast,
-  };
+  const dismissBackupBanner = useCallback(() => setBackupBannerDismissed(true), []);
+  const localeEntry = useMemo(() => getLocaleEntry(locale), [locale]);
+  const dir = useMemo(() => getLocaleDir(locale), [locale]);
+
+  const value = useMemo<AppContextValue>(
+    () => ({
+      locale,
+      localePreference,
+      detectedLocaleLabel,
+      localeEntry,
+      locales: LOCALES,
+      dir,
+      setLocale,
+      resetLocaleToAuto,
+      timeZone,
+      timeZonePreference,
+      detectedTimeZone,
+      setTimeZonePreference,
+      t,
+      themePrefs,
+      setThemePrefs,
+      contentPrefs,
+      setContentPrefs,
+      playerPrefs,
+      setPlayerPrefs,
+      captionPrefs,
+      setCaptionPrefs,
+      privacyPrefs,
+      setPrivacyPrefs,
+      discordPrefs,
+      setDiscordPrefs,
+      resetPlayerPrefs,
+      user,
+      signIn,
+      signOut,
+      updateUserProfile,
+      library,
+      setAnimeStatus,
+      removeAnimeFromLibrary,
+      toggleAnimeInFolder,
+      addLibraryFolder,
+      logWatchProgress,
+      toggleLikeAnime,
+      clearHistory,
+      exportStorageJson,
+      importBackupJson,
+      resetDeviceData,
+      watchTimeMinutes,
+      recentSearches,
+      addRecentSearch,
+      clearRecentSearches,
+      chatMessages,
+      sendChatMessage,
+      threads,
+      createThread,
+      replyToThread,
+      watchRooms,
+      createWatchRoom,
+      searchOpen,
+      setSearchOpen,
+      chatOpen,
+      setChatOpen,
+      authOpen,
+      setAuthOpen,
+      reportOpen,
+      setReportOpen,
+      requestAnimeOpen,
+      setRequestAnimeOpen,
+      backupBannerDismissed,
+      dismissBackupBanner,
+      showToast,
+      toast,
+    }),
+    [
+      locale,
+      localePreference,
+      detectedLocaleLabel,
+      localeEntry,
+      dir,
+      setLocale,
+      resetLocaleToAuto,
+      timeZone,
+      timeZonePreference,
+      detectedTimeZone,
+      setTimeZonePreference,
+      t,
+      themePrefs,
+      contentPrefs,
+      playerPrefs,
+      setPlayerPrefs,
+      captionPrefs,
+      privacyPrefs,
+      discordPrefs,
+      resetPlayerPrefs,
+      user,
+      signIn,
+      signOut,
+      updateUserProfile,
+      library,
+      setAnimeStatus,
+      removeAnimeFromLibrary,
+      toggleAnimeInFolder,
+      addLibraryFolder,
+      logWatchProgress,
+      toggleLikeAnime,
+      clearHistory,
+      exportStorageJson,
+      importBackupJson,
+      resetDeviceData,
+      watchTimeMinutes,
+      recentSearches,
+      addRecentSearch,
+      clearRecentSearches,
+      chatMessages,
+      sendChatMessage,
+      threads,
+      createThread,
+      replyToThread,
+      watchRooms,
+      createWatchRoom,
+      searchOpen,
+      chatOpen,
+      authOpen,
+      reportOpen,
+      requestAnimeOpen,
+      backupBannerDismissed,
+      dismissBackupBanner,
+      showToast,
+      toast,
+    ]
+  );
 
   return <AppContext.Provider value={value}>{children}</AppContext.Provider>;
 };

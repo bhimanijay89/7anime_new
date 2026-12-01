@@ -51,6 +51,11 @@ export interface AppConfig {
   // Supabase
   supabaseUrl?: string;
   supabasePublishableKey?: string;
+  supabaseServiceRoleKey?: string;
+
+  // Schedule-driven Episode Synchronization
+  episodeSyncEnabled: boolean;
+  episodeSyncDataFile: string;
 
   // Upstash Redis
   upstashRedisRestUrl?: string;
@@ -123,6 +128,11 @@ export const config: AppConfig = {
   // Supabase
   supabaseUrl: cleanEnvVal(process.env.SUPABASE_URL),
   supabasePublishableKey: cleanEnvVal(process.env.SUPABASE_PUBLISHABLE_KEY),
+  supabaseServiceRoleKey: cleanEnvVal(process.env.SUPABASE_SERVICE_ROLE_KEY),
+
+  // Schedule-driven Episode Synchronization
+  episodeSyncEnabled: process.env.EPISODE_SYNC_ENABLED !== 'false' && process.env.NODE_ENV !== 'test',
+  episodeSyncDataFile: cleanEnvVal(process.env.EPISODE_SYNC_DATA_FILE) || path.resolve(process.cwd(), '.data/episode-sync-state.json'),
 
   // Upstash Redis
   upstashRedisRestUrl: cleanEnvVal(process.env.UPSTASH_REDIS_REST_URL),

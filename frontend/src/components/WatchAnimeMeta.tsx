@@ -19,6 +19,7 @@ import {
 import type { AnimeTitle } from '@/src/types/anime';
 import type { WatchOrderItem } from '@/src/utils/watchRelations';
 import { useApp } from '@/src/context/AppContext';
+import { apiClient } from '@/src/services/apiClient';
 import { LibraryStatusTrigger } from './LibraryStatusTrigger';
 import { AniListMark, MyAnimeListMark } from './TrackerMarks';
 
@@ -31,7 +32,10 @@ export const WatchAnimeMeta: React.FC<WatchAnimeMetaProps> = ({ anime, watchOrde
   const navigate = useNavigate();
   const { createWatchRoom, user, showToast } = useApp();
 
-  const [notifyOn, setNotifyOn] = useState(false);
+  const [notifyOn, setNotifyOn] = useState(() => apiClient.isAnimeAlertSubscribed(anime.id));
+  useEffect(() => {
+    setNotifyOn(apiClient.isAnimeAlertSubscribed(anime.id));
+  }, [anime.id]);
   const [vote, setVote] = useState<'up' | 'down' | null>(null);
   const [synExpanded, setSynExpanded] = useState(false);
   const [trailerOpen, setTrailerOpen] = useState(false);
@@ -137,8 +141,16 @@ export const WatchAnimeMeta: React.FC<WatchAnimeMetaProps> = ({ anime, watchOrde
                 aria-label="Episode alerts"
                 title={notifyOn ? 'Alerts enabled' : 'Notify on new episodes'}
                 onClick={() => {
-                  setNotifyOn((p) => !p);
-                  showToast(notifyOn ? 'Episode alerts turned off' : 'Episode alerts enabled');
+                  const next = !notifyOn;
+                  setNotifyOn(next);
+                  void apiClient.setAnimeAlertSubscribed({
+                    anilistId: Number(anime.anilistId ?? anime.id),
+                    animeTitle: anime.title,
+                    routeId: anime.routeId,
+                    posterUrl: anime.poster,
+                    enabled: next,
+                  });
+                  showToast(next ? 'Episode alerts enabled' : 'Episode alerts turned off');
                 }}
               >
                 <Bell size={15} />

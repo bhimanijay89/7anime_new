@@ -585,7 +585,7 @@ test('createHlsPlaybackController integrates full lifecycle, expired re-resolve,
   nativeController.destroy();
 });
 
-test('resolveAniVaultStream deduplicates concurrent calls, caches, retries 5xx once, and supports bypassCache', async () => {
+test('resolveAniVaultStream deduplicates concurrent calls, caches, performs single failure attempt, and supports bypassCache', async () => {
   resetAniVaultApiCache();
   let calls = 0;
 
@@ -604,7 +604,7 @@ test('resolveAniVaultStream deduplicates concurrent calls, caches, retries 5xx o
     );
   };
 
-  // First two concurrent calls collapse into one network sequence (with 1 transient 503 retry -> calls becomes 2)
+  // Concurrent calls collapse into a single HTTP request (no hidden background retries)
   const [r1, r2] = await Promise.all([
     resolveAniVaultStream({
       server: 'default',
@@ -621,23 +621,12 @@ test('resolveAniVaultStream deduplicates concurrent calls, caches, retries 5xx o
       fetchImpl: mockFetch,
     }),
   ]);
-  assert.equal(r1.ok, true);
-  assert.equal(r2.ok, true);
-  assert.equal(calls, 2);
+  assert.equal(r1.ok, false);
+  assert.equal(r2.ok, false);
+  assert.equal(calls, 1);
 
-  // Cached hit avoids network call
+  // Explicit Retry (bypassCache) issues one fresh request and succeeds
   const r3 = await resolveAniVaultStream({
-    server: 'default',
-    anilistId: 21,
-    episodeNumber: 5,
-    audioMode: 'sub',
-    fetchImpl: mockFetch,
-  });
-  assert.equal(r3.ok, true);
-  assert.equal(calls, 2);
-
-  // bypassCache refreshes immediately
-  const r4 = await resolveAniVaultStream({
     server: 'default',
     anilistId: 21,
     episodeNumber: 5,
@@ -645,7 +634,59 @@ test('resolveAniVaultStream deduplicates concurrent calls, caches, retries 5xx o
     bypassCache: true,
     fetchImpl: mockFetch,
   });
+  assert.equal(r3.ok, true);
+  assert.equal(calls, 2);
+
+  // Cached hit avoids network call
+  const r4 = await resolveAniVaultStream({
+    server: 'default',
+    anilistId: 21,
+    episodeNumber: 5,
+    audioMode: 'sub',
+    fetchImpl: mockFetch,
+  });
   assert.equal(r4.ok, true);
-  assert.equal(calls, 3);
+  assert.equal(calls, 2);
   resetAniVaultApiCache();
+});
+
+test('hlsPlaybackController discovers and switches multi-track HLS audio cleanly', async () => {
+  ensureWindowGlobals();
+  const { Ctor, instances } = createMockHlsClass(true);
+  const video = new MockVideo();
+  let latestAudioTracks: number[] = [];
+  let selectedAudio = -1;
+
+  const controller = createHlsPlaybackController({
+    video: video as unknown as HTMLVideoElement,
+    source: 'https://anivault.example/proxy/audio.m3u8',
+    loadHls: async () => Ctor,
+    onAudioStateChange: (state) => {
+      latestAudioTracks = state.tracks.map((t) => t.id);
+      selectedAudio = state.selectedTrack;
+    },
+  });
+
+  await controller.start();
+  const hls = instances[0];
+  hls.audioTracks = [
+    { id: 0, name: 'Japanese', lang: 'ja', default: true },
+    { id: 1, name: 'English', lang: 'en', default: false },
+  ];
+  hls.audioTrack = 0;
+
+  hls.emit(Ctor.Events.MANIFEST_PARSED, {
+    levels: [{ width: 1920, height: 1080, bitrate: 4_500_000 }],
+    firstLevel: 0,
+  });
+
+  assert.deepEqual(latestAudioTracks, [0, 1]);
+  assert.equal(selectedAudio, 0);
+
+  const switched = controller.selectAudioTrack(1);
+  assert.equal(switched, true);
+  assert.equal(hls.audioTrack, 1);
+  assert.equal(selectedAudio, 1);
+
+  controller.destroy();
 });

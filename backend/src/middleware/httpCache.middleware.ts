@@ -56,9 +56,10 @@ export function httpCacheMiddleware(options: HttpCacheOptions = {}) {
 
     if (originalJson) {
       res.json = (body: any): Response => {
+        let serializedBody: string | null = null;
         try {
-          const bodyStr = typeof body === 'string' ? body : JSON.stringify(body);
-          const hash = crypto.createHash('sha1').update(bodyStr).digest('hex').slice(0, 16);
+          serializedBody = typeof body === 'string' ? body : JSON.stringify(body);
+          const hash = crypto.createHash('sha1').update(serializedBody).digest('hex').slice(0, 16);
           const etag = `W/"${hash}"`;
 
           res.setHeader('ETag', etag);
@@ -69,6 +70,14 @@ export function httpCacheMiddleware(options: HttpCacheOptions = {}) {
           }
         } catch {
           // Fall back to sending raw response
+        }
+
+        // Single-pass send on real Express responses avoids duplicate JSON.stringify
+        if (serializedBody !== null && originalSend && 'app' in res) {
+          if (!res.getHeader('Content-Type')) {
+            res.setHeader('Content-Type', 'application/json; charset=utf-8');
+          }
+          return originalSend(serializedBody);
         }
 
         return originalJson(body);

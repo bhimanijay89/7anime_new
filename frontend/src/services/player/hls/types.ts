@@ -98,6 +98,27 @@ export interface QualityState {
   autoLevelCapping: number;
 }
 
+export interface HlsAudioTrackInfo {
+  id: number;
+  name: string;
+  lang: string;
+  default: boolean;
+  groupId?: string;
+}
+
+export interface AudioTrackState {
+  tracks: HlsAudioTrackInfo[];
+  selectedTrack: number;
+}
+
+export interface SubtitleTrackOption {
+  index: number;
+  label: string;
+  lang: string;
+  source: 'textTrack' | 'hls';
+  default: boolean;
+}
+
 export type RecoveryClassification =
   | 'expired_url'
   | 'network_transient'
@@ -188,6 +209,10 @@ export interface HlsInstanceLike {
   readonly autoLevelEnabled: boolean;
   readonly bandwidthEstimate: number;
   readonly ttfbEstimate?: number;
+  audioTracks?: Array<{ id?: number; name?: string; lang?: string; default?: boolean; groupId?: string }>;
+  audioTrack?: number;
+  subtitleTracks?: Array<{ id?: number; name?: string; lang?: string; default?: boolean }>;
+  subtitleTrack?: number;
   loadSource: (url: string) => void;
   attachMedia: (media: HTMLMediaElement) => void;
   detachMedia?: () => void;
@@ -213,6 +238,10 @@ export interface HlsConstructorLike {
     FRAG_BUFFERED: string;
     BUFFER_APPENDED: string;
     STALL_RESOLVED?: string;
+    AUDIO_TRACKS_UPDATED?: string;
+    AUDIO_TRACK_SWITCHED?: string;
+    SUBTITLE_TRACKS_UPDATED?: string;
+    SUBTITLE_TRACK_SWITCH?: string;
   };
   ErrorTypes: {
     NETWORK_ERROR: string;

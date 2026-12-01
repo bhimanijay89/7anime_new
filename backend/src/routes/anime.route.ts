@@ -4,8 +4,9 @@ import { httpCacheMiddleware } from '../middleware/httpCache.middleware.js';
 
 export const animeRouter = Router();
 
-// Provider & Circuit Breaker Health Status (Live, non-cached)
+// Provider, Sync & Circuit Breaker Health Status (Live, non-cached)
 animeRouter.get('/providers/status', AnimeController.getProviderStatus);
+animeRouter.get('/sync/status', AnimeController.getEpisodeSyncStatus);
 
 // Apply L4 CDN / HTTP Cache with ETag support to public metadata routes
 animeRouter.use(httpCacheMiddleware({
@@ -13,6 +14,9 @@ animeRouter.use(httpCacheMiddleware({
   sMaxAgeSec: 3600, // 1 hour shared edge/CDN cache
   staleWhileRevalidateSec: 86400, // 24 hours SWR window
 }));
+
+// Recent episode release notifications
+animeRouter.get('/notifications/recent', AnimeController.getRecentEpisodeNotifications);
 
 // Real Recently Aired Episodes
 animeRouter.get('/recent-airing', AnimeController.getRecentAiring);

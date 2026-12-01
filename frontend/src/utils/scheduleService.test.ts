@@ -1,108 +1,108 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {
-  computeWeeklyCalendar,
-  assignEpisodesToCalendar,
-  formatIstTime,
-  formatScheduleCountdown,
-} from '../services/scheduleService';
 import type { AiringScheduleItem } from '@7anime/shared';
+import {
+  assignEpisodesToCalendar,
+  computeWeeklyCalendar,
+  detectUserTimeZone,
+  formatLocalTime,
+  formatScheduleCountdown,
+} from './scheduleTimezone.ts';
 
-test('computeWeeklyCalendar returns exactly 7 days starting from Monday', () => {
-  const ref = new Date('2026-11-23T12:00:00Z'); // Monday in IST as well
-  const cal = computeWeeklyCalendar(0, ref);
-
-  assert.equal(cal.days.length, 7);
-  assert.equal(cal.days[0].dayName, 'Monday');
-  assert.equal(cal.days[0].shortName, 'Mon');
-  assert.equal(cal.days[6].dayName, 'Sunday');
-  assert.equal(cal.days[6].shortName, 'Sun');
-  assert.equal(cal.days[0].dateStr, '2026-11-23');
-  assert.equal(cal.days[6].dateStr, '2026-11-29');
-});
-
-test('computeWeeklyCalendar handles week offsets accurately', () => {
-  const ref = new Date('2026-11-23T12:00:00Z');
-  const prevWeek = computeWeeklyCalendar(-1, ref);
-  const nextWeek = computeWeeklyCalendar(1, ref);
-
-  assert.equal(prevWeek.days[0].dateStr, '2026-11-16');
-  assert.equal(prevWeek.days[6].dateStr, '2026-11-22');
-
-  assert.equal(nextWeek.days[0].dateStr, '2026-11-30');
-  assert.equal(nextWeek.days[6].dateStr, '2026-12-06');
-});
-
-test('computeWeeklyCalendar handles month boundary crossing smoothly', () => {
-  // Reference: Dec 01, 2026 (Tuesday)
-  const ref = new Date('2026-12-01T12:00:00Z');
-  const cal = computeWeeklyCalendar(0, ref);
-
-  assert.equal(cal.days[0].dayName, 'Monday');
-  assert.equal(cal.days[0].dateStr, '2026-11-30');
-  assert.equal(cal.days[1].dayName, 'Tuesday');
-  assert.equal(cal.days[1].dateStr, '2026-12-01');
-  assert.equal(cal.days[6].dateStr, '2026-12-06');
-});
-
-test('formatIstTime converts UTC timestamps to Asia/Kolkata 12-hour format', () => {
-  // 12:00:00 UTC = 17:30:00 IST (05:30 PM)
-  const utcSec = Math.floor(new Date('2026-11-23T12:00:00Z').getTime() / 1000);
-  const formatted = formatIstTime(utcSec);
-
-  assert.ok(formatted.includes('05:30 PM IST') || formatted.includes('5:30 PM IST'), `Expected 5:30 PM IST, got ${formatted}`);
-});
-
-test('assignEpisodesToCalendar assigns episodes to correct IST day even across midnight UTC', () => {
-  // An episode airing at 20:00 UTC on Nov 23
-  // In IST (+5:30), that is 01:30 AM on Nov 24 (Tuesday)!
-  const airingAtUtc = Math.floor(new Date('2026-11-23T20:00:00Z').getTime() / 1000);
-
-  const mockEpisode: AiringScheduleItem = {
-    id: 101,
-    anilistId: 21,
-    routeId: 'one-piece-21',
-    title: 'One Piece',
-    episode: 1181,
-    airingAt: airingAtUtc,
+function makeEpisode(airingAt: number, title = 'Midnight Cross Show'): AiringScheduleItem {
+  return {
+    id: airingAt,
+    anilistId: 1001,
+    routeId: 'midnight-cross-show-1001',
+    title,
+    episode: 5,
+    airingAt,
     timeUntilAiring: 3600,
     status: 'upcoming',
-    poster: 'https://example.com/poster.jpg',
-    genres: ['Action', 'Adventure'],
-    studios: ['Toei Animation'],
+    genres: ['Action'],
   };
+}
 
-  const ref = new Date('2026-11-23T12:00:00Z');
-  const cal = computeWeeklyCalendar(0, ref);
-  const assigned = assignEpisodesToCalendar(cal, [mockEpisode]);
-
-  // Nov 23 (Monday) should have 0 episodes
-  assert.equal(assigned.days[0].episodes.length, 0);
-  // Nov 24 (Tuesday) should have the episode!
-  assert.equal(assigned.days[1].episodes.length, 1);
-  assert.equal(assigned.days[1].episodes[0].id, 101);
+test('detectUserTimeZone resolves a valid runtime IANA timezone string', () => {
+  const tz = detectUserTimeZone();
+  assert.equal(typeof tz, 'string');
+  assert.ok(tz.length > 0);
+  // Ensure Intl accepts it without throwing
+  assert.doesNotThrow(() => new Intl.DateTimeFormat('en-US', { timeZone: tz }));
 });
 
-test('formatScheduleCountdown reports Aired vs live countdown accurately', () => {
-  const now = 1700000000;
+test('computeWeeklyCalendar builds 7 Monday-Sunday days in any IANA timezone', () => {
+  const ref = new Date('2026-11-26T12:00:00Z'); // Thursday
+  for (const tz of ['Asia/Kolkata', 'Europe/Berlin', 'Asia/Tokyo', 'America/New_York']) {
+    const cal = computeWeeklyCalendar(0, ref, tz, 'en-US');
+    assert.equal(cal.timeZone, tz);
+    assert.equal(cal.days.length, 7);
+    assert.equal(cal.days[0].dayName, 'Monday');
+    assert.equal(cal.days[6].dayName, 'Sunday');
+    assert.equal(cal.days.filter((d) => d.isToday).length, 1);
+  }
+});
 
-  const past = formatScheduleCountdown(now - 100, now);
-  assert.equal(past.isAired, true);
-  assert.equal(past.label, 'Aired');
+test('assignEpisodesToCalendar handles midnight rollovers dynamically across timezones', () => {
+  // 2026-11-26 23:30:00 UTC (Thursday night UTC)
+  // In America/New_York (UTC-5): 2026-11-26 18:30 (Thursday 2026-11-26)
+  // In Europe/Berlin (UTC+1):   2026-11-27 00:30 (Friday 2026-11-27)
+  // In Asia/Kolkata (UTC+5:30): 2026-11-27 05:00 (Friday 2026-11-27)
+  // In Asia/Tokyo (UTC+9):      2026-11-27 08:30 (Friday 2026-11-27)
+  const utcMidnightCross = Math.floor(new Date('2026-11-26T23:30:00Z').getTime() / 1000);
+  const ref = new Date('2026-11-26T12:00:00Z');
+  const ep = makeEpisode(utcMidnightCross);
 
-  const in30s = formatScheduleCountdown(now + 30, now);
-  assert.equal(in30s.isAired, false);
-  assert.equal(in30s.label, 'in 30s');
+  const nyCal = assignEpisodesToCalendar(computeWeeklyCalendar(0, ref, 'America/New_York'), [ep]);
+  assert.equal(nyCal.days.find((d) => d.dateStr === '2026-11-26')?.episodes.length, 1);
+  assert.equal(nyCal.days.find((d) => d.dateStr === '2026-11-27')?.episodes.length, 0);
 
-  const in5m = formatScheduleCountdown(now + 300, now);
-  assert.equal(in5m.isAired, false);
-  assert.ok(in5m.label.startsWith('in 5m'));
+  const berlinCal = assignEpisodesToCalendar(computeWeeklyCalendar(0, ref, 'Europe/Berlin'), [ep]);
+  assert.equal(berlinCal.days.find((d) => d.dateStr === '2026-11-26')?.episodes.length, 0);
+  assert.equal(berlinCal.days.find((d) => d.dateStr === '2026-11-27')?.episodes.length, 1);
 
-  const in2h = formatScheduleCountdown(now + 7200, now);
-  assert.equal(in2h.isAired, false);
-  assert.ok(in2h.label.startsWith('in 2h'));
+  const istCal = assignEpisodesToCalendar(computeWeeklyCalendar(0, ref, 'Asia/Kolkata'), [ep]);
+  assert.equal(istCal.days.find((d) => d.dateStr === '2026-11-27')?.episodes.length, 1);
 
-  const in3d = formatScheduleCountdown(now + 3 * 86400 + 3600, now);
-  assert.equal(in3d.isAired, false);
-  assert.ok(in3d.label.startsWith('in 3d'));
+  const tokyoCal = assignEpisodesToCalendar(computeWeeklyCalendar(0, ref, 'Asia/Tokyo'), [ep]);
+  assert.equal(tokyoCal.days.find((d) => d.dateStr === '2026-11-27')?.episodes.length, 1);
+});
+
+test('computeWeeklyCalendar handles DST spring-forward and fall-back day durations accurately', () => {
+  // America/New_York spring forward: Sunday 2026-03-08 (23-hour day = 82800s)
+  const nySpringCal = computeWeeklyCalendar(0, new Date('2026-03-06T12:00:00Z'), 'America/New_York');
+  const springSunday = nySpringCal.days.find((d) => d.dateStr === '2026-03-08');
+  assert.ok(springSunday);
+  assert.equal(springSunday.endSec - springSunday.startSec + 1, 23 * 3600);
+
+  // Europe/Berlin fall back: Sunday 2026-10-25 (25-hour day = 90000s)
+  const berlinFallCal = computeWeeklyCalendar(0, new Date('2026-10-23T12:00:00Z'), 'Europe/Berlin');
+  const fallSunday = berlinFallCal.days.find((d) => d.dateStr === '2026-10-25');
+  assert.ok(fallSunday);
+  assert.equal(fallSunday.endSec - fallSunday.startSec + 1, 25 * 3600);
+});
+
+test('formatLocalTime converts UTC timestamps dynamically across regions', () => {
+  const utcSec = Math.floor(new Date('2026-07-15T12:00:00Z').getTime() / 1000);
+  const ist = formatLocalTime(utcSec, 'Asia/Kolkata', 'en-US');
+  const berlinSummer = formatLocalTime(utcSec, 'Europe/Berlin', 'en-US');
+  const tokyo = formatLocalTime(utcSec, 'Asia/Tokyo', 'en-US');
+  const nySummer = formatLocalTime(utcSec, 'America/New_York', 'en-US');
+
+  assert.ok(ist.includes('5:30 PM'), `Expected 5:30 PM IST, got: ${ist}`);
+  assert.ok(berlinSummer.includes('2:00 PM'), `Expected 2:00 PM CEST, got: ${berlinSummer}`);
+  assert.ok(tokyo.includes('9:00 PM'), `Expected 9:00 PM JST, got: ${tokyo}`);
+  assert.ok(nySummer.includes('8:00 AM'), `Expected 8:00 AM EDT, got: ${nySummer}`);
+});
+
+test('formatScheduleCountdown remains timezone-independent relative to airingAt and nowSec', () => {
+  const target = 1_750_005_000;
+  assert.deepEqual(formatScheduleCountdown(target, target - 90), {
+    label: 'in 1m 30s',
+    isAired: false,
+  });
+  assert.deepEqual(formatScheduleCountdown(target, target + 10), {
+    label: 'Aired',
+    isAired: true,
+  });
 });

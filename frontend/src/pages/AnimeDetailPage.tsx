@@ -16,10 +16,12 @@ import {
   MessageSquare,
   Mic,
   Play,
+  RotateCcw,
   Search,
   Share2,
   Sparkles,
   Star,
+  X,
 } from 'lucide-react';
 import type { ResolvedAnime, AnimeEpisodeCatalogue } from '@7anime/shared';
 import { useAiringCountdown } from '@/src/utils/useAiringCountdown';
@@ -72,7 +74,7 @@ function extractAniListId(rawParam?: string): number | null {
 export const AnimeDetailPage: React.FC = () => {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
-  const { t, contentPrefs, library, toggleLikeAnime, showToast } = useApp();
+  const { t, contentPrefs, playerPrefs, setPlayerPrefs, library, toggleLikeAnime, showToast } = useApp();
 
   // Live resolved metadata state
   const [anime, setAnime] = useState<AnimeTitle | null>(null);
@@ -245,8 +247,8 @@ export const AnimeDetailPage: React.FC = () => {
           kind,
           classificationSource: ep.classificationSource,
           arc: 'Season 1',
-          season: 1,
-          thumbnail: ep.thumbnail || anime?.banner || anime?.cover || null,
+          season: ep.seasonNumber ?? ep.tmdbSeasonNumber ?? 1,
+          thumbnail: ep.thumbnail || anime?.banner || anime?.poster || anime?.cover || null,
           source: ep.source,
           metadataVerified: ep.metadataVerified,
           isPlayable: ep.isPlayable,
@@ -284,7 +286,7 @@ export const AnimeDetailPage: React.FC = () => {
           classificationSource: 'generated_fallback',
           arc: 'Season 1',
           season: 1,
-          thumbnail: anime?.banner || anime?.cover || null,
+          thumbnail: anime?.banner || anime?.poster || anime?.cover || null,
           source: 'GENERATED_FALLBACK',
           metadataVerified: false,
           isPlayable: false,
@@ -297,18 +299,46 @@ export const AnimeDetailPage: React.FC = () => {
 
   const [activeTab, setActiveTab] = useState<DetailTab>('episodes');
   const [expandedSyn, setExpandedSyn] = useState(false);
-  const [notifyOn, setNotifyOn] = useState(false);
+  const [notifyOn, setNotifyOn] = useState(() => apiClient.isAnimeAlertSubscribed(anime?.id));
+  useEffect(() => {
+    setNotifyOn(apiClient.isAnimeAlertSubscribed(anime?.anilistId ?? anime?.id));
+  }, [anime?.id, anime?.anilistId]);
   const [epSearch, setEpSearch] = useState('');
+  const [debouncedEpSearch, setDebouncedEpSearch] = useState('');
   const [arcFilter, setArcFilter] = useState('all');
   const [classificationFilter, setClassificationFilter] = useState<'all' | 'canon' | 'mixed' | 'filler'>('all');
   const [sortOrder, setSortOrder] = useState<'oldest' | 'newest'>('oldest');
   const [hideFiller, setHideFiller] = useState(false);
-  const [skipFiller, setSkipFiller] = useState(false);
   const [hideSpoilerThumbs, setHideSpoilerThumbs] = useState(false);
-  const [gridView, setGridView] = useState(false);
+  const [episodeLayout, setEpisodeLayout] = useState<'list' | 'grid'>(() => {
+    try {
+      const saved = localStorage.getItem('7anime:detail-ep-layout:v1');
+      return saved === 'list' || saved === 'grid' ? saved : 'grid';
+    } catch {
+      return 'grid';
+    }
+  });
+  const [selectedEpisodeNumber, setSelectedEpisodeNumber] = useState<number | null>(null);
   const [audioFilter, setAudioFilter] = useState<'all' | 'sub' | 'dub'>('all');
   const [epLimit, setEpLimit] = useState(60);
   const [epRange, setEpRange] = useState<string>('all');
+  const skipFiller = Boolean(playerPrefs.skipFiller);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('7anime:detail-ep-layout:v1', episodeLayout);
+    } catch {}
+  }, [episodeLayout]);
+
+  useEffect(() => {
+    const clean = epSearch;
+    if (clean === '') {
+      setDebouncedEpSearch('');
+      return;
+    }
+    const timer = window.setTimeout(() => setDebouncedEpSearch(clean), 200);
+    return () => window.clearTimeout(timer);
+  }, [epSearch]);
   const [showAllTags, setShowAllTags] = useState(false);
   const [comments, setComments] = useState<CommentItem[]>(() => [
     {
@@ -346,12 +376,14 @@ export const AnimeDetailPage: React.FC = () => {
 
   useEffect(() => {
     setEpLimit(60);
-  }, [id, arcFilter, epSearch, classificationFilter, hideFiller, audioFilter, epRange]);
+  }, [id, arcFilter, debouncedEpSearch, classificationFilter, hideFiller, audioFilter, epRange]);
 
   const arcs = useMemo(() => Array.from(new Set(allEpisodes.map((e) => e.arc))), [allEpisodes]);
   const canonCount = useMemo(() => allEpisodes.filter((e) => e.kind === 'canon').length, [allEpisodes]);
   const mixedCount = useMemo(() => allEpisodes.filter((e) => e.kind === 'mixed').length, [allEpisodes]);
   const fillerCount = useMemo(() => allEpisodes.filter((e) => e.kind === 'filler').length, [allEpisodes]);
+  const confirmedSubCount = useMemo(() => allEpisodes.filter((e) => e.hasSub === true).length, [allEpisodes]);
+  const confirmedDubCount = useMemo(() => allEpisodes.filter((e) => e.hasDub === true).length, [allEpisodes]);
 
   const epChunks = useMemo(() => {
     if (allEpisodes.length <= 100) return [];
@@ -366,7 +398,7 @@ export const AnimeDetailPage: React.FC = () => {
 
   const filteredEpisodes = useMemo(() => {
     let list = allEpisodes;
-    if (epRange !== 'all' && !epSearch.trim()) {
+    if (epRange !== 'all' && !debouncedEpSearch.trim()) {
       const selectedChunk = epChunks.find((c) => c.label === epRange);
       if (selectedChunk) {
         list = list.filter((e) => e.number >= selectedChunk.start && e.number <= selectedChunk.end);
@@ -374,13 +406,33 @@ export const AnimeDetailPage: React.FC = () => {
     }
     return filterEpisodeList(list, {
       arc: arcFilter,
-      query: epSearch,
+      query: debouncedEpSearch,
       sortOrder,
       classificationFilter,
       hideFiller,
       audioFilter,
     });
-  }, [allEpisodes, epRange, epChunks, arcFilter, epSearch, sortOrder, classificationFilter, hideFiller, audioFilter]);
+  }, [allEpisodes, epRange, epChunks, arcFilter, debouncedEpSearch, sortOrder, classificationFilter, hideFiller, audioFilter]);
+
+  const hasActiveEpisodeFilters =
+    arcFilter !== 'all' ||
+    epSearch.trim() !== '' ||
+    classificationFilter !== 'all' ||
+    hideFiller ||
+    audioFilter !== 'all' ||
+    epRange !== 'all' ||
+    sortOrder !== 'oldest';
+
+  const resetEpisodeFilters = () => {
+    setEpSearch('');
+    setDebouncedEpSearch('');
+    setArcFilter('all');
+    setClassificationFilter('all');
+    setSortOrder('oldest');
+    setHideFiller(false);
+    setAudioFilter('all');
+    setEpRange('all');
+  };
 
   const similarTitles = liveRecommendations;
   const relatedTitles = liveRelations;
@@ -725,8 +777,16 @@ export const AnimeDetailPage: React.FC = () => {
                 aria-label="Episode notifications"
                 title={notifyOn ? 'Notifying' : 'Notify'}
                 onClick={() => {
-                  setNotifyOn((p) => !p);
-                  showToast(notifyOn ? 'Episode alerts off' : 'Episode alerts enabled');
+                  const next = !notifyOn;
+                  setNotifyOn(next);
+                  void apiClient.setAnimeAlertSubscribed({
+                    anilistId: Number(anime.anilistId ?? anime.id),
+                    animeTitle: anime.title,
+                    routeId: anime.routeId,
+                    posterUrl: anime.poster,
+                    enabled: next,
+                  });
+                  showToast(next ? 'Episode alerts enabled' : 'Episode alerts off');
                 }}
               >
                 <Bell size={17} />
@@ -854,41 +914,84 @@ export const AnimeDetailPage: React.FC = () => {
                   )}
 
                   <div className="browse-search-pill" style={{ width: '100%', height: 38, borderRadius: 12 }}>
-                    <Search size={14} style={{ opacity: 0.6 }} />
+                    <Search size={14} style={{ opacity: 0.6, flexShrink: 0 }} />
                     <input
                       type="text"
                       value={epSearch}
+                      aria-label={t('detail.searchEpisodes')}
                       onChange={(e) => setEpSearch(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Escape' && epSearch) {
+                          setEpSearch('');
+                          setDebouncedEpSearch('');
+                        }
+                      }}
                       placeholder={t('detail.searchEpisodes')}
                     />
+                    {epSearch && (
+                      <button
+                        type="button"
+                        aria-label="Clear episode search"
+                        onClick={() => {
+                          setEpSearch('');
+                          setDebouncedEpSearch('');
+                        }}
+                        style={{
+                          border: 0,
+                          background: 'transparent',
+                          color: 'inherit',
+                          cursor: 'pointer',
+                          padding: 2,
+                          display: 'inline-flex',
+                          opacity: 0.75,
+                        }}
+                      >
+                        <X size={14} />
+                      </button>
+                    )}
                   </div>
 
                   <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
                     <button
                       type="button"
                       className="watch-pill"
+                      aria-pressed={sortOrder === 'newest'}
+                      aria-label={`Sort episodes: ${sortOrder === 'oldest' ? 'Oldest first' : 'Newest first'}`}
                       onClick={() => setSortOrder((p) => (p === 'oldest' ? 'newest' : 'oldest'))}
                     >
                       <ArrowDownUp size={13} />
                       <span>{sortOrder === 'oldest' ? t('detail.oldest') : t('detail.newest')}</span>
                     </button>
 
-                    <button
-                      type="button"
-                      className="watch-pill"
-                      aria-pressed={gridView}
-                      aria-label="Toggle compact number grid"
-                      onClick={() => setGridView((p) => !p)}
-                      style={{ padding: '0 10px' }}
-                    >
-                      {gridView ? <List size={14} /> : <Grid size={14} />}
-                    </button>
+                    <div className="detail-layout-toggle" role="group" aria-label="Episode layout">
+                      <button
+                        type="button"
+                        className="detail-layout-toggle__btn"
+                        aria-pressed={episodeLayout === 'list'}
+                        aria-label="List view"
+                        onClick={() => setEpisodeLayout('list')}
+                      >
+                        <List size={13} />
+                        <span>List</span>
+                      </button>
+                      <button
+                        type="button"
+                        className="detail-layout-toggle__btn"
+                        aria-pressed={episodeLayout === 'grid'}
+                        aria-label="Grid view"
+                        onClick={() => setEpisodeLayout('grid')}
+                      >
+                        <Grid size={13} />
+                        <span>Grid</span>
+                      </button>
+                    </div>
 
                     <button
                       type="button"
                       className="watch-pill"
                       aria-pressed={hideSpoilerThumbs}
                       aria-label="Toggle spoiler thumbnails"
+                      title={hideSpoilerThumbs ? 'Show episode thumbnails' : 'Hide episode thumbnails'}
                       onClick={() => setHideSpoilerThumbs((p) => !p)}
                       style={{ padding: '0 10px' }}
                     >
@@ -899,17 +1002,30 @@ export const AnimeDetailPage: React.FC = () => {
                       type="button"
                       className="watch-pill"
                       aria-pressed={hideFiller}
-                      onClick={() => setHideFiller((p) => !p)}
+                      onClick={() => {
+                        setHideFiller((prev) => {
+                          const next = !prev;
+                          if (next && classificationFilter === 'filler') {
+                            setClassificationFilter('all');
+                          }
+                          return next;
+                        });
+                      }}
                     >
                       <span>{t('detail.hideFiller')}</span>
-                      {fillerCount > 0 && <span style={{ opacity: 0.65 }}>{fillerCount}</span>}
+                      <span style={{ opacity: 0.65 }}>{fillerCount}</span>
                     </button>
 
                     <button
                       type="button"
                       className="watch-pill"
                       aria-pressed={skipFiller}
-                      onClick={() => setSkipFiller((p) => !p)}
+                      title="Skip filler episodes automatically during Next / Previous navigation in the player"
+                      onClick={() => {
+                        const next = !skipFiller;
+                        setPlayerPrefs((p) => ({ ...p, skipFiller: next }));
+                        showToast(next ? 'Skip filler enabled for player navigation' : 'Skip filler disabled');
+                      }}
                     >
                       <span>{t('detail.skipFiller')}</span>
                     </button>
@@ -921,18 +1037,34 @@ export const AnimeDetailPage: React.FC = () => {
                       onClick={() => setAudioFilter((p) => (p === 'sub' ? 'all' : 'sub'))}
                     >
                       <span>{t('detail.subOnly')}</span>
-                      <span style={{ opacity: 0.65 }}>{anime.subCount.toLocaleString()}</span>
+                      <span style={{ opacity: 0.65 }}>{confirmedSubCount.toLocaleString()}</span>
                     </button>
 
                     <button
                       type="button"
                       className="watch-pill"
                       aria-pressed={audioFilter === 'dub'}
+                      title={
+                        confirmedDubCount === 0
+                          ? 'No per-episode dub availability metadata reported by providers'
+                          : 'Filter episodes with confirmed dub audio'
+                      }
                       onClick={() => setAudioFilter((p) => (p === 'dub' ? 'all' : 'dub'))}
                     >
                       <span>{t('detail.dubOnly')}</span>
-                      <span style={{ opacity: 0.65 }}>{anime.dubCount.toLocaleString()}</span>
+                      <span style={{ opacity: 0.65 }}>{confirmedDubCount.toLocaleString()}</span>
                     </button>
+
+                    {hasActiveEpisodeFilters && (
+                      <button
+                        type="button"
+                        className="watch-pill"
+                        onClick={resetEpisodeFilters}
+                      >
+                        <RotateCcw size={12} />
+                        <span>Reset filters</span>
+                      </button>
+                    )}
                   </div>
 
                   <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, fontSize: 11.5, color: 'rgb(var(--c-text2))', paddingTop: 2 }}>
@@ -971,7 +1103,15 @@ export const AnimeDetailPage: React.FC = () => {
                       type="button"
                       className="watch-pill"
                       aria-pressed={classificationFilter === 'filler'}
-                      onClick={() => setClassificationFilter((p) => (p === 'filler' ? 'all' : 'filler'))}
+                      onClick={() => {
+                        setClassificationFilter((p) => {
+                          const next = p === 'filler' ? 'all' : 'filler';
+                          if (next === 'filler' && hideFiller) {
+                            setHideFiller(false);
+                          }
+                          return next;
+                        });
+                      }}
                       style={{ padding: '0 10px', height: 28 }}
                     >
                       <i style={{ color: '#fb7185' }}>●</i>
@@ -1023,7 +1163,7 @@ export const AnimeDetailPage: React.FC = () => {
                 )}
 
                 {/* Episode Range Selector for Long Series (e.g. One Piece, Bleach) */}
-                {epChunks.length > 0 && !epSearch.trim() && (
+                {epChunks.length > 0 && !debouncedEpSearch.trim() && (
                   <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, margin: '10px 0 14px' }}>
                     <button
                       type="button"
@@ -1050,87 +1190,151 @@ export const AnimeDetailPage: React.FC = () => {
                 )}
 
                 {filteredEpisodes.length === 0 ? (
-                  <div style={{ padding: '36px 20px', textAlign: 'center', background: 'rgba(255,255,255,0.03)', borderRadius: 14, marginTop: 14 }}>
-                    <p style={{ margin: 0, fontSize: 14, color: 'rgba(255,255,255,0.7)', lineHeight: 1.6 }}>
-                      {epSearch
-                        ? `No episodes matching "${epSearch}".`
-                        : episodesData?.completenessStatus === 'resolving'
-                          ? 'This title is scheduled or currently preparing its release. Episode listings and air schedules will appear as broadcast dates approach.'
-                          : episodesData?.completenessStatus === 'not_applicable'
-                            ? 'This release is a single installment or non-episodic feature.'
-                            : 'No episode records available for this selection.'}
+                  <div style={{ padding: '36px 20px', textAlign: 'center', background: 'rgba(255,255,255,0.03)', borderRadius: 14, marginTop: 14, border: '1px solid rgba(255,255,255,0.07)' }}>
+                    <p style={{ margin: 0, fontSize: 14, color: 'rgba(255,255,255,0.78)', lineHeight: 1.6 }}>
+                      {audioFilter === 'dub' && confirmedDubCount === 0
+                        ? 'No episodes with confirmed dub metadata. Upstream episode metadata providers do not report per-episode dub availability for this series.'
+                        : epSearch
+                          ? `No episodes matching "${epSearch}".`
+                          : hasActiveEpisodeFilters
+                            ? 'No episodes match the active filters.'
+                            : episodesData?.completenessStatus === 'resolving'
+                              ? 'This title is scheduled or currently preparing its release. Episode listings and air schedules will appear as broadcast dates approach.'
+                              : episodesData?.completenessStatus === 'not_applicable'
+                                ? 'This release is a single installment or non-episodic feature.'
+                                : 'No episode records available for this selection.'}
                     </p>
-                  </div>
-                ) : gridView ? (
-                  <div className="ep-num-grid ep-num-grid--detail">
-                    {filteredEpisodes.slice(0, epLimit * 2).map((ep) => (
-                      <Link
-                        key={ep.number}
-                        to={`/anime/${anime.routeId}?ep=${ep.number}`}
-                        className="ep-num-btn"
-                        aria-label={`Episode ${ep.number}`}
+                    {hasActiveEpisodeFilters && (
+                      <button
+                        type="button"
+                        className="watch-pill"
+                        onClick={resetEpisodeFilters}
+                        style={{ marginTop: 14 }}
                       >
-                        <span>{ep.number}</span>
-                      </Link>
-                    ))}
+                        <RotateCcw size={12} />
+                        <span>Reset filters</span>
+                      </button>
+                    )}
+                  </div>
+                ) : episodeLayout === 'grid' ? (
+                  <div className="detail-ep-cards-grid" data-layout="grid">
+                    {filteredEpisodes.slice(0, epLimit).map((ep) => {
+                      const isSelected = selectedEpisodeNumber === ep.number;
+                      const thumbSrc = ep.thumbnail || anime?.banner || anime?.poster || anime?.cover || null;
+                      return (
+                        <Link
+                          key={`${ep.season}-${ep.number}`}
+                          to={`/anime/${anime.routeId}?ep=${ep.number}`}
+                          className={`detail-ep-grid-card ${isSelected ? 'is-selected' : ''}`}
+                          onClick={() => setSelectedEpisodeNumber(ep.number)}
+                        >
+                          <div className="detail-ep-grid-card__thumb">
+                            <EpisodeThumbnail
+                              src={thumbSrc}
+                              alt={ep.title}
+                              episodeNumber={ep.number}
+                              hideThumbs={hideSpoilerThumbs}
+                              fontSize={28}
+                            />
+                            <span className="detail-ep-badge-tl">
+                              <span style={{ width: 6, height: 6, borderRadius: '50%', background: kindColor(ep.kind) }} />
+                              <span>EP {ep.number}</span>
+                            </span>
+                            {ep.kind !== 'unknown' && (
+                              <span
+                                className="detail-ep-badge-bl"
+                                style={{ color: kindColor(ep.kind), textTransform: 'capitalize' }}
+                              >
+                                {ep.kind}
+                              </span>
+                            )}
+                            {ep.duration && <span className="detail-ep-duration">{ep.duration}</span>}
+                          </div>
+
+                          <div className="detail-ep-grid-card__body">
+                            <div className="detail-ep-grid-card__title" title={ep.title}>
+                              {ep.title}
+                            </div>
+                            <div className="detail-ep-grid-card__meta">
+                              {ep.hasSub && <span>SUB</span>}
+                              {ep.hasDub && <span>· DUB</span>}
+                              {ep.aired && <span>{ep.hasSub || ep.hasDub ? `· ${ep.aired}` : ep.aired}</span>}
+                            </div>
+                          </div>
+                        </Link>
+                      );
+                    })}
                   </div>
                 ) : (
-                  <div className="detail-ep-grid">
-                    {filteredEpisodes.slice(0, epLimit).map((ep) => (
-                      <Link
-                        key={ep.number}
-                        to={`/anime/${anime.routeId}?ep=${ep.number}`}
-                        className="detail-ep-card"
-                      >
-                        <div className="detail-ep-thumb">
-                          <EpisodeThumbnail
-                            src={ep.thumbnail}
-                            alt={ep.title}
-                            episodeNumber={ep.number}
-                            hideThumbs={hideSpoilerThumbs}
-                            fontSize={28}
-                          />
-                          <span className="detail-ep-badge-tl">
-                            <span style={{ width: 6, height: 6, borderRadius: '50%', background: kindColor(ep.kind) }} />
-                            <span>Episode {ep.number}</span>
-                            {ep.kind !== 'unknown' && (
-                              <span style={{ fontSize: 10, opacity: 0.85, textTransform: 'capitalize', fontWeight: 600 }}>({ep.kind})</span>
-                            )}
-                          </span>
-                          {ep.hasDub && (
-                            <span className="detail-ep-badge-bl">
-                              <Mic size={10} />
-                              <span>DUB</span>
+                  <div className="detail-ep-list" data-layout="list">
+                    {filteredEpisodes.slice(0, epLimit).map((ep) => {
+                      const isSelected = selectedEpisodeNumber === ep.number;
+                      const thumbSrc = ep.thumbnail || anime?.banner || anime?.poster || anime?.cover || null;
+                      return (
+                        <Link
+                          key={`${ep.season}-${ep.number}`}
+                          to={`/anime/${anime.routeId}?ep=${ep.number}`}
+                          className={`detail-ep-row ${isSelected ? 'is-selected' : ''}`}
+                          onClick={() => setSelectedEpisodeNumber(ep.number)}
+                        >
+                          <div className="detail-ep-thumb">
+                            <EpisodeThumbnail
+                              src={thumbSrc}
+                              alt={ep.title}
+                              episodeNumber={ep.number}
+                              hideThumbs={hideSpoilerThumbs}
+                              fontSize={28}
+                            />
+                            <span className="detail-ep-badge-tl">
+                              <span style={{ width: 6, height: 6, borderRadius: '50%', background: kindColor(ep.kind) }} />
+                              <span>EP {ep.number}</span>
                             </span>
-                          )}
-                          <span className="detail-ep-duration">{ep.duration}</span>
-                        </div>
-
-                        <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 4 }}>
-                          <div style={{ fontSize: 14, fontWeight: 650, lineHeight: 1.3 }}>{ep.title}</div>
-                          <p
-                            style={{
-                              margin: 0,
-                              fontSize: 12,
-                              color: 'rgb(var(--c-text2))',
-                              display: '-webkit-box',
-                              WebkitBoxOrient: 'vertical',
-                              WebkitLineClamp: 2,
-                              overflow: 'hidden',
-                            }}
-                          >
-                            {ep.synopsis}
-                          </p>
-                          <div style={{ marginTop: 'auto', fontSize: 11.5, color: 'rgb(var(--c-text3))' }}>
-                            {ep.aired}
+                            {ep.duration && <span className="detail-ep-duration">{ep.duration}</span>}
                           </div>
-                        </div>
-                      </Link>
-                    ))}
+
+                          <div className="detail-ep-row__body">
+                            <div className="detail-ep-row__head">
+                              <span className="detail-ep-row__num">EP {ep.number}</span>
+                              <span className="detail-ep-row__title">{ep.title}</span>
+                            </div>
+                            {ep.synopsis && (
+                              <p
+                                style={{
+                                  margin: 0,
+                                  fontSize: 12.5,
+                                  color: 'rgb(var(--c-text2))',
+                                  display: '-webkit-box',
+                                  WebkitBoxOrient: 'vertical',
+                                  WebkitLineClamp: 2,
+                                  overflow: 'hidden',
+                                  lineHeight: 1.45,
+                                }}
+                              >
+                                {ep.synopsis}
+                              </p>
+                            )}
+                            <div className="detail-ep-row__meta">
+                              {ep.kind !== 'unknown' && (
+                                <span
+                                  className="detail-ep-kind-pill"
+                                  style={{ color: kindColor(ep.kind), borderColor: `${kindColor(ep.kind)}55` }}
+                                >
+                                  {ep.kind}
+                                </span>
+                              )}
+                              {ep.hasSub && <span className="detail-ep-kind-pill">SUB</span>}
+                              {ep.hasDub && <span className="detail-ep-kind-pill">DUB</span>}
+                              {ep.duration && <span>{ep.duration}</span>}
+                              {ep.aired && <span>{ep.aired}</span>}
+                            </div>
+                          </div>
+                        </Link>
+                      );
+                    })}
                   </div>
                 )}
 
-                {filteredEpisodes.length > (gridView ? epLimit * 2 : epLimit) && (
+                {filteredEpisodes.length > epLimit && (
                   <div style={{ display: 'flex', justifyContent: 'center', marginTop: 18 }}>
                     <button
                       type="button"
@@ -1140,7 +1344,7 @@ export const AnimeDetailPage: React.FC = () => {
                     >
                       <span>
                         Load more episodes (
-                        {(filteredEpisodes.length - (gridView ? epLimit * 2 : epLimit)).toLocaleString()} remaining)
+                        {(filteredEpisodes.length - epLimit).toLocaleString()} remaining)
                       </span>
                     </button>
                   </div>

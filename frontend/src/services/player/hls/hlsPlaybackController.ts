@@ -12,7 +12,9 @@ import { NetworkMonitor } from './networkMonitor.ts';
 import { PlaybackTelemetryCollector } from './playbackTelemetry.ts';
 import { QualityController, type QualitySelectionResult } from './qualityController.ts';
 import type {
+  AudioTrackState,
   HlsAdaptiveConfig,
+  HlsAudioTrackInfo,
   HlsConstructorLike,
   HlsErrorPayload,
   HlsFragPayload,
@@ -35,6 +37,7 @@ export interface HlsPlaybackControllerOptions {
   onError?: (reason?: string) => void;
   onStreamExpired?: (resumeAtSec: number, reason: string) => void;
   onQualityStateChange?: (state: QualityState) => void;
+  onAudioStateChange?: (state: AudioTrackState) => void;
   onQualityWarning?: (warning: string) => void;
   onTelemetryChange?: (snapshot: PlaybackTelemetrySnapshot) => void;
 }
@@ -43,6 +46,8 @@ export interface HlsPlaybackControllerHandle {
   start: () => Promise<void>;
   selectQuality: (levelIndex: number) => QualitySelectionResult;
   getQualityState: () => QualityState;
+  selectAudioTrack: (trackId: number) => boolean;
+  getAudioState: () => AudioTrackState;
   getTelemetry: () => PlaybackTelemetrySnapshot;
   destroy: () => void;
 }
@@ -81,6 +86,45 @@ export function createHlsPlaybackController(
   }
 
   bufferMonitor.reset(PROFILE_TUNINGS[initialProfile].targetBufferSec);
+
+  const readAudioState = (): AudioTrackState => {
+    if (hls && Array.isArray(hls.audioTracks) && hls.audioTracks.length > 0) {
+      const tracks: HlsAudioTrackInfo[] = hls.audioTracks.map((t, idx) => ({
+        id: typeof t.id === 'number' ? t.id : idx,
+        name: (typeof t.name === 'string' && t.name.trim()) || (t.lang ? t.lang.toUpperCase() : `Track ${idx + 1}`),
+        lang: typeof t.lang === 'string' ? t.lang : 'und',
+        default: Boolean(t.default),
+        groupId: typeof t.groupId === 'string' ? t.groupId : undefined,
+      }));
+      const selected = typeof hls.audioTrack === 'number' && hls.audioTrack >= 0 ? hls.audioTrack : tracks[0]?.id ?? 0;
+      return { tracks, selectedTrack: selected };
+    }
+    const nativeAudioTracks = (video as unknown as {
+      audioTracks?: ArrayLike<{ id?: string; label?: string; language?: string; enabled?: boolean }>;
+    }).audioTracks;
+    if (nativeAudioTracks && nativeAudioTracks.length > 0) {
+      const tracks: HlsAudioTrackInfo[] = [];
+      let selected = 0;
+      for (let i = 0; i < nativeAudioTracks.length; i++) {
+        const item = nativeAudioTracks[i];
+        tracks.push({
+          id: i,
+          name: (item.label && item.label.trim()) || (item.language ? item.language.toUpperCase() : `Track ${i + 1}`),
+          lang: item.language || 'und',
+          default: i === 0,
+        });
+        if (item.enabled) selected = i;
+      }
+      return { tracks, selectedTrack: selected };
+    }
+    return { tracks: [], selectedTrack: -1 };
+  };
+
+  const emitAudioState = () => {
+    if (!disposed) {
+      options.onAudioStateChange?.(readAudioState());
+    }
+  };
 
   const clearRecoveryTimer = () => {
     if (recoveryTimer !== null) {
@@ -247,11 +291,26 @@ export function createHlsPlaybackController(
         const levels = data?.levels ?? instance.levels ?? [];
         const qState = qualityController.setLevels(levels, data?.firstLevel ?? -1);
         options.onQualityStateChange?.(qState);
+        emitAudioState();
 
         if (autoplay) {
           video.play().catch(() => {});
         }
       });
+
+      if (Events.AUDIO_TRACKS_UPDATED) {
+        instance.on(Events.AUDIO_TRACKS_UPDATED, () => {
+          if (disposed || hls !== instance) return;
+          emitAudioState();
+        });
+      }
+
+      if (Events.AUDIO_TRACK_SWITCHED) {
+        instance.on(Events.AUDIO_TRACK_SWITCHED, () => {
+          if (disposed || hls !== instance) return;
+          emitAudioState();
+        });
+      }
 
       instance.on<HlsLevelSwitchedPayload>(Events.LEVEL_SWITCHED, (_evt, data) => {
         if (disposed || hls !== instance) return;
@@ -382,6 +441,7 @@ export function createHlsPlaybackController(
 
       const handleLoadedMeta = () => {
         if (disposed) return;
+        emitAudioState();
         if (
           typeof options.resumePositionSec === 'number' &&
           options.resumePositionSec > 1 &&
@@ -422,6 +482,29 @@ export function createHlsPlaybackController(
     },
     getQualityState(): QualityState {
       return qualityController.getState(hls);
+    },
+    selectAudioTrack(trackId: number): boolean {
+      if (hls && Array.isArray(hls.audioTracks) && hls.audioTracks.length > 0) {
+        const exists = hls.audioTracks.some((t, idx) => (typeof t.id === 'number' ? t.id : idx) === trackId);
+        if (!exists) return false;
+        hls.audioTrack = trackId;
+        emitAudioState();
+        return true;
+      }
+      const nativeAudioTracks = (video as unknown as {
+        audioTracks?: ArrayLike<{ enabled: boolean }>;
+      }).audioTracks;
+      if (nativeAudioTracks && trackId >= 0 && trackId < nativeAudioTracks.length) {
+        for (let i = 0; i < nativeAudioTracks.length; i++) {
+          nativeAudioTracks[i].enabled = i === trackId;
+        }
+        emitAudioState();
+        return true;
+      }
+      return false;
+    },
+    getAudioState(): AudioTrackState {
+      return readAudioState();
     },
     getTelemetry(): PlaybackTelemetrySnapshot {
       return telemetry.getSnapshot();

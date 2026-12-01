@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef } from 'react';
 import type { ResolvedEmbedResult } from '@/src/services/player';
 import {
   createHlsPlaybackController,
+  type AudioTrackState,
   type HlsPlaybackControllerHandle,
   type PlaybackTelemetrySnapshot,
   type QualityState,
@@ -18,6 +19,7 @@ export interface EmbedFrameProps {
   onError?: (reason?: string) => void;
   onStreamExpired?: (resumeAtSec: number, reason: string) => void;
   onQualityStateChange?: (state: QualityState) => void;
+  onAudioStateChange?: (state: AudioTrackState) => void;
   onQualityWarning?: (warning: string) => void;
   onTelemetryChange?: (snapshot: PlaybackTelemetrySnapshot) => void;
   onVideoElement?: (video: HTMLVideoElement | null) => void;
@@ -34,6 +36,7 @@ export const EmbedFrame: React.FC<EmbedFrameProps> = ({
   onError,
   onStreamExpired,
   onQualityStateChange,
+  onAudioStateChange,
   onQualityWarning,
   onTelemetryChange,
   onVideoElement,
@@ -45,6 +48,7 @@ export const EmbedFrame: React.FC<EmbedFrameProps> = ({
   const onErrorRef = useRef(onError);
   const onStreamExpiredRef = useRef(onStreamExpired);
   const onQualityStateChangeRef = useRef(onQualityStateChange);
+  const onAudioStateChangeRef = useRef(onAudioStateChange);
   const onQualityWarningRef = useRef(onQualityWarning);
   const onTelemetryChangeRef = useRef(onTelemetryChange);
   const onVideoElementRef = useRef(onVideoElement);
@@ -56,6 +60,7 @@ export const EmbedFrame: React.FC<EmbedFrameProps> = ({
     onErrorRef.current = onError;
     onStreamExpiredRef.current = onStreamExpired;
     onQualityStateChangeRef.current = onQualityStateChange;
+    onAudioStateChangeRef.current = onAudioStateChange;
     onQualityWarningRef.current = onQualityWarning;
     onTelemetryChangeRef.current = onTelemetryChange;
     onVideoElementRef.current = onVideoElement;
@@ -82,6 +87,7 @@ export const EmbedFrame: React.FC<EmbedFrameProps> = ({
       onStreamExpired: (resumeAtSec, reason) =>
         onStreamExpiredRef.current?.(resumeAtSec, reason),
       onQualityStateChange: (state) => onQualityStateChangeRef.current?.(state),
+      onAudioStateChange: (state) => onAudioStateChangeRef.current?.(state),
       onQualityWarning: (warning) => onQualityWarningRef.current?.(warning),
       onTelemetryChange: (snapshot) => onTelemetryChangeRef.current?.(snapshot),
     });
@@ -118,7 +124,7 @@ export const EmbedFrame: React.FC<EmbedFrameProps> = ({
     <video
       key={reloadKey}
       ref={handleVideoRef}
-      className="glassplayer__embed-iframe"
+      className="glassplayer__video"
       style={{
         position: 'absolute',
         inset: 0,
@@ -129,7 +135,6 @@ export const EmbedFrame: React.FC<EmbedFrameProps> = ({
         zIndex: 1,
         objectFit: 'contain',
       }}
-      controls
       crossOrigin="anonymous"
       playsInline
       preload="metadata"

@@ -156,7 +156,7 @@ export const WatchTogetherPage: React.FC = () => {
             hasNext={false}
           />
 
-          <aside className="settings-card" style={{ display: 'flex', flexDirection: 'column', height: 480, padding: 0, overflow: 'hidden' }}>
+          <aside className="settings-card" style={{ display: 'flex', flexDirection: 'column', height: 'min(480px, 60vh)', padding: 0, overflow: 'hidden' }}>
             <div style={{ padding: '12px 14px', borderBottom: '1px solid rgba(255,255,255,0.08)', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
               <strong style={{ fontSize: 14 }}>Room chat</strong>
               <span style={{ fontSize: 12, color: 'rgb(var(--c-text2))', display: 'inline-flex', alignItems: 'center', gap: 4 }}>

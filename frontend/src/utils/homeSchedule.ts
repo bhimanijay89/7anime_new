@@ -91,16 +91,25 @@ export function sortUpcomingAnime(list: AnimeTitle[]): AnimeTitle[] {
 
 export function formatUpcomingCountdown(
   anime: AnimeTitle,
-  referenceEpochSec = 1794730000
+  referenceEpochSec = 1794730000,
+  timeZone?: string
 ): UpcomingBadgeInfo {
   const ts = getTimestampSec(anime);
   const sd = anime.startDate;
 
   if (ts !== null) {
     const dt = new Date(ts * 1000);
-    const month = MONTH_SHORT[dt.getUTCMonth()] ?? 'Jan';
-    const day = dt.getUTCDate();
-    const dateLabel = `${month} ${day}`;
+    let dateLabel: string;
+    try {
+      dateLabel = new Intl.DateTimeFormat('en-US', {
+        ...(timeZone ? { timeZone } : {}),
+        month: 'short',
+        day: 'numeric',
+      }).format(dt);
+    } catch {
+      const month = MONTH_SHORT[dt.getMonth()] ?? 'Jan';
+      dateLabel = `${month} ${dt.getDate()}`;
+    }
 
     const diffSec = Math.max(0, ts - referenceEpochSec);
     const totalHours = Math.max(1, Math.floor(diffSec / 3600));

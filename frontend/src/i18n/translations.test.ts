@@ -1,6 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { getLocaleDir, isValidLocale, LOCALES } from './locales.ts';
+import {
+  detectBrowserLocale,
+  getDetectedBrowserLanguageName,
+  getLocaleDir,
+  isValidLocale,
+  LOCALES,
+} from './locales.ts';
 import { translate } from './translations.ts';
 
 test('all 19 7Anime locales are registered and RTL matches Arabic locales', () => {
@@ -12,6 +18,22 @@ test('all 19 7Anime locales are registered and RTL matches Arabic locales', () =
   assert.equal(getLocaleDir('ar-AE'), 'rtl');
   assert.equal(getLocaleDir('en-US'), 'ltr');
   assert.equal(getLocaleDir('ja-JP'), 'ltr');
+});
+
+test('detectBrowserLocale resolves regional English, German, Japanese, and unsupported fallbacks', () => {
+  assert.equal(detectBrowserLocale(['en-US']), 'en-US');
+  assert.equal(detectBrowserLocale(['en-GB']), 'en-GB');
+  assert.equal(detectBrowserLocale(['en-IN']), 'en-IN');
+  assert.equal(detectBrowserLocale(['en']), 'en-US');
+  assert.equal(detectBrowserLocale(['de-DE']), 'de-DE');
+  assert.equal(detectBrowserLocale(['de']), 'de-DE');
+  assert.equal(detectBrowserLocale(['ja-JP']), 'ja-JP');
+  assert.equal(detectBrowserLocale(['ja']), 'ja-JP');
+  assert.equal(detectBrowserLocale(['xx-ZZ', 'fr-FR']), 'fr-FR');
+  assert.equal(detectBrowserLocale(['xx-ZZ']), 'en-US');
+  assert.equal(detectBrowserLocale([]), 'en-US');
+  assert.equal(getDetectedBrowserLanguageName(['de-DE']), 'German');
+  assert.equal(getDetectedBrowserLanguageName(['ja-JP']), 'Japan');
 });
 
 test('translate resolves localized keys, parameter interpolation, and English fallbacks', () => {

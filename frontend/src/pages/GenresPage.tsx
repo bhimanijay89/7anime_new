@@ -1,6 +1,6 @@
 import React from 'react';
 import { Link } from 'react-router-dom';
-import { FACETS } from '@/src/data/catalogService';
+import { FACETS } from '@/src/data/catalogHelpers';
 import { useApp } from '@/src/context/AppContext';
 
 export const GenresPage: React.FC = () => {

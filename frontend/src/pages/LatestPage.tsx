@@ -70,6 +70,7 @@ export const LatestPage: React.FC = () => {
       timeAgo: string;
       hasSub: boolean;
       hasDub: boolean;
+      playbackAvailable?: boolean;
     }> = [];
 
     if (recentAiring.length > 0) {
@@ -94,6 +95,7 @@ export const LatestPage: React.FC = () => {
           timeAgo: ep.timeAgoText || 'Recently',
           hasSub: ep.hasSub,
           hasDub: ep.hasDub,
+          playbackAvailable: ep.playbackAvailable,
         };
       });
     } else {

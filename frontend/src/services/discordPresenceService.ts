@@ -25,6 +25,7 @@ export interface PresenceState {
 
 const DEFAULT_PORT = 17077;
 const COMPANION_WS_URL = `ws://127.0.0.1:${DEFAULT_PORT}`;
+const COMPANION_HEALTH_URL = `http://127.0.0.1:${DEFAULT_PORT}/health`;
 const RECONNECT_DELAYS_MS = [3000, 6000, 12000, 20000, 30000];
 
 class DiscordPresenceService {
@@ -94,6 +95,49 @@ class DiscordPresenceService {
 
   public getState(): PresenceState {
     return { ...this.state };
+  }
+
+  /**
+   * Probes the local companion /health endpoint on demand without spawning anything.
+   */
+  public async checkHealth(timeoutMs = 2000): Promise<{
+    reachable: boolean;
+    discordConnected: boolean;
+    version?: string;
+  }> {
+    if (typeof fetch === 'undefined') {
+      return { reachable: false, discordConnected: false };
+    }
+    const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const timer =
+      ctrl && typeof window !== 'undefined'
+        ? window.setTimeout(() => ctrl.abort(), timeoutMs)
+        : null;
+    try {
+      const res = await fetch(COMPANION_HEALTH_URL, {
+        method: 'GET',
+        cache: 'no-store',
+        signal: ctrl?.signal,
+      });
+      if (!res.ok) {
+        return { reachable: false, discordConnected: false };
+      }
+      const data = (await res.json()) as Record<string, unknown>;
+      if (data?.service !== '7anime-presence-companion') {
+        return { reachable: false, discordConnected: false };
+      }
+      return {
+        reachable: true,
+        discordConnected: Boolean(data.discordConnected),
+        version: typeof data.version === 'string' ? data.version : undefined,
+      };
+    } catch {
+      return { reachable: false, discordConnected: false };
+    } finally {
+      if (timer !== null && typeof window !== 'undefined') {
+        window.clearTimeout(timer);
+      }
+    }
   }
 
   public subscribe(listener: (state: PresenceState) => void): () => void {

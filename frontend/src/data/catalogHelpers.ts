@@ -1,0 +1,193 @@
+import facetsRaw from './facets.json';
+import type { AnimeTitle, FacetsData } from '@/src/types/anime';
+import type { ForumThread, WatchRoom } from '@/src/types/community';
+
+export const FACETS = facetsRaw as FacetsData;
+
+export function getDisplayTitle(anime: AnimeTitle, preferOriginal: boolean): string {
+  if (preferOriginal && anime.native) return anime.native;
+  return anime.title;
+}
+
+export const INITIAL_COMMUNITY_THREADS: ForumThread[] = [
+  {
+    id: '61',
+    title: 'New server all with encodes fully made by us, Multi audio, Subtitle',
+    preview: '+ supports multi audio, German, french, italian and much more ( varies from anime to anime can support upto 12 languages + 50 subtitles Country Support + consistent multi qualit...',
+    body: 'We rolled out our new Beta server with custom in-house encodes, multi-audio switching (up to 12 languages where available), soft ASS/VTT subtitles across 50+ languages, and instant quality switching without re-buffering.\n\nTry toggling Beta server below the player and share any feedback in this thread!',
+    category: 'General',
+    author: '7Anime Admin',
+    isPinned: true,
+    isAdmin: true,
+    startedAgo: '2 weeks ago',
+    replyCount: 6,
+    lastReplyAuthor: 'Side Character',
+    lastReplyAgo: '3 minutes ago',
+    replies: [
+      {
+        id: 'r1',
+        author: 'Aratabte',
+        isVip: true,
+        timeAgo: '20 hours ago',
+        body: 'The bitrate and subtitle rendering on the Beta server look insanely crisp on 1440p monitors.',
+      },
+      {
+        id: 'r2',
+        author: 'Side Character',
+        timeAgo: '3 minutes ago',
+        body: 'Agreed! Auto-skip intro + dub captions work seamlessly now.',
+      },
+    ],
+  },
+  {
+    id: '73',
+    title: 'Major ANIME NEWS from Today! 🥀🔥 <November 1)>',
+    preview: 'Here! ↓ ★ BLACKPINK’s Jisoo has cosplayed Lucy from Cyberpunk: Edgerunners for Halloween! 👀 ★ “Neon Genesis Evangelion”...',
+    body: 'Weekly anime news roundup:\n• Cyberpunk: Edgerunners 2 enters final 10-episode countdown with studio Trigger.\n• Black Clover Season 2 Spade Kingdom arc continues weekly simulcast.\n• Bleach: Thousand-Year Blood War - The Calamity confirms extended episode run.',
+    category: 'General',
+    author: 'Yujio',
+    startedAgo: '1 week ago',
+    replyCount: 16,
+    lastReplyAuthor: '슬픈왕',
+    lastReplyAgo: '10 hours ago',
+    replies: [
+      {
+        id: 'r3',
+        author: '슬픈왕',
+        isVip: true,
+        timeAgo: '10 hours ago',
+        body: 'Edgerunners 2 hype is unreal right now.',
+      },
+    ],
+  },
+  {
+    id: '91',
+    title: 'suggestions what to add',
+    preview: 'advanced search where you can search up a scene of the character was in Or you can just make the advanced search AI-Generated',
+    body: 'Could we expand the "Describe it" tab inside Ctrl+K Search so we can search by specific scene tropes, character archetypes, or studios?',
+    category: 'Suggestions',
+    author: 'pain',
+    startedAgo: '4 days ago',
+    replyCount: 3,
+    lastReplyAuthor: 'pain',
+    lastReplyAgo: '15 hours ago',
+    replies: [
+      {
+        id: 'r4',
+        author: 'frzaddy',
+        timeAgo: '1 day ago',
+        body: 'Describe it already matches synopsis + tags + studios! Works great for finding shows by premise.',
+      },
+    ],
+  },
+  {
+    id: '92',
+    title: 'naruto beats luffy',
+    preview: 'prove me wrong',
+    body: 'Gear 5 vs Baryon Mode — speed, AP, and stamina breakdown. Prove me wrong in the replies.',
+    category: 'Anime',
+    author: 'RXQ8K',
+    startedAgo: '3 days ago',
+    replyCount: 3,
+    lastReplyAuthor: 'pain',
+    lastReplyAgo: '15 hours ago',
+    replies: [
+      {
+        id: 'r5',
+        author: 'pain',
+        timeAgo: '15 hours ago',
+        body: 'Luffy toon force outlasts the 2 minute timer easily.',
+      },
+    ],
+  },
+  {
+    id: '93',
+    title: 'RTX Video Enhancements Compatibility',
+    preview: 'The player doesn’t seem to be compatible with RTX Video Enhancements like VSR and HDR and I think it would be nice if it did.',
+    body: 'Hardware-accelerated canvas scaling works smoothly when Ambient mode is toggled off on Chromium browsers.',
+    category: 'Suggestions',
+    author: 'TRIPLEAAA',
+    startedAgo: '2 days ago',
+    replyCount: 3,
+    lastReplyAuthor: 'frzaddy',
+    lastReplyAgo: '19 hours ago',
+    replies: [],
+  },
+  {
+    id: '94',
+    title: 'Vidstack Player Bug',
+    preview: 'The Vidstack player has a grey outline around it even while full screen and it’s very distracting while watching content.',
+    body: 'Fixed in the latest GlassPlayer update by removing focus-ring border in fullscreen mode.',
+    category: 'Bugs',
+    author: 'TRIPLEAAA',
+    startedAgo: '2 days ago',
+    replyCount: 1,
+    lastReplyAuthor: 'frzaddy',
+    lastReplyAgo: '2 days ago',
+    replies: [],
+  },
+  {
+    id: '51',
+    title: '🏆 Complete 7Anime Badge Requirements (20 Total)',
+    preview: '🍿 Watch & Tracking Milestones: First Steps (COMMON): Watch your first episode • Getting Hooked: Track 10 episodes • Binge Mode: Track 50 episodes...',
+    body: 'Full community guide to all 20 unlockable profile badges, avatar frames, and animated banner effects as you level up XP by watching episodes and participating in discussions.',
+    category: 'General',
+    author: 'OreoBiskoot',
+    isVip: true,
+    startedAgo: '3 weeks ago',
+    replyCount: 2,
+    lastReplyAuthor: 'frzaddy',
+    lastReplyAgo: '5 days ago',
+    replies: [],
+  },
+  {
+    id: '57',
+    title: 'About design & everything.',
+    preview: 'Hello, this website looks cool in PC. I would like to see better in mobile phone also. It’s great but not as good as PC. Thank you.',
+    body: 'Love the frosted glass controls and custom theme selector — Snow & Obsidian auto-switching with system theme is super clean.',
+    category: 'Suggestions',
+    author: 'Son_Goku',
+    startedAgo: '2 weeks ago',
+    replyCount: 1,
+    lastReplyAuthor: 'frzaddy',
+    lastReplyAgo: '5 days ago',
+    replies: [],
+  },
+];
+
+export const INITIAL_WATCH_ROOMS: WatchRoom[] = [
+  {
+    code: 'OP128XPM',
+    name: "Caleb's room",
+    routeId: 'one-piece-1642-oxbpvt',
+    animeTitle: 'One Piece',
+    poster: '/assets/posters/f382e8b3b01044cf55c0.webp',
+    episode: 128,
+    audioMode: 'dub',
+    hostName: 'Ejay',
+    watchingCount: 1,
+    isPlaying: true,
+    isPublic: true,
+    positionSec: 8,
+    messages: [
+      { id: 'wm1', username: 'Ejay', time: 'Just now', body: 'Alabasta banquet episode — hop in!' },
+    ],
+  },
+  {
+    code: 'LOM04FLL',
+    name: "The Fool's room",
+    routeId: 'lord-of-mysteries-2048-lom',
+    animeTitle: 'Lord of Mysteries',
+    poster: '/assets/posters/a3127db186749176ea9a.webp',
+    episode: 4,
+    audioMode: 'dub',
+    hostName: 'The Fool',
+    watchingCount: 1,
+    isPlaying: false,
+    isPublic: true,
+    positionSec: 4,
+    messages: [
+      { id: 'wm2', username: 'The Fool', time: '2m ago', body: 'Waiting for 1 more before pressing play.' },
+    ],
+  },
+];

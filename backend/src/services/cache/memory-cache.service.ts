@@ -10,8 +10,12 @@ export class MemoryCacheService {
   private cache = new Map<string, CacheEntry<any>>();
   private hits = 0;
   private misses = 0;
+  private evictions = 0;
 
-  constructor(private defaultTtlMs: number = 30 * 60 * 1000) {
+  constructor(
+    private defaultTtlMs: number = 30 * 60 * 1000,
+    private maxEntries: number = 2000
+  ) {
     // Periodic sweep every 5 minutes
     setInterval(() => this.sweepExpired(), 5 * 60 * 1000).unref();
   }
@@ -29,12 +33,25 @@ export class MemoryCacheService {
       return null;
     }
 
+    // Touch LRU order by moving entry to Map tail
+    this.cache.delete(key);
+    this.cache.set(key, entry);
     this.hits++;
     return entry.value as T;
   }
 
   public set<T>(key: string, value: T, ttlMs?: number): void {
     const ttl = ttlMs !== undefined ? ttlMs : this.defaultTtlMs;
+    if (this.cache.has(key)) {
+      this.cache.delete(key);
+    } else if (this.cache.size >= this.maxEntries) {
+      // Evict oldest entry (Map insertion order guarantees LRU)
+      const oldestKey = this.cache.keys().next().value;
+      if (oldestKey !== undefined) {
+        this.cache.delete(oldestKey);
+        this.evictions++;
+      }
+    }
     this.cache.set(key, {
       value,
       expiresAt: Date.now() + ttl,
@@ -67,8 +84,10 @@ export class MemoryCacheService {
   public getStats() {
     return {
       size: this.cache.size,
+      maxEntries: this.maxEntries,
       hits: this.hits,
       misses: this.misses,
+      evictions: this.evictions,
       hitRate: this.hits + this.misses > 0 ? (this.hits / (this.hits + this.misses)).toFixed(2) : '0.00',
     };
   }

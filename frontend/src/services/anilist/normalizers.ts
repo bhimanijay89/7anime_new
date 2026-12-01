@@ -36,8 +36,8 @@ export function normalizeAniListMedia(media: AniListMedia): AnimeTitle {
   const routeId = `${slug}-${media.id}`;
 
   const poster =
-    media.coverImage?.extraLarge ||
     media.coverImage?.large ||
+    media.coverImage?.extraLarge ||
     media.coverImage?.medium ||
     '/assets/posters/f382e8b3b01044cf55c0.webp';
 
@@ -80,7 +80,7 @@ export function normalizeAniListMedia(media: AniListMedia): AnimeTitle {
     poster,
     banner,
     logo: undefined, // Explicit: AniList has no transparent logo field; triggers typography fallback
-    cover: media.coverImage?.large || null,
+    cover: media.coverImage?.extraLarge || media.coverImage?.large || null,
     background: banner,
     year: media.seasonYear || media.startDate?.year || null,
     score,

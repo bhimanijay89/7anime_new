@@ -18,28 +18,50 @@ export interface CacheEnvelope<T> {
  * - Tier 2: In-Memory Cache (Zero-latency fallback when Redis is unconfigured or unreachable)
  * - In-flight request deduplication (cache stampede prevention).
  */
+const REDIS_COOLDOWN_MS = 60_000;
+
 export class RedisCacheService {
   private memoryFallback: MemoryCacheService;
   private isConfigured: boolean;
   private restUrl?: string;
   private restToken?: string;
   private inFlightRequests: Map<string, Promise<any>> = new Map();
+  private redisCooldownUntil = 0;
 
   constructor() {
     this.restUrl = (config.upstashRedisRestUrl || '').replace(/^["']|["']$/g, '').trim();
     this.restToken = (config.upstashRedisRestToken || '').replace(/^["']|["']$/g, '').trim();
     this.isConfigured = Boolean(this.restUrl && this.restToken);
-    this.memoryFallback = new MemoryCacheService(SEVEN_DAYS_SECONDS * 1000);
+    this.memoryFallback = new MemoryCacheService(SEVEN_DAYS_SECONDS * 1000, 2500);
+  }
+
+  private canCallRedis(): boolean {
+    return (
+      this.isConfigured &&
+      Boolean(this.restUrl) &&
+      Boolean(this.restToken) &&
+      Date.now() >= this.redisCooldownUntil
+    );
+  }
+
+  private tripRedisCooldown(reason: string): void {
+    this.redisCooldownUntil = Date.now() + REDIS_COOLDOWN_MS;
+    console.warn(`[RedisCacheService] Upstash Redis paused for ${REDIS_COOLDOWN_MS / 1000}s (${reason}); serving from L1 memory cache.`);
   }
 
   /**
-   * Retrieves an item from Upstash Redis, falling back to local memory cache.
+   * Retrieves an item from L1 memory cache first, then Upstash Redis, warming L1 on hit.
    */
   public async get<T>(key: string): Promise<T | null> {
-    if (this.isConfigured && this.restUrl && this.restToken) {
+    const l1 = this.memoryFallback.get<T>(key);
+    if (l1 !== null) {
+      return l1;
+    }
+
+    if (this.canCallRedis()) {
       try {
         const controller = new AbortController();
-        const timeout = setTimeout(() => controller.abort(), 3500);
+        const timeout = setTimeout(() => controller.abort(), 3000);
 
         const res = await fetch(`${this.restUrl}/get/${encodeURIComponent(key)}`, {
           headers: {
@@ -53,49 +75,52 @@ export class RedisCacheService {
         if (res.ok) {
           const json = (await res.json()) as any;
           if (json && json.result !== null && json.result !== undefined) {
+            let parsed: T;
             try {
-              if (typeof json.result === 'string') {
-                return JSON.parse(json.result) as T;
-              }
-              return json.result as T;
+              parsed = typeof json.result === 'string' ? (JSON.parse(json.result) as T) : (json.result as T);
             } catch {
-              return json.result as T;
+              parsed = json.result as T;
             }
+            // Warm L1 cache with bounded TTL (15m) so hot keys stay zero-latency
+            this.memoryFallback.set(key, parsed, 15 * 60 * 1000);
+            return parsed;
           }
           return null;
         }
+        if (res.status >= 500 || res.status === 429) {
+          this.tripRedisCooldown(`HTTP ${res.status}`);
+        }
       } catch (err) {
-        console.warn(`[RedisCacheService] Redis GET failed for key "${key}", using memory fallback:`, (err as Error).message);
+        this.tripRedisCooldown((err as Error).message || 'network error');
       }
     }
 
-    // Fallback to local memory cache
-    return this.memoryFallback.get<T>(key);
+    return null;
   }
 
   /**
-   * Stores an item in Upstash Redis and local memory cache with TTL in seconds.
+   * Stores an item in local L1 memory cache and Upstash Redis via POST command body.
    * Default TTL is 7 days (604,800 seconds).
    */
   public async set<T>(key: string, value: T, ttlSeconds: number = SEVEN_DAYS_SECONDS): Promise<boolean> {
     // Always store in memory fallback
     this.memoryFallback.set(key, value, ttlSeconds * 1000);
 
-    if (this.isConfigured && this.restUrl && this.restToken) {
+    if (this.canCallRedis()) {
       try {
         const payload = typeof value === 'object' ? JSON.stringify(value) : String(value);
+        const command = ttlSeconds > 0 ? ['SET', key, payload, 'EX', ttlSeconds] : ['SET', key, payload];
         const controller = new AbortController();
         const timeout = setTimeout(() => controller.abort(), 3500);
 
-        const url = ttlSeconds > 0
-          ? `${this.restUrl}/set/${encodeURIComponent(key)}/${encodeURIComponent(payload)}?ex=${ttlSeconds}`
-          : `${this.restUrl}/set/${encodeURIComponent(key)}/${encodeURIComponent(payload)}`;
-
-        const res = await fetch(url, {
+        const res = await fetch(`${this.restUrl}`, {
+          method: 'POST',
           headers: {
             Authorization: `Bearer ${this.restToken}`,
+            'Content-Type': 'application/json',
             Accept: 'application/json',
           },
+          body: JSON.stringify(command),
           signal: controller.signal,
         });
         clearTimeout(timeout);
@@ -104,8 +129,11 @@ export class RedisCacheService {
           const json = (await res.json()) as any;
           return json?.result === 'OK';
         }
+        if (res.status >= 500 || res.status === 429) {
+          this.tripRedisCooldown(`SET HTTP ${res.status}`);
+        }
       } catch (err) {
-        console.warn(`[RedisCacheService] Redis SET failed for key "${key}":`, (err as Error).message);
+        this.tripRedisCooldown(`SET ${(err as Error).message || 'network error'}`);
       }
     }
 

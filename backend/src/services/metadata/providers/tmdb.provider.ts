@@ -3,6 +3,7 @@ import dns from 'node:dns';
 import { config } from '../../../config/env.js';
 import { tmdbCache } from '../../cache/memory-cache.service.js';
 import { redisCache } from '../../cache/redis-cache.service.js';
+import { tmdbBreaker } from '../resolver/circuit-breaker.service.js';
 import { AnimeTrailer, AnimeLogoResult } from '@7anime/shared';
 
 export interface TmdbImageItem {
@@ -148,10 +149,11 @@ export interface TmdbMovieDetails {
 
 const TMDB_API_BASE = 'https://api.themoviedb.org/3';
 export const TMDB_IMAGE_ORIGINAL = 'https://image.tmdb.org/t/p/original';
+export const TMDB_IMAGE_W1280 = 'https://image.tmdb.org/t/p/w1280';
 export const TMDB_IMAGE_W500 = 'https://image.tmdb.org/t/p/w500';
 export const TMDB_IMAGE_W780 = 'https://image.tmdb.org/t/p/w780';
 
-// Public DNS resolver to prevent ISP DNS filtering on api.themoviedb.org
+// Public DNS resolver + 10-minute DNS cache to avoid per-request resolution overhead
 const publicDnsResolver = new dns.promises.Resolver();
 try {
   publicDnsResolver.setServers(['8.8.8.8', '1.1.1.1']);
@@ -159,8 +161,46 @@ try {
   // Graceful fallback
 }
 
+const tmdbDnsCache = new Map<string, { ips: string[]; expiresAt: number }>();
+const TMDB_DNS_TTL_MS = 10 * 60 * 1000;
+
+async function resolveTmdbHost(hostname: string): Promise<string[]> {
+  const cached = tmdbDnsCache.get(hostname);
+  if (cached && Date.now() < cached.expiresAt) {
+    return cached.ips;
+  }
+  const ips = await publicDnsResolver.resolve4(hostname);
+  if (ips && ips.length > 0) {
+    tmdbDnsCache.set(hostname, { ips, expiresAt: Date.now() + TMDB_DNS_TTL_MS });
+  }
+  return ips;
+}
+
+const tmdbKeepAliveAgent = new https.Agent({
+  keepAlive: true,
+  maxSockets: 25,
+  timeout: 15000,
+  lookup: (hostname, opts, cb) => {
+    const callback = typeof opts === 'function' ? opts : cb;
+    const isAll = typeof opts === 'object' && opts && (opts as any).all;
+    resolveTmdbHost(hostname)
+      .then((ips) => {
+        if (!ips || ips.length === 0) {
+          callback(new Error(`Unable to resolve host: ${hostname}`), '', 4);
+          return;
+        }
+        if (isAll) {
+          callback(null, ips.map((ip) => ({ address: ip, family: 4 })) as any);
+        } else {
+          callback(null, ips[0] as any, 4);
+        }
+      })
+      .catch((err) => callback(err, '', 4));
+  },
+});
+
 /**
- * Resilient TMDB request dispatcher with DNS resolution fallback and timeout protection.
+ * Resilient TMDB request dispatcher wrapped in tmdbBreaker with keep-alive pooling & DNS cache.
  */
 async function fetchTmdbResilient<T>(pathAndQuery: string, timeoutMs = 6000): Promise<T | null> {
   const token = config.tmdbReadAccessToken;
@@ -171,90 +211,82 @@ async function fetchTmdbResilient<T>(pathAndQuery: string, timeoutMs = 6000): Pr
     return null;
   }
 
-  // Tier 1: HTTPS request with public DNS lookup to bypass ISP blocks
-  try {
-    const fullPath = pathAndQuery.includes('?')
-      ? `${pathAndQuery}&api_key=${apiKey || ''}`
-      : `${pathAndQuery}?api_key=${apiKey || ''}`;
+  return tmdbBreaker.execute<T | null>(
+    async () => {
+      const fullPath = pathAndQuery.includes('?')
+        ? `${pathAndQuery}&api_key=${apiKey || ''}`
+        : `${pathAndQuery}?api_key=${apiKey || ''}`;
 
-    const headers: Record<string, string> = {
-      Accept: 'application/json',
-    };
-    if (token) {
-      headers['Authorization'] = `Bearer ${token}`;
-    }
+      const headers: Record<string, string> = {
+        Accept: 'application/json',
+      };
+      if (token) {
+        headers['Authorization'] = `Bearer ${token}`;
+      }
 
-    const data = await new Promise<T | null>((resolve) => {
-      const req = https.request({
-        hostname: 'api.themoviedb.org',
-        path: fullPath,
-        method: 'GET',
-        headers,
-        timeout: timeoutMs,
-        lookup: (hostname, opts, cb) => {
-          const callback = typeof opts === 'function' ? opts : cb;
-          const isAll = typeof opts === 'object' && opts && (opts as any).all;
-          publicDnsResolver.resolve4(hostname).then(ips => {
-            if (isAll) {
-              callback(null, ips.map(ip => ({ address: ip, family: 4 })) as any);
-            } else {
-              callback(null, ips[0] as any, 4);
+      const data = await new Promise<T | null>((resolve) => {
+        const req = https.request(
+          {
+            hostname: 'api.themoviedb.org',
+            path: fullPath,
+            method: 'GET',
+            headers,
+            agent: tmdbKeepAliveAgent,
+            timeout: timeoutMs,
+          },
+          (res) => {
+            if (res.statusCode !== 200) {
+              res.resume();
+              resolve(null);
+              return;
             }
-          }).catch(err => callback(err, '', 4));
-        }
-      }, (res) => {
-        if (res.statusCode !== 200) {
-          res.resume();
-          resolve(null);
-          return;
-        }
-        let body = '';
-        res.setEncoding('utf8');
-        res.on('data', chunk => { body += chunk; });
-        res.on('end', () => {
-          try {
-            resolve(JSON.parse(body) as T);
-          } catch {
-            resolve(null);
+            let body = '';
+            res.setEncoding('utf8');
+            res.on('data', (chunk) => { body += chunk; });
+            res.on('end', () => {
+              try {
+                resolve(JSON.parse(body) as T);
+              } catch {
+                resolve(null);
+              }
+            });
           }
+        );
+
+        req.on('timeout', () => {
+          req.destroy();
+          resolve(null);
         });
+        req.on('error', () => {
+          resolve(null);
+        });
+        req.end();
       });
 
-      req.on('timeout', () => {
-        req.destroy();
-        resolve(null);
-      });
-      req.on('error', () => {
-        resolve(null);
-      });
-      req.end();
-    });
+      if (data !== null) {
+        return data;
+      }
 
-    if (data !== null) {
-      return data;
-    }
-  } catch {
-    // Proceed to standard fetch fallback
-  }
+      // Tier 2: Standard fetch fallback
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), timeoutMs);
+      try {
+        const url = `https://api.themoviedb.org${pathAndQuery}`;
+        const fetchHeaders: Record<string, string> = { Accept: 'application/json' };
+        if (token) fetchHeaders['Authorization'] = `Bearer ${token}`;
 
-  // Tier 2: Standard fetch fallback
-  try {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), timeoutMs);
-    const url = `${TMDB_API_BASE}${pathAndQuery}`;
-    const headers: Record<string, string> = { Accept: 'application/json' };
-    if (token) headers['Authorization'] = `Bearer ${token}`;
+        const res = await fetch(url, { headers: fetchHeaders, signal: controller.signal });
+        if (res.ok) {
+          return (await res.json()) as T;
+        }
+      } finally {
+        clearTimeout(timer);
+      }
 
-    const res = await fetch(url, { headers, signal: controller.signal });
-    clearTimeout(timer);
-    if (res.ok) {
-      return (await res.json()) as T;
-    }
-  } catch {
-    // Both failed
-  }
-
-  return null;
+      return null;
+    },
+    async () => null
+  );
 }
 
 export class TmdbProvider {
@@ -376,16 +408,11 @@ export class TmdbProvider {
    */
   public static async getTvDetails(tmdbId: number): Promise<TmdbTvDetails | null> {
     const cacheKey = `tmdb:tv:${tmdbId}:details`;
-    const cached = await redisCache.get<TmdbTvDetails>(cacheKey);
-    if (cached) return cached;
-
-    const path = `/3/tv/${tmdbId}`;
-    const res = await fetchTmdbResilient<TmdbTvDetails>(path);
-
-    if (res) {
-      void redisCache.set(cacheKey, res, 86400 * 7);
-    }
-    return res;
+    return redisCache.getOrSet<TmdbTvDetails | null>(
+      cacheKey,
+      () => fetchTmdbResilient<TmdbTvDetails>(`/3/tv/${tmdbId}`),
+      86400 * 7
+    );
   }
 
   /**
@@ -393,16 +420,11 @@ export class TmdbProvider {
    */
   public static async getMovieDetails(tmdbId: number): Promise<TmdbMovieDetails | null> {
     const cacheKey = `tmdb:movie:${tmdbId}:details`;
-    const cached = await redisCache.get<TmdbMovieDetails>(cacheKey);
-    if (cached) return cached;
-
-    const path = `/3/movie/${tmdbId}`;
-    const res = await fetchTmdbResilient<TmdbMovieDetails>(path);
-
-    if (res) {
-      void redisCache.set(cacheKey, res, 86400 * 7);
-    }
-    return res;
+    return redisCache.getOrSet<TmdbMovieDetails | null>(
+      cacheKey,
+      () => fetchTmdbResilient<TmdbMovieDetails>(`/3/movie/${tmdbId}`),
+      86400 * 7
+    );
   }
 
   /**
@@ -821,7 +843,7 @@ export class TmdbProvider {
     if (!chosen) return null;
 
     return {
-      logoUrl: `${TMDB_IMAGE_ORIGINAL}${chosen.file_path}`,
+      logoUrl: `${TMDB_IMAGE_W500}${chosen.file_path}`,
       aspectRatio: Number(chosen.aspect_ratio.toFixed(3)),
       width: chosen.width,
       height: chosen.height,
@@ -831,7 +853,7 @@ export class TmdbProvider {
   }
 
   /**
-   * Extracts the best backdrop image from TMDB images.
+   * Extracts the best backdrop image from TMDB images (sized w1280 for optimal web payload).
    */
   public static extractBestBackdrop(images: TmdbImagesResponse | null, fallbackPath?: string): string | undefined {
     if (images && images.backdrops && images.backdrops.length > 0) {
@@ -844,11 +866,11 @@ export class TmdbProvider {
         return scoreB - scoreA;
       });
 
-      return `${TMDB_IMAGE_ORIGINAL}${sorted[0].file_path}`;
+      return `${TMDB_IMAGE_W1280}${sorted[0].file_path}`;
     }
 
     if (fallbackPath) {
-      return `${TMDB_IMAGE_ORIGINAL}${fallbackPath}`;
+      return `${TMDB_IMAGE_W1280}${fallbackPath}`;
     }
 
     return undefined;
@@ -868,11 +890,11 @@ export class TmdbProvider {
         return scoreB - scoreA;
       });
 
-      return `${TMDB_IMAGE_W780}${sorted[0].file_path}`;
+      return `${TMDB_IMAGE_W500}${sorted[0].file_path}`;
     }
 
     if (fallbackPath) {
-      return `${TMDB_IMAGE_W780}${fallbackPath}`;
+      return `${TMDB_IMAGE_W500}${fallbackPath}`;
     }
 
     return undefined;

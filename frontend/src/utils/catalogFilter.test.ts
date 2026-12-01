@@ -4,6 +4,7 @@ import {
   filterBrowseCatalog,
   filterEpisodeList,
   filterLatestEpisodes,
+  getAdjacentEpisodeNumber,
   searchDescribeCatalog,
 } from './catalogFilter.ts';
 import type { AnimeTitle, BrowseFilters, EpisodeItem, LatestEpisode } from '../types/anime.ts';
@@ -247,4 +248,149 @@ test('filterEpisodeList filters filler and reverses sort order', () => {
     audioFilter: 'all',
   });
   assert.deepEqual(onlyFiller.map((e) => e.number), [2]);
+});
+
+test('filterEpisodeList sorts numerically (including decimals), filters audio strictly, searches title/number, and never mutates input', () => {
+  const sampleEps: EpisodeItem[] = [
+    {
+      number: 10,
+      title: 'The Tenth Gate',
+      synopsis: '',
+      aired: '2024',
+      duration: '24m',
+      durationSec: 1440,
+      hasSub: true,
+      hasDub: false,
+      kind: 'canon',
+      arc: 'Arc A',
+      season: 1,
+      thumbnail: null,
+    },
+    {
+      number: 2,
+      title: 'Detour on the Sea',
+      synopsis: '',
+      aired: '2024',
+      duration: '24m',
+      durationSec: 1440,
+      hasSub: true,
+      hasDub: true,
+      kind: 'filler',
+      arc: 'Arc A',
+      season: 1,
+      thumbnail: null,
+    },
+    {
+      number: 2.5,
+      title: 'Special Recap',
+      synopsis: '',
+      aired: '2024',
+      duration: '12m',
+      durationSec: 720,
+      hasSub: true,
+      hasDub: false,
+      kind: 'mixed',
+      arc: 'Arc A',
+      season: 1,
+      thumbnail: null,
+    },
+    {
+      number: 11,
+      title: 'Episode 11',
+      synopsis: '',
+      aired: '2024',
+      duration: '24m',
+      durationSec: 1440,
+      hasSub: false,
+      hasDub: false,
+      kind: 'unknown',
+      arc: 'Arc B',
+      season: 1,
+      thumbnail: null,
+      source: 'GENERATED_FALLBACK',
+    },
+  ];
+  const snapshot = sampleEps.map((e) => e.number);
+
+  // Numeric ascending sort preserves 2 < 2.5 < 10 < 11 (not lexical '10' < '2')
+  const asc = filterEpisodeList(sampleEps, {
+    arc: 'all',
+    query: '',
+    sortOrder: 'oldest',
+    hideFiller: false,
+    audioFilter: 'all',
+  });
+  assert.deepEqual(asc.map((e) => e.number), [2, 2.5, 10, 11]);
+  assert.deepEqual(sampleEps.map((e) => e.number), snapshot, 'Source array must remain unmutated');
+
+  // Strict audio filtering excludes GENERATED_FALLBACK unknown episodes
+  const subOnly = filterEpisodeList(sampleEps, {
+    arc: 'all',
+    query: '',
+    sortOrder: 'oldest',
+    hideFiller: false,
+    audioFilter: 'sub',
+  });
+  assert.deepEqual(subOnly.map((e) => e.number), [2, 2.5, 10]);
+
+  const dubOnly = filterEpisodeList(sampleEps, {
+    arc: 'all',
+    query: '',
+    sortOrder: 'oldest',
+    hideFiller: false,
+    audioFilter: 'dub',
+  });
+  assert.deepEqual(dubOnly.map((e) => e.number), [2]);
+
+  // Search by number (with decimal) and by title + combined filters
+  assert.deepEqual(
+    filterEpisodeList(sampleEps, {
+      arc: 'all',
+      query: '2.5',
+      sortOrder: 'oldest',
+      hideFiller: false,
+      audioFilter: 'all',
+    }).map((e) => e.number),
+    [2.5]
+  );
+
+  assert.deepEqual(
+    filterEpisodeList(sampleEps, {
+      arc: 'all',
+      query: 'tenth',
+      sortOrder: 'oldest',
+      hideFiller: true,
+      audioFilter: 'sub',
+    }).map((e) => e.number),
+    [10]
+  );
+});
+
+test('getAdjacentEpisodeNumber skips filler forward/backward cleanly and returns null when none remain', () => {
+  const eps: EpisodeItem[] = [1, 2, 3, 4, 5].map((num) => ({
+    number: num,
+    title: `Ep ${num}`,
+    synopsis: '',
+    aired: '',
+    duration: '24m',
+    durationSec: 1440,
+    hasSub: true,
+    hasDub: false,
+    kind: num === 2 || num === 4 || num === 5 ? 'filler' : 'canon',
+    arc: 'Season 1',
+    season: 1,
+    thumbnail: null,
+  }));
+
+  // Without skipFiller -> step sequentially
+  assert.equal(getAdjacentEpisodeNumber(eps, 1, { skipFiller: false, forward: true }), 2);
+  assert.equal(getAdjacentEpisodeNumber(eps, 3, { skipFiller: false, forward: false }), 2);
+
+  // With skipFiller -> jumps ep 2 (filler) to ep 3 (canon), and ep 3 backward to ep 1 (canon)
+  assert.equal(getAdjacentEpisodeNumber(eps, 1, { skipFiller: true, forward: true }), 3);
+  assert.equal(getAdjacentEpisodeNumber(eps, 3, { skipFiller: true, forward: false }), 1);
+
+  // When only filler episodes remain ahead (eps 4, 5), returns null rather than navigating into filler
+  assert.equal(getAdjacentEpisodeNumber(eps, 3, { skipFiller: true, forward: true }), null);
+  assert.equal(getAdjacentEpisodeNumber(eps, 1, { skipFiller: true, forward: false }), null);
 });

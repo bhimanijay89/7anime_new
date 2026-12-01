@@ -66,22 +66,28 @@ export const SearchModal: React.FC = () => {
       return;
     }
 
+    let cancelled = false;
     setIsSearching(true);
     setSearchError(null);
 
     const timer = window.setTimeout(async () => {
       try {
         const liveResults = await AniListService.searchPreview(clean, 18);
-        setResults(liveResults);
+        if (!cancelled) setResults(liveResults);
       } catch (err: unknown) {
-        console.error('[SearchModal] AniList search failed:', err);
-        setSearchError('Live search request failed. Please check your connection.');
+        if (!cancelled) {
+          console.error('[SearchModal] AniList search failed:', err);
+          setSearchError('Live search request failed. Please check your connection.');
+        }
       } finally {
-        setIsSearching(false);
+        if (!cancelled) setIsSearching(false);
       }
     }, 280);
 
-    return () => window.clearTimeout(timer);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
   }, [query]);
 
   const handleSubmit = (e: React.FormEvent) => {
@@ -124,10 +130,10 @@ export const SearchModal: React.FC = () => {
             <h2
               style={{
                 margin: '0 0 16px',
-                fontSize: 'clamp(34px, 4.5vw, 52px)',
+                fontSize: 'clamp(24px, 5vw, 44px)',
                 fontWeight: 650,
                 letterSpacing: '-0.03em',
-                lineHeight: 1.04,
+                lineHeight: 1.08,
                 color: '#ffffff',
               }}
             >

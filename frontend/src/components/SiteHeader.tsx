@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import {
+  Bell,
   Bookmark,
   Calendar,
   Check,
@@ -26,6 +27,8 @@ import {
   Video,
 } from 'lucide-react';
 import { useApp } from '@/src/context/AppContext';
+import { apiClient } from '@/src/services/apiClient';
+import type { EpisodeNotificationItem } from '@7anime/shared';
 import { AvatarBadge, BrandFooterLockup, BrandMark } from './BrandMark';
 
 interface SiteHeaderProps {
@@ -33,6 +36,7 @@ interface SiteHeaderProps {
   hidden: boolean;
   overArt: boolean;
   pinnedOpen?: boolean;
+  forceHidden?: boolean;
   onTogglePin?: () => void;
   onMenuOpenChange?: (open: boolean) => void;
 }
@@ -42,6 +46,7 @@ export const SiteHeader: React.FC<SiteHeaderProps> = ({
   hidden,
   overArt,
   pinnedOpen = false,
+  forceHidden = false,
   onTogglePin,
   onMenuOpenChange,
 }) => {
@@ -70,9 +75,19 @@ export const SiteHeader: React.FC<SiteHeaderProps> = ({
   const [optionsOpen, setOptionsOpen] = useState(false);
   const [langSubmenu, setLangSubmenu] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
+  const [notifOpen, setNotifOpen] = useState(false);
+  const [notifications, setNotifications] = useState<EpisodeNotificationItem[]>([]);
+  const [lastSeenNotifAt, setLastSeenNotifAt] = useState<number>(() => {
+    try {
+      return Number(localStorage.getItem('7anime:notif-seen-at:v1') || '0');
+    } catch {
+      return 0;
+    }
+  });
   const [menuPos, setMenuPos] = useState<{ top: number; right: number }>({ top: 56, right: 16 });
 
   const optionsBtnRef = useRef<HTMLButtonElement | null>(null);
+  const notifBtnRef = useRef<HTMLButtonElement | null>(null);
   const profileBtnRef = useRef<HTMLButtonElement | null>(null);
   const menuPanelRef = useRef<HTMLDivElement | null>(null);
   const moreRef = useRef<HTMLDivElement | null>(null);
@@ -90,11 +105,37 @@ export const SiteHeader: React.FC<SiteHeaderProps> = ({
     setOptionsOpen(false);
     setLangSubmenu(false);
     setProfileOpen(false);
+    setNotifOpen(false);
   }, [location.pathname, location.search]);
 
   useEffect(() => {
-    onMenuOpenChange?.(moreOpen || optionsOpen || profileOpen);
-  }, [moreOpen, optionsOpen, profileOpen, onMenuOpenChange]);
+    onMenuOpenChange?.(moreOpen || optionsOpen || profileOpen || notifOpen);
+  }, [moreOpen, optionsOpen, profileOpen, notifOpen, onMenuOpenChange]);
+
+  // Conservative background notification check (only after mount settles if subscribed, >= 5m interval)
+  useEffect(() => {
+    let active = true;
+    const subscribed = apiClient.getLocalSubscribedAlertIds();
+    const fetchNotifs = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      apiClient
+        .getRecentNotifications(15)
+        .then((items) => {
+          if (active && Array.isArray(items)) {
+            setNotifications(items);
+          }
+        })
+        .catch(() => {});
+    };
+
+    const bootTimer = subscribed.length > 0 ? setTimeout(fetchNotifs, 2500) : null;
+    const pollTimer = setInterval(fetchNotifs, 5 * 60 * 1000);
+    return () => {
+      active = false;
+      if (bootTimer) clearTimeout(bootTimer);
+      clearInterval(pollTimer);
+    };
+  }, []);
 
   useEffect(() => {
     const onDown = (e: MouseEvent) => {
@@ -103,19 +144,46 @@ export const SiteHeader: React.FC<SiteHeaderProps> = ({
         setMoreOpen(false);
       }
       if (
-        (optionsOpen || profileOpen) &&
+        (optionsOpen || profileOpen || notifOpen) &&
         !menuPanelRef.current?.contains(target) &&
         !optionsBtnRef.current?.contains(target) &&
-        !profileBtnRef.current?.contains(target)
+        !profileBtnRef.current?.contains(target) &&
+        !notifBtnRef.current?.contains(target)
       ) {
         setOptionsOpen(false);
         setProfileOpen(false);
+        setNotifOpen(false);
         setLangSubmenu(false);
       }
     };
     document.addEventListener('mousedown', onDown);
     return () => document.removeEventListener('mousedown', onDown);
-  }, [optionsOpen, profileOpen]);
+  }, [optionsOpen, profileOpen, notifOpen]);
+
+  const openNotifications = () => {
+    const rect = notifBtnRef.current?.getBoundingClientRect();
+    if (rect) {
+      setMenuPos({
+        top: Math.round(rect.bottom + 8),
+        right: Math.max(12, Math.round(window.innerWidth - rect.right)),
+      });
+    }
+    setOptionsOpen(false);
+    setProfileOpen(false);
+    const nextOpen = !notifOpen;
+    setNotifOpen(nextOpen);
+    if (nextOpen) {
+      const now = Date.now();
+      setLastSeenNotifAt(now);
+      try {
+        localStorage.setItem('7anime:notif-seen-at:v1', String(now));
+      } catch {}
+      apiClient
+        .getRecentNotifications(15)
+        .then((items) => setNotifications(items))
+        .catch(() => {});
+    }
+  };
 
   const openOptions = () => {
     const rect = optionsBtnRef.current?.getBoundingClientRect();
@@ -126,6 +194,7 @@ export const SiteHeader: React.FC<SiteHeaderProps> = ({
       });
     }
     setProfileOpen(false);
+    setNotifOpen(false);
     setLangSubmenu(false);
     setOptionsOpen((prev) => !prev);
   };
@@ -139,6 +208,7 @@ export const SiteHeader: React.FC<SiteHeaderProps> = ({
       });
     }
     setOptionsOpen(false);
+    setNotifOpen(false);
     setProfileOpen((prev) => !prev);
   };
 
@@ -166,7 +236,8 @@ export const SiteHeader: React.FC<SiteHeaderProps> = ({
   const watchlistCount = Object.keys(library.entries).length;
   const historyCount = library.history.length;
 
-  const effectiveHidden = hidden && !pinnedOpen && !moreOpen && !optionsOpen && !profileOpen;
+  const effectiveHidden =
+    forceHidden || (hidden && !pinnedOpen && !moreOpen && !optionsOpen && !profileOpen);
 
   return (
     <header
@@ -174,7 +245,7 @@ export const SiteHeader: React.FC<SiteHeaderProps> = ({
       data-scrolled={scrolled ? 'true' : 'false'}
       data-hidden={effectiveHidden ? 'true' : 'false'}
       data-over-art={overArt ? 'true' : 'false'}
-      data-pinned={pinnedOpen ? 'true' : 'false'}
+      data-pinned={forceHidden ? 'false' : pinnedOpen ? 'true' : 'false'}
     >
       <div className="sitebar__shade" aria-hidden="true" />
       <BrandMark />
@@ -236,6 +307,33 @@ export const SiteHeader: React.FC<SiteHeaderProps> = ({
 
       <div className="sitebar__actions">
         <button
+          ref={notifBtnRef}
+          type="button"
+          className="yt-icon-button"
+          aria-label="Episode notifications"
+          title="Episode notifications"
+          aria-expanded={notifOpen}
+          onClick={openNotifications}
+          style={{ position: 'relative' }}
+        >
+          <Bell size={18} />
+          {notifications.some((n) => new Date(n.availableAt).getTime() > lastSeenNotifAt) && (
+            <span
+              aria-hidden="true"
+              style={{
+                position: 'absolute',
+                top: 7,
+                right: 7,
+                width: 7,
+                height: 7,
+                borderRadius: '999px',
+                background: '#f43f5e',
+              }}
+            />
+          )}
+        </button>
+
+        <button
           type="button"
           className="yt-icon-button"
           aria-label="Live chat"
@@ -294,6 +392,64 @@ export const SiteHeader: React.FC<SiteHeaderProps> = ({
           </button>
         )}
       </div>
+
+      {/* Episode Notifications Popover */}
+      {notifOpen &&
+        createPortal(
+          <>
+            <div className="sheet-mobile-scrim" onClick={() => setNotifOpen(false)} />
+            <div
+              ref={menuPanelRef}
+              className="yt-mmenu__panel"
+              style={{ top: menuPos.top, right: menuPos.right, minWidth: 300, maxWidth: 360 }}
+            >
+              <div className="yt-mmenu__section">
+                <div className="yt-mmenu__heading">Episode Releases</div>
+                {notifications.length === 0 ? (
+                  <p style={{ padding: '12px 14px', margin: 0, fontSize: 12.5, color: 'rgb(var(--c-text2))' }}>
+                    No new synced episode releases yet. Enable the bell on any anime page to follow drops.
+                  </p>
+                ) : (
+                  <div style={{ maxHeight: 340, overflowY: 'auto' }}>
+                    {notifications.map((n) => {
+                      const isSub = apiClient.isAnimeAlertSubscribed(n.anilistId);
+                      return (
+                        <Link
+                          key={n.id}
+                          to={`/anime/${n.routeId}?ep=${n.episodeNumber}`}
+                          className="yt-mmenu__row"
+                          onClick={() => setNotifOpen(false)}
+                          style={{ alignItems: 'center', gap: 10 }}
+                        >
+                          {n.posterUrl && (
+                            <img
+                              src={n.posterUrl}
+                              alt=""
+                              width={32}
+                              height={44}
+                              style={{ borderRadius: 4, objectFit: 'cover', flexShrink: 0 }}
+                              loading="lazy"
+                            />
+                          )}
+                          <div style={{ minWidth: 0, flex: 1 }}>
+                            <div style={{ fontSize: 12.5, fontWeight: 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                              {n.animeTitle}
+                            </div>
+                            <div style={{ fontSize: 11.5, color: 'rgb(var(--c-text2))' }}>
+                              Episode {n.episodeNumber} available
+                              {isSub ? ' · Following' : ''}
+                            </div>
+                          </div>
+                        </Link>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            </div>
+          </>,
+          document.body
+        )}
 
       {/* Options Popover / Mobile Bottom Sheet */}
       {optionsOpen &&

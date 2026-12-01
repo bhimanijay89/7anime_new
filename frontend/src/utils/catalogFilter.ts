@@ -174,28 +174,68 @@ export interface EpisodeFilterOpts {
   audioFilter: 'all' | 'sub' | 'dub';
 }
 
+/**
+ * Normalizes episode filter search, audio availability, filler visibility,
+ * and numeric ordering (including decimal/special episodes) without mutating source data.
+ */
 export function filterEpisodeList(
   episodes: readonly EpisodeItem[],
   opts: EpisodeFilterOpts
 ): EpisodeItem[] {
-  const q = opts.query.trim().toLowerCase();
-  const list = episodes.filter((ep) => {
+  const rawQ = opts.query.trim().toLowerCase();
+  const strippedNumQ = rawQ.replace(/^(?:episodes?|eps?|#)\s*/i, '').trim();
+
+  const filtered = episodes.filter((ep) => {
     if (opts.arc !== 'all' && ep.arc !== opts.arc) return false;
     if (opts.classificationFilter && opts.classificationFilter !== 'all') {
       if (ep.kind !== opts.classificationFilter) return false;
     }
     if (opts.hideFiller && ep.kind === 'filler') return false;
-    if (opts.audioFilter === 'sub' && !ep.hasSub && ep.source !== 'GENERATED_FALLBACK') return false;
-    if (opts.audioFilter === 'dub' && !ep.hasDub && ep.source !== 'GENERATED_FALLBACK') return false;
-    if (q) {
-      const hay = `episode ${ep.number} ${ep.title} ${ep.arc}`.toLowerCase();
-      if (!hay.includes(q)) return false;
+    // Strict confirmed availability check: unknown or unconfirmed fallback entries do not match Sub/Dub only
+    if (opts.audioFilter === 'sub' && ep.hasSub !== true) return false;
+    if (opts.audioFilter === 'dub' && ep.hasDub !== true) return false;
+    if (rawQ) {
+      const epNumStr = String(ep.number).toLowerCase();
+      const hay = `episode ${epNumStr} ep ${epNumStr} ${ep.title} ${ep.arc}`.toLowerCase();
+      const matchesHay = hay.includes(rawQ);
+      const matchesNum = strippedNumQ.length > 0 && epNumStr.includes(strippedNumQ);
+      if (!matchesHay && !matchesNum) return false;
     }
     return true;
   });
 
-  if (opts.sortOrder === 'newest') {
-    return [...list].sort((a, b) => b.number - a.number);
+  // Always sort numerically (lowest-to-highest for 'oldest', highest-to-lowest for 'newest')
+  return [...filtered].sort((a, b) => {
+    if (opts.sortOrder === 'newest') {
+      return b.number - a.number || a.season - b.season;
+    }
+    return a.number - b.number || a.season - b.season;
+  });
+}
+
+/**
+ * Resolves the next or previous episode number during playback navigation,
+ * optionally skipping filler episodes while returning null if no eligible episode remains.
+ */
+export function getAdjacentEpisodeNumber(
+  episodes: readonly EpisodeItem[],
+  currentNumber: number,
+  options: { skipFiller: boolean; forward: boolean }
+): number | null {
+  if (episodes.length === 0) return null;
+  const sortedAsc = [...episodes].sort((a, b) => a.number - b.number || a.season - b.season);
+
+  if (options.forward) {
+    const candidates = sortedAsc.filter((e) => e.number > currentNumber);
+    const match = options.skipFiller
+      ? candidates.find((e) => e.kind !== 'filler')
+      : candidates[0];
+    return match ? match.number : null;
   }
-  return list;
+
+  const candidatesDesc = sortedAsc.filter((e) => e.number < currentNumber).reverse();
+  const match = options.skipFiller
+    ? candidatesDesc.find((e) => e.kind !== 'filler')
+    : candidatesDesc[0];
+  return match ? match.number : null;
 }

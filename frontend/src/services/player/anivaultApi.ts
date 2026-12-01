@@ -19,7 +19,9 @@ const SOURCE_BY_SERVER: Partial<Record<PlayerServerId, 'megaplay' | 'zokoanime'>
 
 const STREAM_REQUEST_TIMEOUT_MS = 12_000;
 const STREAM_CACHE_TTL_MS = 90_000;
-const TRANSIENT_RETRY_DELAY_MS = 350;
+
+export const FRIENDLY_STREAM_UNAVAILABLE_MESSAGE =
+  "This episode isn't available right now. Please try again in a little while.";
 
 interface CachedResolution {
   result: ResolvedEmbedResult;
@@ -215,16 +217,16 @@ export async function resolveAniVaultStream(input: {
     return failure('A valid episode number is required.');
   }
   const source = SOURCE_BY_SERVER[server];
-  if (!source) return failure('This streaming source is no longer available.');
+  if (!source) return failure(FRIENDLY_STREAM_UNAVAILABLE_MESSAGE);
 
   let requestUrl = '';
   if (source === 'megaplay') {
-    if (!anilistId) return failure('MegaPlay requires a valid AniList ID.');
+    if (!anilistId) return failure(FRIENDLY_STREAM_UNAVAILABLE_MESSAGE);
     requestUrl = `${API_BASE}/api/watch/megaplay/${anilistId}/${episodeNumber}/${audioMode}`;
   } else {
-    if (!anilistId && !malId) return failure('ZokoAnime requires a valid AniList ID or MAL ID.');
+    if (!anilistId && !malId) return failure(FRIENDLY_STREAM_UNAVAILABLE_MESSAGE);
     const directId = anilistId ? String(anilistId) : malId ? `mal-${String(malId)}` : '';
-    if (!directId) return failure('ZokoAnime requires an AniList ID or MAL ID.');
+    if (!directId) return failure(FRIENDLY_STREAM_UNAVAILABLE_MESSAGE);
     requestUrl = `${API_BASE}/api/watch/zokoanime/${encodeURIComponent(directId)}/${episodeNumber}/${audioMode}`;
   }
 
@@ -266,65 +268,37 @@ export async function resolveAniVaultStream(input: {
     const startedAt = getNow();
 
     const promise = (async (): Promise<ResolvedEmbedResult> => {
-      let lastResponse: Response | null = null;
-      let lastError: unknown = null;
-
-      for (let attempt = 0; attempt < 2; attempt += 1) {
-        if (controller.signal.aborted) {
-          throw new DOMException('Playback request was cancelled.', 'AbortError');
-        }
-        try {
-          const response = await fetchWithTimeout(
-            fetchFn,
-            requestUrl,
-            timeoutMs,
-            controller.signal
-          );
-          if (response.ok || response.status < 500 || attempt === 1) {
-            lastResponse = response;
-            break;
-          }
-          lastResponse = response;
-        } catch (err) {
-          if (err instanceof DOMException && err.name === 'AbortError') {
-            throw err;
-          }
-          lastError = err;
-          if (attempt === 1) break;
-        }
-
-        await new Promise((resolve) => globalThis.setTimeout(resolve, TRANSIENT_RETRY_DELAY_MS));
+      if (controller.signal.aborted) {
+        throw new DOMException('Playback request was cancelled.', 'AbortError');
       }
 
-      if (!lastResponse) {
-        throw lastError ?? new Error('Unable to reach AniVault streaming API.');
+      const response = await fetchWithTimeout(
+        fetchFn,
+        requestUrl,
+        timeoutMs,
+        controller.signal
+      );
+
+      if (!response.ok) {
+        return failure(FRIENDLY_STREAM_UNAVAILABLE_MESSAGE);
       }
 
-      const payload = (await lastResponse.json().catch(() => ({}))) as Record<string, unknown>;
-      if (!lastResponse.ok) {
-        return failure(
-          typeof payload.error === 'string'
-            ? payload.error
-            : `${source} playback request failed (HTTP ${lastResponse.status}).`
-        );
-      }
+      const payload = (await response.json().catch(() => ({}))) as Record<string, unknown>;
 
       const rawProxy = typeof payload.hlsProxyUrl === 'string' ? payload.hlsProxyUrl.trim() : '';
       if (!rawProxy) {
-        return failure(
-          'The API response did not include hlsProxyUrl. Refusing to open the provider embed page.'
-        );
+        return failure(FRIENDLY_STREAM_UNAVAILABLE_MESSAGE);
       }
 
       let safeProxy: string;
       try {
         const parsed = new URL(rawProxy);
         if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
-          return failure('The API returned an unsupported HLS proxy URL.');
+          return failure(FRIENDLY_STREAM_UNAVAILABLE_MESSAGE);
         }
         safeProxy = parsed.toString();
       } catch {
-        return failure('The API returned an invalid HLS proxy URL.');
+        return failure(FRIENDLY_STREAM_UNAVAILABLE_MESSAGE);
       }
 
       const subtitles = Array.isArray(payload.subtitles)
@@ -417,11 +391,7 @@ export async function resolveAniVaultStream(input: {
     if (error instanceof DOMException && error.name === 'AbortError') {
       return failure('Playback request was cancelled.');
     }
-    return failure(
-      error instanceof Error
-        ? `Could not reach AniVault API: ${error.message}`
-        : 'Could not reach AniVault API.'
-    );
+    return failure(FRIENDLY_STREAM_UNAVAILABLE_MESSAGE);
   } finally {
     signal?.removeEventListener('abort', releaseWaiter);
     releaseWaiter();

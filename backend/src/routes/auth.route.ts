@@ -13,6 +13,8 @@ import {
   getWatchlist,
   updateWatchlist,
   sendPasswordReset,
+  getUserAlerts,
+  setUserAlert,
 } from '../controllers/auth.controller.js';
 import { requireAuth } from '../middleware/auth.middleware.js';
 
@@ -34,3 +36,5 @@ authRouter.get('/me', requireAuth, getMe);
 authRouter.post('/profile', requireAuth, updateProfile);
 authRouter.get('/watchlist', requireAuth, getWatchlist);
 authRouter.post('/watchlist', requireAuth, updateWatchlist);
+authRouter.get('/alerts', requireAuth, getUserAlerts);
+authRouter.post('/alerts', requireAuth, setUserAlert);

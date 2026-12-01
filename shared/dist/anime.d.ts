@@ -118,9 +118,11 @@ export interface VerifiedEpisode {
     classificationSource?: string;
     hasSub?: boolean;
     hasDub?: boolean;
-    source: 'tmdb' | 'kitsu' | 'anilist' | 'official' | 'GENERATED_FALLBACK' | string;
+    source: 'tmdb' | 'kitsu' | 'anilist' | 'official' | 'GENERATED_FALLBACK' | 'episode_sync' | string;
     metadataVerified?: boolean;
     isPlayable?: boolean;
+    playbackAvailable?: boolean;
+    seasonNumber?: number;
     tmdbSeasonNumber?: number;
     tmdbEpisodeNumber?: number;
 }
@@ -143,6 +145,7 @@ export interface RecentAiredEpisodeItem {
     routeId: string;
     title: string;
     episode: number;
+    seasonNumber?: number;
     airingAt: number;
     timeAgoText?: string;
     thumbnail?: string;
@@ -150,6 +153,34 @@ export interface RecentAiredEpisodeItem {
     duration?: string;
     hasSub: boolean;
     hasDub: boolean;
+    playbackAvailable?: boolean;
+}
+export interface EpisodeNotificationItem {
+    id: string;
+    anilistId: number;
+    seasonNumber: number;
+    episodeNumber: number;
+    animeTitle: string;
+    routeId: string;
+    episodeTitle: string;
+    posterUrl?: string;
+    thumbnailUrl?: string;
+    airingAt: number;
+    availableAt: string;
+    createdAt: string;
+}
+export interface EpisodeSyncStatusSummary {
+    enabled: boolean;
+    storageMode: 'supabase' | 'file';
+    schedulerRunning: boolean;
+    lastScheduleRefreshAt: string | null;
+    lastWorkerRunAt: string | null;
+    counts: {
+        scheduled: number;
+        synced: number;
+        catalogEpisodes: number;
+        notifications: number;
+    };
 }
 export interface AiringScheduleItem {
     id: number;

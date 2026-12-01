@@ -169,3 +169,20 @@ test('RedisCacheService: getOrSet with in-flight deduplication and prefix deleti
   const cachedAfterDel = await cache.get('test:coalesce');
   assert.equal(cachedAfterDel, null);
 });
+
+test('MemoryCacheService: enforces bounded maxEntries with LRU eviction', () => {
+  const bounded = new MemoryCacheService(60_000, 3);
+  bounded.set('k1', 'v1');
+  bounded.set('k2', 'v2');
+  bounded.set('k3', 'v3');
+
+  // Touch k1 so k2 becomes least-recently-used
+  assert.equal(bounded.get('k1'), 'v1');
+
+  bounded.set('k4', 'v4');
+  assert.equal(bounded.get('k1'), 'v1');
+  assert.equal(bounded.get('k2'), null, 'Least recently used entry k2 must be evicted');
+  assert.equal(bounded.get('k3'), 'v3');
+  assert.equal(bounded.get('k4'), 'v4');
+  assert.equal(bounded.getStats().evictions, 1);
+});

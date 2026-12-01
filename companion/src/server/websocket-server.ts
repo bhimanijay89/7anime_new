@@ -42,22 +42,38 @@ export class CompanionWebSocketServer {
   public start(customPort = COMPANION_CONFIG.WS_PORT): Promise<number> {
     return new Promise((resolve, reject) => {
       this.httpServer = http.createServer((req, res) => {
-        if (req.method === 'GET' && req.url === '/health') {
-          const reqOrigin = typeof req.headers.origin === 'string'
-            ? req.headers.origin.toLowerCase().trim()
-            : '';
-          const allowedOrigin = COMPANION_CONFIG.EXACT_ALLOWED_ORIGINS.has(reqOrigin)
-            ? reqOrigin
-            : 'http://localhost:5173';
+        const reqOrigin = typeof req.headers.origin === 'string'
+          ? req.headers.origin.toLowerCase().trim()
+          : '';
+        const allowedOrigin = COMPANION_CONFIG.EXACT_ALLOWED_ORIGINS.has(reqOrigin)
+          ? reqOrigin
+          : 'http://localhost:5173';
 
+        if (req.method === 'OPTIONS' && req.url === '/health') {
+          res.writeHead(204, {
+            'Access-Control-Allow-Origin': allowedOrigin,
+            'Access-Control-Allow-Methods': 'GET, OPTIONS',
+            'Access-Control-Allow-Headers': 'Content-Type',
+            'Access-Control-Allow-Private-Network': 'true',
+            Vary: 'Origin',
+          });
+          res.end();
+          return;
+        }
+
+        if (req.method === 'GET' && req.url === '/health') {
           res.writeHead(200, {
             'Content-Type': 'application/json',
+            'Cache-Control': 'no-store',
             'Access-Control-Allow-Origin': allowedOrigin,
+            'Access-Control-Allow-Private-Network': 'true',
+            Vary: 'Origin',
           });
           res.end(
             JSON.stringify({
               status: 'ok',
               service: '7anime-presence-companion',
+              pid: process.pid,
               discordConnected: this.coordinator.isDiscordConnected,
               version: COMPANION_CONFIG.VERSION,
             })

@@ -6,6 +6,11 @@
   "main": "dist/index.js",
   "scripts": {
     "start": "node dist/index.js",
+    "start:bg": "node dist/lifecycle/startup-manager.js start",
+    "stop:bg": "node dist/lifecycle/startup-manager.js stop",
+    "install-startup": "node dist/lifecycle/startup-manager.js install",
+    "uninstall-startup": "node dist/lifecycle/startup-manager.js uninstall",
+    "startup-status": "node dist/lifecycle/startup-manager.js status",
     "dev": "tsx src/index.ts",
     "build": "tsc",
     "typecheck": "tsc --noEmit",
