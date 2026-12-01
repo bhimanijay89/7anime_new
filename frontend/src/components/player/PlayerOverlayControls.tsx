@@ -2,18 +2,19 @@ import React from 'react';
 import {
   Captions,
   Check,
-  ChevronLeft,
   ChevronRight,
-  Film,
-  Gauge,
-  Maximize2,
+  Headphones,
+  Maximize,
+  Minimize,
   Minimize2,
-  Monitor,
   Pause,
+  PictureInPicture2,
   Play,
   RotateCcw,
   RotateCw,
   Settings,
+  SkipBack,
+  SkipForward,
   Sparkles,
   Volume2,
   VolumeX,
@@ -24,13 +25,15 @@ import { formatPlayerTime, PLAYER_SPEEDS } from './playerUtils';
 import { PlayerProgressBar } from './PlayerProgressBar';
 import { PlayerSettingsPanel, type PlayerSettingsCategory } from './PlayerSettingsPanel';
 
-export type InVideoMenuId = 'quality' | 'speed' | 'audio' | 'subtitles' | 'settings' | null;
+export type InVideoMenuId = 'quality' | 'speed' | 'audio' | 'subtitles' | 'settings' | 'advanced' | null;
 
 interface PlayerOverlayControlsProps {
   visible: boolean;
   animeTitle: string;
   episodeNumber: number;
   episodeTitle: string;
+  episodeSynopsis?: string;
+  pauseMenuEnabled: boolean;
   isFullscreen: boolean;
   isPlaying: boolean;
   isBusyOverlay: boolean;
@@ -66,6 +69,7 @@ interface PlayerOverlayControlsProps {
   onToggleTheater: () => void;
   ambientMode: boolean;
   onToggleAmbient: () => void;
+  onTogglePiP: () => void;
   onToggleFullscreen: () => void;
   hasPrev: boolean;
   hasNext: boolean;
@@ -84,6 +88,8 @@ export const PlayerOverlayControls: React.FC<PlayerOverlayControlsProps> = ({
   animeTitle,
   episodeNumber,
   episodeTitle,
+  episodeSynopsis,
+  pauseMenuEnabled,
   isFullscreen,
   isPlaying,
   isBusyOverlay,
@@ -119,6 +125,7 @@ export const PlayerOverlayControls: React.FC<PlayerOverlayControlsProps> = ({
   onToggleTheater,
   ambientMode,
   onToggleAmbient,
+  onTogglePiP,
   onToggleFullscreen,
   hasPrev,
   hasNext,
@@ -132,97 +139,265 @@ export const PlayerOverlayControls: React.FC<PlayerOverlayControlsProps> = ({
   chapters,
 }) => {
   const toggleMenu = (menu: Exclude<InVideoMenuId, null>, cat?: PlayerSettingsCategory) => {
-    if (menu === 'settings' && cat) {
-      if (openMenu === 'settings' && settingsCategory === cat) {
-        setOpenMenu(null);
-      } else {
-        setSettingsCategory(cat);
-        setOpenMenu('settings');
-      }
+    if (menu === 'advanced' && cat) {
+      setSettingsCategory(cat);
+      setOpenMenu('advanced');
+      return;
+    }
+    if (menu === 'settings') {
+      setOpenMenu(openMenu === 'settings' || openMenu === 'advanced' ? null : 'settings');
       return;
     }
     setOpenMenu(openMenu === menu ? null : menu);
   };
-
-  const activeQualityLabel = qualityState
-    ? qualityState.autoMode
-      ? qualityState.activeLevel >= 0
-        ? qualityState.levels.find((l) => l.index === qualityState.activeLevel)?.label ?? 'Auto'
-        : 'Auto'
-      : qualityState.levels.find((l) => l.index === qualityState.selectedLevel)?.label ?? 'Auto'
-    : 'Auto';
-
-  const activeAudioLabel =
-    audioState.tracks.length > 0
-      ? audioState.tracks.find((t) => t.id === audioState.selectedTrack)?.lang?.toUpperCase() || 'Audio'
-      : supportsSubDub
-        ? audioMode.toUpperCase()
-        : 'Audio';
-
-  const activeSubLabel =
-    selectedSubtitleTrack >= 0
-      ? subtitleTracks.find((s) => s.index === selectedSubtitleTrack)?.lang?.toUpperCase() || 'CC'
-      : 'Off';
 
   return (
     <div
       className={`gp-overlay${visible ? ' is-visible' : ''}`}
       aria-hidden={!visible && openMenu === null}
     >
-      {/* Top Overlay: Episode Identity Scrim */}
-      <div className="gp-overlay__top">
-        <div className="gp-overlay__top-meta">
-          <span className="gp-overlay__eyebrow">
+      {/* Reference Pause Info Overlay (mirrors E:\ani.pm-main glassplayer__pause-overlay) */}
+      {!isPlaying && !isBusyOverlay && pauseMenuEnabled && openMenu === null && (
+        <div className="glassplayer__pause-overlay">
+          <span className="glassplayer__pause-eyebrow">
             {animeTitle} · Episode {episodeNumber}
+            {supportsSubDub ? ` · ${audioMode.toUpperCase()}` : ''} ({serverLabel})
           </span>
-          <span className="gp-overlay__title">{episodeTitle}</span>
+          <h2 className="glassplayer__pause-title">{episodeTitle}</h2>
+          {episodeSynopsis && (
+            <p className="glassplayer__pause-sub">{episodeSynopsis}</p>
+          )}
         </div>
-      </div>
+      )}
 
-      {/* Center Overlay: Seek Back / Play-Pause / Seek Forward */}
+      {/* Single Center Play / Pause Circle (mirrors E:\ani.pm-main glassplayer__center-play) */}
       {!isBusyOverlay && openMenu === null && (
-        <div
-          className="gp-overlay__center"
-          onClick={(e) => e.stopPropagation()}
+        <button
+          type="button"
+          className="glassplayer__center-play"
+          aria-label={isPlaying ? 'Pause' : 'Play'}
+          title={isPlaying ? 'Pause (Space / K)' : 'Play (Space / K)'}
+          onClick={(e) => {
+            e.stopPropagation();
+            onTogglePlay();
+          }}
+          onPointerDown={(e) => e.stopPropagation()}
         >
-          <button
-            type="button"
-            className="gp-center-btn gp-center-btn--seek"
-            onClick={() => onSkipBy(-skipStepSec)}
-            aria-label={`Seek backward ${skipStepSec} seconds`}
-            title={`Seek -${skipStepSec}s (J)`}
-          >
-            <RotateCcw size={20} />
-            <span className="gp-center-btn__sub">{skipStepSec}</span>
-          </button>
+          {isPlaying ? (
+            <Pause size={26} fill="currentColor" />
+          ) : (
+            <Play size={28} fill="currentColor" style={{ marginLeft: 3 }} />
+          )}
+        </button>
+      )}
+
+      {/* Compact Quick Menu matching E:\ani.pm-main glassplayer__menu (Quality + Speed + Audio + Subtitles) */}
+      {openMenu === 'settings' && (
+        <div
+          className="glassplayer__menu"
+          role="dialog"
+          aria-modal="false"
+          aria-label="Player quick settings"
+          onClick={(e) => e.stopPropagation()}
+          onPointerDown={(e) => e.stopPropagation()}
+        >
+          <div className="glassplayer__menu-label">Quality</div>
+          {qualityState && qualityState.levels.length > 1 ? (
+            <div className="glassplayer__menu-pills">
+              <button
+                type="button"
+                className={`glassplayer__menu-pill${qualityState.autoMode ? ' is-active' : ''}`}
+                onClick={() => onSelectQuality(-1)}
+              >
+                Auto
+              </button>
+              {[...qualityState.levels].reverse().map((lvl) => {
+                const active = !qualityState.autoMode && qualityState.selectedLevel === lvl.index;
+                return (
+                  <button
+                    key={lvl.index}
+                    type="button"
+                    className={`glassplayer__menu-pill${active ? ' is-active' : ''}`}
+                    onClick={() => onSelectQuality(lvl.index)}
+                  >
+                    {lvl.label}
+                  </button>
+                );
+              })}
+            </div>
+          ) : (
+            <div className="glassplayer__menu-empty">Auto quality ({serverLabel})</div>
+          )}
+
+          <div className="glassplayer__menu-label">Speed</div>
+          <div className="glassplayer__menu-pills">
+            {([0.5, 1, 1.25, 1.5, 2] as const).map((sp) => {
+              const active = playbackSpeed === sp;
+              return (
+                <button
+                  key={sp}
+                  type="button"
+                  className={`glassplayer__menu-pill${active ? ' is-active' : ''}`}
+                  onClick={() => onSelectSpeed(sp)}
+                >
+                  {sp}x
+                </button>
+              );
+            })}
+          </div>
+
+          {audioState.tracks.length > 0 && (
+            <>
+              <div className="glassplayer__menu-label">Audio Track</div>
+              <div className="glassplayer__menu-pills">
+                {audioState.tracks.map((tr) => {
+                  const active = tr.id === audioState.selectedTrack;
+                  return (
+                    <button
+                      key={tr.id}
+                      type="button"
+                      className={`glassplayer__menu-pill${active ? ' is-active' : ''}`}
+                      onClick={() => onSelectAudioTrack(tr.id)}
+                    >
+                      {tr.name}
+                    </button>
+                  );
+                })}
+              </div>
+            </>
+          )}
+
+          <div className="glassplayer__menu-toggles">
+            <button
+              type="button"
+              className={`glassplayer__menu-toggle${autoplaySupported && autoplayNext ? ' is-active' : ''}`}
+              disabled={!autoplaySupported}
+              onClick={onToggleAutoplay}
+            >
+              Autoplay
+            </button>
+            <button
+              type="button"
+              className={`glassplayer__menu-toggle${autoSkipSupported && autoSkip ? ' is-active' : ''}`}
+              disabled={!autoSkipSupported}
+              onClick={onToggleAutoSkip}
+            >
+              Auto-skip
+            </button>
+          </div>
 
           <button
             type="button"
-            className="gp-center-btn gp-center-btn--main"
-            onClick={onTogglePlay}
-            aria-label={isPlaying ? 'Pause' : 'Play'}
-            title={isPlaying ? 'Pause (Space / K)' : 'Play (Space / K)'}
+            className="glassplayer__menu-more"
+            onClick={() => toggleMenu('advanced', 'overview')}
           >
-            {isPlaying ? <Pause size={28} fill="currentColor" /> : <Play size={28} fill="currentColor" />}
-          </button>
-
-          <button
-            type="button"
-            className="gp-center-btn gp-center-btn--seek"
-            onClick={() => onSkipBy(skipStepSec)}
-            aria-label={`Seek forward ${skipStepSec} seconds`}
-            title={`Seek +${skipStepSec}s (L)`}
-          >
-            <RotateCw size={20} />
-            <span className="gp-center-btn__sub">{skipStepSec}</span>
+            <span>All settings, Subtitles &amp; Ambient</span>
+            <ChevronRight size={14} />
           </button>
         </div>
       )}
 
-      {/* Floating Menus & Unified Settings Strictly Inside Video Container */}
-      {openMenu && openMenu !== 'settings' && (
+      {/* Subtitles Track Selector Menu */}
+      {openMenu === 'subtitles' && (
         <div
-          className="gp-invideo-menu"
+          className="glassplayer__menu"
+          role="menu"
+          aria-label="Subtitles options"
+          onClick={(e) => e.stopPropagation()}
+          onPointerDown={(e) => e.stopPropagation()}
+        >
+          <div className="glassplayer__menu-label">Subtitles</div>
+          <div className="glassplayer__menu-list">
+            <button
+              type="button"
+              role="menuitemradio"
+              aria-checked={selectedSubtitleTrack < 0}
+              className={`gp-popover-item${selectedSubtitleTrack < 0 ? ' is-selected' : ''}`}
+              onClick={() => {
+                onSelectSubtitleTrack(-1);
+                setOpenMenu(null);
+              }}
+            >
+              <span>Off</span>
+              {selectedSubtitleTrack < 0 && <Check size={14} />}
+            </button>
+            {subtitleTracks.map((tr) => {
+              const selected = selectedSubtitleTrack === tr.index;
+              return (
+                <button
+                  key={tr.index}
+                  type="button"
+                  role="menuitemradio"
+                  aria-checked={selected}
+                  className={`gp-popover-item${selected ? ' is-selected' : ''}`}
+                  onClick={() => {
+                    onSelectSubtitleTrack(tr.index);
+                    setOpenMenu(null);
+                  }}
+                >
+                  <span>{tr.label}</span>
+                  {selected && <Check size={14} />}
+                </button>
+              );
+            })}
+          </div>
+          <button
+            type="button"
+            className="glassplayer__menu-more"
+            onClick={() => toggleMenu('advanced', 'subtitles')}
+          >
+            <span>Subtitle appearance &amp; size</span>
+            <ChevronRight size={14} />
+          </button>
+        </div>
+      )}
+
+      {/* Audio Track Selector Menu */}
+      {openMenu === 'audio' && (
+        <div
+          className="glassplayer__menu"
+          role="menu"
+          aria-label="Audio track options"
+          onClick={(e) => e.stopPropagation()}
+          onPointerDown={(e) => e.stopPropagation()}
+        >
+          <div className="glassplayer__menu-label">Audio Track</div>
+          {audioState.tracks.length > 0 ? (
+            <div className="glassplayer__menu-list">
+              {audioState.tracks.map((tr) => {
+                const selected = tr.id === audioState.selectedTrack;
+                return (
+                  <button
+                    key={tr.id}
+                    type="button"
+                    role="menuitemradio"
+                    aria-checked={selected}
+                    className={`gp-popover-item${selected ? ' is-selected' : ''}`}
+                    onClick={() => {
+                      onSelectAudioTrack(tr.id);
+                      setOpenMenu(null);
+                    }}
+                  >
+                    <span>{tr.name}</span>
+                    {selected && <Check size={14} />}
+                  </button>
+                );
+              })}
+            </div>
+          ) : (
+            <div className="glassplayer__menu-empty">
+              {supportsSubDub
+                ? `Using ${audioMode.toUpperCase()} stream on ${serverLabel}.`
+                : `Single muxed audio stream on ${serverLabel}.`}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Quality / Speed Direct Submenus (when opened individually) */}
+      {(openMenu === 'quality' || openMenu === 'speed') && (
+        <div
+          className="glassplayer__menu"
           role="menu"
           aria-label={`${openMenu} options`}
           onClick={(e) => e.stopPropagation()}
@@ -230,167 +405,67 @@ export const PlayerOverlayControls: React.FC<PlayerOverlayControlsProps> = ({
         >
           {openMenu === 'quality' && (
             <>
-              <div className="gp-invideo-menu__head">
-                <span>Stream Quality</span>
-              </div>
+              <div className="glassplayer__menu-label">Quality</div>
               {qualityState && qualityState.levels.length > 1 ? (
-                <>
+                <div className="glassplayer__menu-pills">
                   <button
                     type="button"
-                    role="menuitemradio"
-                    aria-checked={qualityState.autoMode}
-                    className={`gp-popover-item${qualityState.autoMode ? ' is-selected' : ''}`}
+                    className={`glassplayer__menu-pill${qualityState.autoMode ? ' is-active' : ''}`}
                     onClick={() => {
                       onSelectQuality(-1);
                       setOpenMenu(null);
                     }}
                   >
-                    <span>Auto (ABR)</span>
-                    {qualityState.autoMode && <Check size={14} />}
+                    Auto
                   </button>
                   {[...qualityState.levels].reverse().map((lvl) => {
-                    const selected = !qualityState.autoMode && qualityState.selectedLevel === lvl.index;
+                    const active = !qualityState.autoMode && qualityState.selectedLevel === lvl.index;
                     return (
                       <button
                         key={lvl.index}
                         type="button"
-                        role="menuitemradio"
-                        aria-checked={selected}
-                        className={`gp-popover-item${selected ? ' is-selected' : ''}`}
+                        className={`glassplayer__menu-pill${active ? ' is-active' : ''}`}
                         onClick={() => {
                           onSelectQuality(lvl.index);
                           setOpenMenu(null);
                         }}
                       >
-                        <span>
-                          {lvl.label}
-                          {lvl.bitrate > 0 ? ` · ${Math.round(lvl.bitrate / 1000)}k` : ''}
-                        </span>
-                        {selected && <Check size={14} />}
+                        {lvl.label}
                       </button>
                     );
                   })}
-                </>
+                </div>
               ) : (
-                <p className="gp-popover-menu__empty">
-                  Adaptive quality managed automatically by {serverLabel}.
-                </p>
+                <div className="glassplayer__menu-empty">Auto quality ({serverLabel})</div>
               )}
             </>
           )}
 
           {openMenu === 'speed' && (
             <>
-              <div className="gp-invideo-menu__head">
-                <span>Playback Speed</span>
-              </div>
-              {PLAYER_SPEEDS.map((spd) => {
-                const selected = Math.abs(playbackSpeed - spd) < 0.01;
-                return (
+              <div className="glassplayer__menu-label">Speed</div>
+              <div className="glassplayer__menu-pills">
+                {PLAYER_SPEEDS.map((sp) => (
                   <button
-                    key={spd}
+                    key={sp}
                     type="button"
-                    role="menuitemradio"
-                    aria-checked={selected}
-                    className={`gp-popover-item${selected ? ' is-selected' : ''}`}
+                    className={`glassplayer__menu-pill${playbackSpeed === sp ? ' is-active' : ''}`}
                     onClick={() => {
-                      onSelectSpeed(spd);
+                      onSelectSpeed(sp);
                       setOpenMenu(null);
                     }}
                   >
-                    <span>{spd === 1 ? '1x (Normal)' : `${spd}x`}</span>
-                    {selected && <Check size={14} />}
+                    {sp}x
                   </button>
-                );
-              })}
-            </>
-          )}
-
-          {openMenu === 'audio' && (
-            <>
-              <div className="gp-invideo-menu__head">
-                <span>Audio Track</span>
+                ))}
               </div>
-              {audioState.tracks.length > 0 ? (
-                audioState.tracks.map((tr) => {
-                  const selected = tr.id === audioState.selectedTrack;
-                  return (
-                    <button
-                      key={tr.id}
-                      type="button"
-                      role="menuitemradio"
-                      aria-checked={selected}
-                      className={`gp-popover-item${selected ? ' is-selected' : ''}`}
-                      onClick={() => {
-                        onSelectAudioTrack(tr.id);
-                        setOpenMenu(null);
-                      }}
-                    >
-                      <span>{tr.name}</span>
-                      {selected && <Check size={14} />}
-                    </button>
-                  );
-                })
-              ) : (
-                <p className="gp-popover-menu__empty">
-                  {supportsSubDub
-                    ? `Single muxed ${audioMode.toUpperCase()} track active. Use SUB / DUB below the player to switch versions.`
-                    : `Single embedded audio track provided by ${serverLabel}.`}
-                </p>
-              )}
-            </>
-          )}
-
-          {openMenu === 'subtitles' && (
-            <>
-              <div className="gp-invideo-menu__head">
-                <span>Subtitles</span>
-              </div>
-              <button
-                type="button"
-                role="menuitemradio"
-                aria-checked={selectedSubtitleTrack < 0}
-                className={`gp-popover-item${selectedSubtitleTrack < 0 ? ' is-selected' : ''}`}
-                onClick={() => {
-                  onSelectSubtitleTrack(-1);
-                  setOpenMenu(null);
-                }}
-              >
-                <span>Off</span>
-                {selectedSubtitleTrack < 0 && <Check size={14} />}
-              </button>
-              {subtitleTracks.map((tr) => {
-                const selected = tr.index === selectedSubtitleTrack;
-                return (
-                  <button
-                    key={`${tr.index}-${tr.label}`}
-                    type="button"
-                    role="menuitemradio"
-                    aria-checked={selected}
-                    className={`gp-popover-item${selected ? ' is-selected' : ''}`}
-                    onClick={() => {
-                      onSelectSubtitleTrack(tr.index);
-                      setOpenMenu(null);
-                    }}
-                  >
-                    <span>{tr.label}</span>
-                    {selected && <Check size={14} />}
-                  </button>
-                );
-              })}
-              <button
-                type="button"
-                className="gp-popover-menu__footer-btn"
-                onClick={() => toggleMenu('settings', 'subtitles')}
-              >
-                Subtitle appearance…
-              </button>
             </>
           )}
         </div>
       )}
 
-      {openMenu === 'settings' && (
+      {/* Full 6-Category Advanced Settings Panel (Subtitles, Ambient, Shortcuts, Playback) */}
+      {openMenu === 'advanced' && (
         <PlayerSettingsPanel
           initialCategory={settingsCategory}
           onClose={() => setOpenMenu(null)}
@@ -410,9 +485,9 @@ export const PlayerOverlayControls: React.FC<PlayerOverlayControlsProps> = ({
         />
       )}
 
-      {/* Bottom Overlay: Timeline + Integrated Player Controls */}
+      {/* Bottom Controls Gradient + Progress + Reference Icon Bar (mirrors E:\ani.pm-main glassplayer__controls) */}
       <div
-        className="gp-overlay__bottom"
+        className="glassplayer__controls"
         onClick={(e) => e.stopPropagation()}
         onPointerDown={(e) => e.stopPropagation()}
       >
@@ -425,182 +500,170 @@ export const PlayerOverlayControls: React.FC<PlayerOverlayControlsProps> = ({
           seekStepSec={5}
         />
 
-        <div className="gp-bar">
-          <div className="gp-bar__group">
+        <div className="glassplayer__bar">
+          <div className="glassplayer__group">
             <button
               type="button"
-              className="gp-icon-btn gp-icon-btn--play"
-              onClick={onTogglePlay}
-              aria-label={isPlaying ? 'Pause' : 'Play'}
-              title={isPlaying ? 'Pause (Space / K)' : 'Play (Space / K)'}
-            >
-              {isPlaying ? <Pause size={16} fill="currentColor" /> : <Play size={16} fill="currentColor" />}
-            </button>
-
-            <button
-              type="button"
-              className="gp-icon-btn"
-              disabled={!hasPrev}
-              onClick={onPrevEpisode}
+              className="glassplayer__btn"
               aria-label="Previous episode"
               title="Previous episode (P)"
+              disabled={!hasPrev}
+              onClick={onPrevEpisode}
+              style={{ opacity: hasPrev ? 1 : 0.35 }}
             >
-              <ChevronLeft size={16} />
+              <SkipBack size={16} />
             </button>
 
             <button
               type="button"
-              className="gp-icon-btn"
-              disabled={!hasNext}
-              onClick={onNextEpisode}
-              aria-label="Next episode"
-              title="Next episode (N)"
+              className="glassplayer__btn"
+              aria-label={isPlaying ? 'Pause' : 'Play'}
+              title={isPlaying ? 'Pause (Space / K)' : 'Play (Space / K)'}
+              onClick={onTogglePlay}
             >
-              <ChevronRight size={16} />
+              {isPlaying ? <Pause size={18} /> : <Play size={18} />}
             </button>
 
-            <div className="gp-volume">
+            <button
+              type="button"
+              className="glassplayer__btn"
+              aria-label="Next episode"
+              title="Next episode (N)"
+              disabled={!hasNext}
+              onClick={onNextEpisode}
+              style={{ opacity: hasNext ? 1 : 0.35 }}
+            >
+              <SkipForward size={16} />
+            </button>
+
+            <button
+              type="button"
+              className="glassplayer__btn"
+              aria-label={`Back ${skipStepSec} seconds`}
+              title={`Seek -${skipStepSec}s (J)`}
+              onClick={() => onSkipBy(-skipStepSec)}
+            >
+              <RotateCcw size={15} />
+            </button>
+
+            <button
+              type="button"
+              className="glassplayer__btn"
+              aria-label={`Forward ${skipStepSec} seconds`}
+              title={`Seek +${skipStepSec}s (L)`}
+              onClick={() => onSkipBy(skipStepSec)}
+            >
+              <RotateCw size={15} />
+            </button>
+
+            <div className="glassplayer__vol">
               <button
                 type="button"
-                className="gp-icon-btn"
-                onClick={onToggleMute}
+                className="glassplayer__btn"
                 aria-label={muted || volume === 0 ? 'Unmute' : 'Mute'}
                 title="Mute / Unmute (M)"
+                onClick={onToggleMute}
               >
                 {muted || volume === 0 ? <VolumeX size={16} /> : <Volume2 size={16} />}
               </button>
               <input
                 type="range"
-                className="gp-volume__slider"
                 min={0}
                 max={1}
-                step={0.02}
+                step={0.05}
                 value={muted ? 0 : volume}
                 onChange={(e) => onVolumeChange(Number.parseFloat(e.target.value))}
                 aria-label="Volume"
               />
             </div>
 
-            <div className="gp-time" aria-label="Playback time">
-              <span className="gp-time__current">{formatPlayerTime(currentTime)}</span>
-              <span className="gp-time__sep">/</span>
-              <span className="gp-time__total">{formatPlayerTime(duration)}</span>
-            </div>
+            <span className="glassplayer__time" aria-label="Playback time">
+              {formatPlayerTime(currentTime)} / {formatPlayerTime(duration)}
+            </span>
           </div>
 
-          <div className="gp-bar__group gp-bar__group--right">
-            <button
-              type="button"
-              className={`gp-pill gp-hide-sm${openMenu === 'speed' ? ' is-open' : ''}`}
-              aria-haspopup="menu"
-              aria-expanded={openMenu === 'speed'}
-              onClick={() => toggleMenu('speed')}
-              title="Playback speed ([ / ])"
-            >
-              <Gauge size={13} />
-              <span>{playbackSpeed === 1 ? '1x' : `${playbackSpeed}x`}</span>
-            </button>
+          <div className="glassplayer__group">
+            {(audioState.tracks.length > 0 || supportsSubDub) && (
+              <button
+                type="button"
+                className="glassplayer__btn glassplayer__btn--hide-xs"
+                aria-label="Audio track"
+                aria-haspopup="menu"
+                aria-expanded={openMenu === 'audio'}
+                aria-pressed={openMenu === 'audio'}
+                title="Audio track"
+                onClick={() => toggleMenu('audio')}
+              >
+                <Headphones size={16} />
+              </button>
+            )}
 
             <button
               type="button"
-              className={`gp-pill gp-hide-sm${openMenu === 'quality' ? ' is-open' : ''}`}
-              aria-haspopup="menu"
-              aria-expanded={openMenu === 'quality'}
-              onClick={() => toggleMenu('quality')}
-              title="Stream quality"
-            >
-              <Film size={13} />
-              <span>{activeQualityLabel}</span>
-            </button>
-
-            <button
-              type="button"
-              className={`gp-pill gp-hide-md${openMenu === 'audio' ? ' is-open' : ''}`}
-              aria-haspopup="menu"
-              aria-expanded={openMenu === 'audio'}
-              onClick={() => toggleMenu('audio')}
-              title="Audio track"
-            >
-              <Volume2 size={13} />
-              <span>{activeAudioLabel}</span>
-            </button>
-
-            <button
-              type="button"
-              className={`gp-pill${selectedSubtitleTrack >= 0 ? ' is-active-soft' : ''}${openMenu === 'subtitles' ? ' is-open' : ''}`}
+              className="glassplayer__btn"
+              aria-label="Toggle captions"
               aria-haspopup="menu"
               aria-expanded={openMenu === 'subtitles'}
-              onClick={() => toggleMenu('subtitles')}
+              aria-pressed={selectedSubtitleTrack >= 0 || openMenu === 'subtitles'}
               title="Subtitles (C)"
+              onClick={() => toggleMenu('subtitles')}
             >
-              <Captions size={13} />
-              <span className="gp-hide-xs">{activeSubLabel}</span>
+              <Captions size={17} />
             </button>
 
             <button
               type="button"
-              className="gp-pill gp-hide-md"
-              disabled={!autoplaySupported}
-              aria-pressed={autoplaySupported ? autoplayNext : false}
-              onClick={onToggleAutoplay}
-              title={autoplaySupported ? 'Autoplay next episode' : 'Autoplay unavailable on this server'}
-            >
-              <span>Autoplay</span>
-            </button>
-
-            <button
-              type="button"
-              className="gp-pill gp-hide-lg"
-              disabled={!autoSkipSupported}
-              aria-pressed={autoSkipSupported ? autoSkip : false}
-              onClick={onToggleAutoSkip}
-              title={autoSkipSupported ? 'Auto-skip OP / ED' : `Auto-skip unavailable on ${serverLabel}`}
-            >
-              <span>Skip</span>
-            </button>
-
-            <button
-              type="button"
-              className="gp-icon-btn gp-hide-sm"
-              aria-pressed={theaterMode}
-              onClick={onToggleTheater}
-              aria-label="Theater mode"
-              title="Theater mode (T)"
-            >
-              <Monitor size={15} />
-            </button>
-
-            <button
-              type="button"
-              className="gp-icon-btn gp-hide-sm"
-              aria-pressed={ambientMode}
-              onClick={onToggleAmbient}
+              className="glassplayer__btn glassplayer__btn--hide-xs"
               aria-label="Ambient mode"
-              title="Ambient glow (A)"
+              aria-pressed={ambientMode}
+              title="Ambient mode (A)"
+              onClick={onToggleAmbient}
             >
               <Sparkles size={15} />
             </button>
 
             <button
               type="button"
-              className={`gp-icon-btn${openMenu === 'settings' ? ' is-open' : ''}`}
+              className="glassplayer__btn"
+              aria-label="Player quality & speed"
               aria-haspopup="dialog"
-              aria-expanded={openMenu === 'settings'}
-              onClick={() => toggleMenu('settings', 'overview')}
-              aria-label="All player settings"
+              aria-expanded={openMenu === 'settings' || openMenu === 'advanced'}
+              aria-pressed={openMenu === 'settings' || openMenu === 'advanced'}
               title="Settings"
+              onClick={() => toggleMenu('settings')}
             >
-              <Settings size={15} />
+              <Settings size={16} />
             </button>
 
             <button
               type="button"
-              className="gp-icon-btn gp-icon-btn--accent"
-              onClick={onToggleFullscreen}
+              className="glassplayer__btn glassplayer__btn--hide-sm"
+              aria-label="Picture in picture"
+              title="Picture in picture"
+              onClick={onTogglePiP}
+            >
+              <PictureInPicture2 size={16} />
+            </button>
+
+            <button
+              type="button"
+              className="glassplayer__btn glassplayer__btn--hide-sm"
+              aria-label="Theater mode"
+              aria-pressed={theaterMode}
+              title="Theater mode (T)"
+              onClick={onToggleTheater}
+            >
+              <Minimize size={16} />
+            </button>
+
+            <button
+              type="button"
+              className="glassplayer__btn"
               aria-label={isFullscreen ? 'Exit fullscreen' : 'Fullscreen'}
               title="Fullscreen (F)"
+              onClick={onToggleFullscreen}
             >
-              {isFullscreen ? <Minimize2 size={15} /> : <Maximize2 size={15} />}
+              {isFullscreen ? <Minimize2 size={16} /> : <Maximize size={16} />}
             </button>
           </div>
         </div>

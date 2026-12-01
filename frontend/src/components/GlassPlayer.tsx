@@ -136,6 +136,7 @@ export const GlassPlayer: React.FC<GlassPlayerProps> = ({
   const isPlayingRef = useRef(false);
   const openMenuRef = useRef<InVideoMenuId>(null);
   const activePointerDownRef = useRef(false);
+  const touchRevealOnlyClickRef = useRef(false);
   const keyboardFocusRef = useRef(false);
   const lastPointerTypeRef = useRef<string>('mouse');
 
@@ -268,7 +269,7 @@ export const GlassPlayer: React.FC<GlassPlayerProps> = ({
     };
   }, [isPlaying, openMenu, bumpControlsActivity, clearIdleTimer]);
 
-  // Ensure held pointer drags (scrubber / volume slider) always clear on global pointerup/cancel
+  // Ensure held pointer drags (scrubber / volume slider) and touch taps always clear on global release
   useEffect(() => {
     const handlePointerRelease = () => {
       if (!activePointerDownRef.current) return;
@@ -277,9 +278,13 @@ export const GlassPlayer: React.FC<GlassPlayerProps> = ({
     };
     window.addEventListener('pointerup', handlePointerRelease);
     window.addEventListener('pointercancel', handlePointerRelease);
+    window.addEventListener('touchend', handlePointerRelease);
+    window.addEventListener('touchcancel', handlePointerRelease);
     return () => {
       window.removeEventListener('pointerup', handlePointerRelease);
       window.removeEventListener('pointercancel', handlePointerRelease);
+      window.removeEventListener('touchend', handlePointerRelease);
+      window.removeEventListener('touchcancel', handlePointerRelease);
     };
   }, [bumpControlsActivity]);
 
@@ -291,7 +296,7 @@ export const GlassPlayer: React.FC<GlassPlayerProps> = ({
       if (!target) return;
       if (containerRef.current && containerRef.current.contains(target)) {
         const el = target instanceof Element ? target : null;
-        if (el?.closest('.gp-invideo-menu, .gp-invideo-settings, .gp-pill, button[aria-label="All player settings"]')) {
+        if (el?.closest('.glassplayer__menu, .gp-invideo-settings, .glassplayer__btn')) {
           return;
         }
       }
@@ -798,6 +803,20 @@ export const GlassPlayer: React.FC<GlassPlayerProps> = ({
     [audioState.tracks, bumpControlsActivity, flashOsd]
   );
 
+  const togglePiP = useCallback(async () => {
+    if (!videoElement) return;
+    try {
+      if (document.pictureInPictureElement) {
+        await document.exitPictureInPicture();
+      } else if (videoElement.requestPictureInPicture) {
+        await videoElement.requestPictureInPicture();
+      }
+      bumpControlsActivity();
+    } catch {
+      flashOsd('PiP unavailable');
+    }
+  }, [bumpControlsActivity, flashOsd, videoElement]);
+
   const toggleFullscreen = useCallback(() => {
     const el = containerRef.current;
     if (document.fullscreenElement) {
@@ -1187,14 +1206,24 @@ export const GlassPlayer: React.FC<GlassPlayerProps> = ({
           }}
           onMouseLeave={scheduleAutoHide}
           onPointerDownCapture={(e) => {
-            lastPointerTypeRef.current = e.pointerType || 'mouse';
+            const pType = e.pointerType || 'mouse';
+            lastPointerTypeRef.current = pType;
             activePointerDownRef.current = true;
+            touchRevealOnlyClickRef.current =
+              pType === 'touch' && !controlsVisibleRef.current && isPlayingRef.current;
             bumpControlsActivity();
+          }}
+          onClickCapture={(e) => {
+            if (touchRevealOnlyClickRef.current) {
+              touchRevealOnlyClickRef.current = false;
+              e.stopPropagation();
+              bumpControlsActivity();
+            }
           }}
           onClick={(e) => {
             if (!iframeLoaded || hasBlockingError) return;
             const target = e.target as HTMLElement;
-            if (target.closest('button, input, [role="slider"], .gp-overlay__bottom, .gp-invideo-menu, .gp-invideo-settings, .gp-state-card')) return;
+            if (target.closest('button, input, [role="slider"], .glassplayer__controls, .glassplayer__menu, .gp-invideo-settings, .glassplayer__center-play, .gp-state-card')) return;
             if (openMenu) {
               setOpenMenu(null);
               return;
@@ -1207,7 +1236,7 @@ export const GlassPlayer: React.FC<GlassPlayerProps> = ({
           }}
           onDoubleClick={(e) => {
             const target = e.target as HTMLElement;
-            if (target.closest('button, input, [role="slider"], .gp-overlay__bottom, .gp-invideo-menu, .gp-invideo-settings, .gp-state-card')) return;
+            if (target.closest('button, input, [role="slider"], .glassplayer__controls, .glassplayer__menu, .gp-invideo-settings, .glassplayer__center-play, .gp-state-card')) return;
             toggleFullscreen();
           }}
         >
@@ -1241,7 +1270,7 @@ export const GlassPlayer: React.FC<GlassPlayerProps> = ({
             )}
           </div>
 
-          {(isWaitingForIframe || hasBlockingError) && (
+          {(isWaitingForIframe || hasBlockingError || (!isPlaying && currentTime < 1)) && (
             <div
               className="glassplayer__poster-layer"
               style={{ backgroundImage: `url(${heroArt})`, zIndex: 2 }}
@@ -1354,13 +1383,15 @@ export const GlassPlayer: React.FC<GlassPlayerProps> = ({
             </div>
           )}
 
-          {/* Complete In-Video Overlay Controls (Top, Center, Floating Menus/Settings, Bottom Timeline & Bar) */}
+          {/* Complete In-Video Overlay Controls matching E:\ani.pm-main Reference Architecture */}
           {iframeLoaded && !hasBlockingError && (
             <PlayerOverlayControls
               visible={effectiveControlsVisible}
               animeTitle={anime.title}
               episodeNumber={episode.number}
               episodeTitle={episode.title}
+              episodeSynopsis={episode.synopsis}
+              pauseMenuEnabled={playerPrefs.pauseMenu}
               isFullscreen={isFullscreen}
               isPlaying={isPlaying}
               isBusyOverlay={Boolean(isWaitingForIframe || hasBlockingError || (hasEnded && !isPlaying))}
@@ -1411,6 +1442,9 @@ export const GlassPlayer: React.FC<GlassPlayerProps> = ({
               onToggleAmbient={() => {
                 setPlayerPrefs((p) => ({ ...p, ambientMode: !p.ambientMode }));
                 bumpControlsActivity();
+              }}
+              onTogglePiP={() => {
+                void togglePiP();
               }}
               onToggleFullscreen={toggleFullscreen}
               hasPrev={hasPrev}

@@ -87,7 +87,7 @@ export const PlayerProgressBar: React.FC<PlayerProgressBarProps> = ({
   return (
     <div
       ref={trackRef}
-      className={`gp-progress${draggingPct !== null ? ' is-dragging' : ''}${disabled ? ' is-disabled' : ''}`}
+      className={`glassplayer__progress${draggingPct !== null ? ' is-dragging' : ''}${disabled ? ' is-disabled' : ''}`}
       role="slider"
       tabIndex={disabled ? -1 : 0}
       aria-label="Seek timeline"
@@ -130,50 +130,50 @@ export const PlayerProgressBar: React.FC<PlayerProgressBarProps> = ({
         }
       }}
     >
-      {previewPct !== null && safeDuration > 0 && (
-        <div
-          className="gp-progress__tooltip"
-          style={{ left: `${Math.max(5, Math.min(95, previewPct))}%` }}
-        >
-          {activeChapter ? <span className="gp-progress__chapter">{activeChapter.label} · </span> : null}
-          <span>{formatPlayerTime(previewSec)}</span>
-        </div>
-      )}
-
-      <div className="gp-progress__track">
+      <div className="glassplayer__progress-track">
         {bufferedRanges.map((range, idx) => (
           <div
             key={idx}
-            className="gp-progress__buffered"
+            className="glassplayer__progress-buffered"
             style={{ left: `${range.startPct}%`, width: `${range.widthPct}%` }}
           />
         ))}
 
         {hoverPct !== null && safeDuration > 0 && (
           <div
-            className="gp-progress__hover-fill"
+            className="glassplayer__progress-hover-fill"
             style={{ width: `${hoverPct}%` }}
           />
         )}
 
-        <div className="gp-progress__played" style={{ width: `${playedPct}%` }} />
+        <div className="glassplayer__progress-fill" style={{ width: `${playedPct}%` }} />
 
         {chapters &&
           safeDuration > 0 &&
           chapters.map((ch) => (
             <span
               key={ch.id}
-              className="gp-progress__marker"
+              className="glassplayer__progress-marker"
               style={{ left: `${Math.max(0, Math.min(100, (ch.startSec / safeDuration) * 100))}%` }}
             />
           ))}
       </div>
 
       <div
-        className="gp-progress__thumb"
+        className="glassplayer__progress-thumb"
         style={{ left: `${playedPct}%` }}
         aria-hidden="true"
       />
+
+      {previewPct !== null && safeDuration > 0 && (
+        <div
+          className="glassplayer__progress-hover"
+          style={{ left: `${Math.max(5, Math.min(95, previewPct))}%` }}
+        >
+          {activeChapter ? <span className="glassplayer__progress-chapter">{activeChapter.label} · </span> : null}
+          <span>{formatPlayerTime(previewSec)}</span>
+        </div>
+      )}
     </div>
   );
 };
