@@ -1,7 +1,9 @@
 -- ==========================================================================
--- 7Anime Native Like System Migration (Prepared for Review — DO NOT auto-run)
+-- 7Anime Native Like System Migration (Idempotent — run in Supabase SQL Editor)
 -- Creates public.anime_likes keyed by Supabase auth user UUID + AniList anime ID.
 -- ==========================================================================
+
+CREATE EXTENSION IF NOT EXISTS "pgcrypto";
 
 CREATE TABLE IF NOT EXISTS public.anime_likes (
   id UUID DEFAULT gen_random_uuid() PRIMARY KEY,
@@ -18,6 +20,10 @@ CREATE INDEX IF NOT EXISTS idx_anime_likes_user_id
   ON public.anime_likes(user_id);
 
 ALTER TABLE public.anime_likes ENABLE ROW LEVEL SECURITY;
+
+GRANT USAGE ON SCHEMA public TO anon, authenticated;
+GRANT SELECT ON TABLE public.anime_likes TO anon, authenticated;
+GRANT INSERT, DELETE ON TABLE public.anime_likes TO authenticated;
 
 DROP POLICY IF EXISTS "Public can read aggregate anime likes" ON public.anime_likes;
 CREATE POLICY "Public can read aggregate anime likes"
@@ -36,3 +42,6 @@ CREATE POLICY "Authenticated users can delete own anime likes"
   ON public.anime_likes
   FOR DELETE
   USING (auth.uid() = user_id);
+
+-- Refresh PostgREST schema cache immediately after DDL changes
+NOTIFY pgrst, 'reload schema';

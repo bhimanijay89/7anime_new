@@ -1,20 +1,13 @@
 import type { AnimeTitle, EpisodeItem } from '@/src/types/anime';
 import type { AniListMedia } from './types';
+import { normalizeRichHtml } from '@/src/utils/contentSanitizer';
 
 /**
- * Strips HTML tags and unescapes common entities from AniList descriptions.
+ * Decodes entities, strips unsafe HTML, and normalizes safe formatting tags
+ * from AniList descriptions.
  */
 export function sanitizeDescription(html?: string | null): string {
-  if (!html) return '';
-  return html
-    .replace(/<br\s*\/?>/gi, '\n')
-    .replace(/<\/?[^>]+(>|$)/g, '')
-    .replace(/&amp;/g, '&')
-    .replace(/&quot;/g, '"')
-    .replace(/&#039;/g, "'")
-    .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>')
-    .trim();
+  return normalizeRichHtml(html);
 }
 
 /**

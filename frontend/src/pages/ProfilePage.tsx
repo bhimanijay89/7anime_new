@@ -6,6 +6,7 @@ import { useApp } from '@/src/context/AppContext';
 import { findAnimeByParam } from '@/src/data/catalogService';
 import { AvatarBadge } from '@/src/components/BrandMark';
 import { AnimeCard } from '@/src/components/AnimeCard';
+import { RichText } from '@/src/components/RichText';
 import { ProfileStyleModal } from '@/src/components/profile/ProfileStyleModal';
 import { BannerEffectRenderer } from '@/src/components/profile/BannerEffectRenderer';
 import { AVATAR_DECORATIONS, BANNER_EFFECTS } from '@/src/data/cosmeticsCatalog';
@@ -281,7 +282,12 @@ export const ProfilePage: React.FC = () => {
             <div style={{ fontSize: 13.5, color: 'rgb(var(--c-text2))', marginTop: 2 }}>
               {profile.handle} · Joined {profile.joinedAt}
             </div>
-            <p style={{ margin: '10px 0 0', fontSize: 14, maxWidth: 520 }}>{profile.bio}</p>
+            <RichText
+              text={profile.bio}
+              mode="compact"
+              as="p"
+              style={{ margin: '10px 0 0', fontSize: 14, maxWidth: 520 }}
+            />
 
             {/* Profile Action Buttons */}
             {isOwn && (

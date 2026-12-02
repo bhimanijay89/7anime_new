@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { AnimeCommunityResponse, AnimeLikeState } from '@7anime/shared';
-import { apiClient } from '@/src/services/apiClient';
+import { ApiRequestError, apiClient } from '@/src/services/apiClient';
 import { useApp } from '@/src/context/AppContext';
 
 interface SharedCommunityEntry {
@@ -8,6 +8,8 @@ interface SharedCommunityEntry {
   loading: boolean;
   error: string | null;
   liking: boolean;
+  likeDiagnostic: string | null;
+  likeErrorCode: string | null;
   fetchedAt: number;
   listeners: Set<() => void>;
 }
@@ -33,6 +35,8 @@ function getOrCreateEntry(key: string): SharedCommunityEntry {
     loading: false,
     error: null,
     liking: false,
+    likeDiagnostic: null,
+    likeErrorCode: null,
     fetchedAt: 0,
     listeners: new Set(),
   };
@@ -94,6 +98,13 @@ export function useAnimeCommunity(
           entry.fetchedAt = Date.now();
           if (!data) {
             entry.error = 'Community data temporarily unavailable.';
+          } else if (data.likes.available === false) {
+            entry.likeErrorCode = data.likes.errorCode ?? null;
+            entry.likeDiagnostic =
+              data.likes.unavailableReason || '7Anime likes service is currently unavailable.';
+          } else {
+            entry.likeErrorCode = null;
+            entry.likeDiagnostic = null;
           }
         } catch (err) {
           entry.error = err instanceof Error ? err.message : 'Failed to load community data.';
@@ -127,6 +138,9 @@ export function useAnimeCommunity(
   const loading = Boolean(entry?.loading && !community);
   const error = entry?.error ?? null;
   const liking = Boolean(entry?.liking);
+  const likeDiagnostic = entry?.likeDiagnostic ?? null;
+  const likeErrorCode = entry?.likeErrorCode ?? null;
+  const likesAvailable = community?.likes.available !== false && !likeDiagnostic;
 
   const toggleLike = useCallback(async () => {
     if (!storeKey || animeId <= 0) return;
@@ -189,6 +203,8 @@ export function useAnimeCommunity(
           likes: serverLikes,
         };
       }
+      currentEntry.likeDiagnostic = null;
+      currentEntry.likeErrorCode = null;
       currentEntry.fetchedAt = Date.now();
     } catch (err) {
       if (currentEntry.data) {
@@ -196,6 +212,14 @@ export function useAnimeCommunity(
           ...currentEntry.data,
           likes: prevLikes,
         };
+      }
+      const apiErr = err instanceof ApiRequestError ? err : null;
+      if (apiErr?.status === 401 || apiErr?.errorCode === 'AUTH_SESSION_INVALID') {
+        setAuthOpen(true);
+      }
+      if (apiErr?.errorCode === 'LIKES_TABLE_NOT_MIGRATED') {
+        currentEntry.likeErrorCode = apiErr.errorCode;
+        currentEntry.likeDiagnostic = apiErr.message;
       }
       const message = err instanceof Error ? err.message : 'Unable to update like right now.';
       showToast(message, 'error');
@@ -211,6 +235,9 @@ export function useAnimeCommunity(
     loading,
     error,
     liking,
+    likesAvailable,
+    likeErrorCode,
+    likeDiagnostic,
     toggleLike,
     refresh: () => loadCommunity(true),
   };

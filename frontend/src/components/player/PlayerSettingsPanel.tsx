@@ -46,6 +46,7 @@ interface PlayerSettingsPanelProps {
   onSelectSpeed: (speed: number) => void;
   autoSkipAvailable: boolean;
   serverLabel: string;
+  variant?: 'popover' | 'sheet';
 }
 
 const CATEGORY_ITEMS: Array<{
@@ -77,9 +78,11 @@ export const PlayerSettingsPanel: React.FC<PlayerSettingsPanelProps> = ({
   onSelectSpeed,
   autoSkipAvailable,
   serverLabel,
+  variant = 'popover',
 }) => {
   const { playerPrefs, setPlayerPrefs } = useApp();
   const [category, setCategory] = useState<PlayerSettingsCategory>(initialCategory);
+  const isSheet = variant === 'sheet';
 
   useEffect(() => {
     setCategory(initialCategory);
@@ -124,13 +127,14 @@ export const PlayerSettingsPanel: React.FC<PlayerSettingsPanelProps> = ({
 
   return (
     <div
-      className="gp-invideo-settings"
+      className={`gp-invideo-settings${isSheet ? ' is-mobile-sheet' : ''}`}
       role="dialog"
-      aria-modal="false"
+      aria-modal={isSheet}
       aria-label={activeTitle}
       onClick={(e) => e.stopPropagation()}
       onPointerDown={(e) => e.stopPropagation()}
     >
+      {isSheet && <div className="gp-settings__grabber" aria-hidden="true" />}
       <div className="gp-settings__header">
         <div className="gp-settings__header-left">
           {category !== 'overview' ? (
@@ -460,7 +464,7 @@ export const PlayerSettingsPanel: React.FC<PlayerSettingsPanelProps> = ({
             )}
 
             <div className="gp-settings__divider" />
-            <SubtitleSettingsControls variant="popover" hideHeader />
+            <SubtitleSettingsControls variant={isSheet ? 'sheet' : 'popover'} hideHeader />
           </div>
         )}
 
@@ -513,7 +517,7 @@ export const PlayerSettingsPanel: React.FC<PlayerSettingsPanelProps> = ({
               </label>
             </div>
 
-            <AmbientSettingsControls variant="popover" hideHeader />
+            <AmbientSettingsControls variant={isSheet ? 'sheet' : 'popover'} hideHeader />
           </div>
         )}
 

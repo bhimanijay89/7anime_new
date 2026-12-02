@@ -18,6 +18,7 @@ import type { EpisodeItem } from '@/src/types/anime';
 import { filterEpisodeList } from '@/src/utils/catalogFilter';
 import { useIsMobile } from '@/src/hooks/useMediaQuery';
 import { EpisodeThumbnail } from './EpisodeThumbnail';
+import { RichText } from './RichText';
 
 interface WatchPlaylistPanelProps {
   episodes: EpisodeItem[];
@@ -423,7 +424,13 @@ export const WatchPlaylistPanel: React.FC<WatchPlaylistPanelProps> = ({
                     )}
                   </div>
                   {ep.synopsis && (
-                    <p className="watch-ep-row__syn">{ep.synopsis}</p>
+                    <RichText
+                      text={ep.synopsis}
+                      mode="compact"
+                      collapseBreaks
+                      as="p"
+                      className="watch-ep-row__syn"
+                    />
                   )}
                 </div>
               </button>

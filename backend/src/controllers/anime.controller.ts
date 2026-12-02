@@ -634,11 +634,14 @@ export class AnimeController {
           animeId: likes.animeId,
           likeCount: likes.likeCount,
           userLiked: likes.userLiked,
+          ...(typeof likes.available === 'boolean' ? { available: likes.available } : {}),
+          ...(likes.errorCode ? { errorCode: likes.errorCode } : {}),
+          ...(likes.unavailableReason ? { unavailableReason: likes.unavailableReason } : {}),
         },
       });
     } catch (err) {
       console.error('[AnimeController.getLikes] Error:', err);
-      res.status(500).json({ success: false, error: 'Failed to fetch anime likes.' });
+      res.status(500).json({ success: false, error: 'Failed to fetch anime likes.', errorCode: 'DATABASE_ERROR' });
     }
   }
 
@@ -648,13 +651,21 @@ export class AnimeController {
   public static async likeAnime(req: AuthenticatedRequest, res: Response): Promise<void> {
     res.setHeader('Cache-Control', 'no-store');
     if (!req.user) {
-      res.status(401).json({ success: false, error: 'Authentication required to like an anime.' });
+      res.status(401).json({
+        success: false,
+        error: 'Authentication required to like an anime.',
+        errorCode: 'AUTH_REQUIRED',
+      });
       return;
     }
 
     const anilistId = AnimeController.parsePositiveIdParam(req.params.anilistId);
     if (!anilistId) {
-      res.status(400).json({ success: false, error: 'Valid numeric anime ID is required.' });
+      res.status(400).json({
+        success: false,
+        error: 'Valid numeric anime ID is required.',
+        errorCode: 'INVALID_LIKE_REQUEST',
+      });
       return;
     }
 
@@ -663,6 +674,7 @@ export class AnimeController {
       res.status(result.statusCode || 500).json({
         success: false,
         error: result.error || 'Failed to save anime like.',
+        ...(result.errorCode ? { errorCode: result.errorCode } : {}),
       });
       return;
     }
@@ -676,13 +688,21 @@ export class AnimeController {
   public static async unlikeAnime(req: AuthenticatedRequest, res: Response): Promise<void> {
     res.setHeader('Cache-Control', 'no-store');
     if (!req.user) {
-      res.status(401).json({ success: false, error: 'Authentication required to unlike an anime.' });
+      res.status(401).json({
+        success: false,
+        error: 'Authentication required to unlike an anime.',
+        errorCode: 'AUTH_REQUIRED',
+      });
       return;
     }
 
     const anilistId = AnimeController.parsePositiveIdParam(req.params.anilistId);
     if (!anilistId) {
-      res.status(400).json({ success: false, error: 'Valid numeric anime ID is required.' });
+      res.status(400).json({
+        success: false,
+        error: 'Valid numeric anime ID is required.',
+        errorCode: 'INVALID_LIKE_REQUEST',
+      });
       return;
     }
 
@@ -691,6 +711,7 @@ export class AnimeController {
       res.status(result.statusCode || 500).json({
         success: false,
         error: result.error || 'Failed to remove anime like.',
+        ...(result.errorCode ? { errorCode: result.errorCode } : {}),
       });
       return;
     }

@@ -2,6 +2,8 @@ import React, { useMemo, useState } from 'react';
 import { ExternalLink, MessageSquare, Star } from 'lucide-react';
 import type { AnimeReviewsResponse, ExternalReviewItem } from '@7anime/shared';
 import { AvatarBadge } from './BrandMark';
+import { RichText } from './RichText';
+import { normalizeRichHtml, toPlainText } from '@/src/utils/contentSanitizer';
 
 interface ExternalReviewsSectionContentProps {
   reviewsData: AnimeReviewsResponse | null | undefined;
@@ -12,15 +14,12 @@ interface ExternalReviewsSectionContentProps {
 type SourceFilter = 'all' | 'anilist' | 'myanimelist';
 
 function sanitizeReviewBody(raw: string): string {
-  return raw
-    .replace(/<[^>]+>/g, ' ')
+  const withoutMarkdown = raw
     .replace(/~~~|___|\*\*\*|\*\*/g, '')
     .replace(/^#{1,6}\s+/gm, '')
     .replace(/!\[[^\]]*\]\([^)]*\)/g, '')
-    .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
-    .replace(/\r\n/g, '\n')
-    .replace(/\n{3,}/g, '\n\n')
-    .trim();
+    .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1');
+  return normalizeRichHtml(withoutMarkdown);
 }
 
 function formatReviewDate(isoDate: string | null): string | null {
@@ -47,8 +46,8 @@ const ReviewCard: React.FC<{ review: ExternalReviewItem }> = ({ review }) => {
       : cleanedText.replace(/~!([\s\S]*?)!~/g, '[Spoiler hidden]');
   }, [cleanedText, hasSpoilerMarkup, revealSpoiler]);
 
-  const isLong = visibleText.length > 520;
-  const displayBody = expanded || !isLong ? visibleText : `${visibleText.slice(0, 520).trimEnd()}…`;
+  const plainVisible = useMemo(() => toPlainText(visibleText), [visibleText]);
+  const isLong = plainVisible.length > 520;
   const formattedDate = formatReviewDate(review.createdAt);
 
   return (
@@ -78,9 +77,29 @@ const ReviewCard: React.FC<{ review: ExternalReviewItem }> = ({ review }) => {
             {formattedDate && <span className="ext-review-card__date">{formattedDate}</span>}
           </div>
 
-          {review.summary && <p className="ext-review-card__summary">{review.summary}</p>}
+          {review.summary && (
+            <RichText
+              text={review.summary}
+              mode="compact"
+              collapseBreaks
+              as="p"
+              className="ext-review-card__summary"
+            />
+          )}
 
-          <p className="ext-review-card__body">{displayBody}</p>
+          {expanded || !isLong ? (
+            <RichText
+              text={visibleText}
+              mode="blocks"
+              className="ext-review-card__body"
+            />
+          ) : (
+            <RichText
+              text={`${plainVisible.slice(0, 520).trimEnd()}…`}
+              mode="blocks"
+              className="ext-review-card__body"
+            />
+          )}
 
           <div className="ext-review-card__actions">
             {isLong && (

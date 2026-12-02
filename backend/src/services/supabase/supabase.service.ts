@@ -429,6 +429,110 @@ class SupabaseService {
     }
   }
 
+  private static readonly UUID_REGEX =
+    /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+  /**
+   * Maps PostgREST / PostgreSQL / network failures into accurate HTTP statuses
+   * and structured machine-readable diagnostic codes for anime likes endpoints.
+   */
+  public classifyLikesError(err: unknown): {
+    statusCode: number;
+    errorCode: string;
+    message: string;
+  } {
+    const rec = (typeof err === 'object' && err !== null ? err : {}) as {
+      code?: unknown;
+      message?: unknown;
+      details?: unknown;
+      name?: unknown;
+    };
+    const code = typeof rec.code === 'string' ? rec.code : '';
+    const rawMessage =
+      err instanceof Error
+        ? err.message
+        : typeof rec.message === 'string'
+          ? rec.message
+          : String(err ?? 'Unknown database error');
+    const lower = rawMessage.toLowerCase();
+
+    if (
+      code === '42P01' ||
+      code === 'PGRST205' ||
+      lower.includes('could not find the table') ||
+      (lower.includes('anime_likes') && lower.includes('does not exist'))
+    ) {
+      return {
+        statusCode: 503,
+        errorCode: 'LIKES_TABLE_NOT_MIGRATED',
+        message:
+          'Likes table has not been migrated in Supabase yet. Run backend/src/db/anime-likes-migration.sql in the Supabase SQL Editor.',
+      };
+    }
+
+    if (
+      code === 'PGRST301' ||
+      lower.includes('jwt expired') ||
+      lower.includes('invalid jwt') ||
+      lower.includes('jwt malformed')
+    ) {
+      return {
+        statusCode: 401,
+        errorCode: 'AUTH_SESSION_INVALID',
+        message: 'Your session has expired. Please sign in again.',
+      };
+    }
+
+    if (
+      code === '42501' ||
+      lower.includes('row-level security') ||
+      lower.includes('permission denied')
+    ) {
+      return {
+        statusCode: 403,
+        errorCode: 'LIKES_PERMISSION_DENIED',
+        message: 'Permission denied updating like state. Check Supabase RLS policies and table grants.',
+      };
+    }
+
+    if (
+      code === '22P02' ||
+      code === '23503' ||
+      code === '23514' ||
+      lower.includes('invalid input syntax') ||
+      lower.includes('foreign key constraint') ||
+      lower.includes('violates check constraint')
+    ) {
+      return {
+        statusCode: 400,
+        errorCode: 'INVALID_LIKE_REQUEST',
+        message: 'Invalid anime ID or user reference.',
+      };
+    }
+
+    if (
+      (err instanceof Error && err.name === 'AbortError') ||
+      lower.includes('fetch failed') ||
+      lower.includes('econnrefused') ||
+      lower.includes('enotfound') ||
+      lower.includes('etimedout') ||
+      lower.includes('network') ||
+      lower.includes('socket')
+    ) {
+      return {
+        statusCode: 503,
+        errorCode: 'DATABASE_CONNECTION_FAILED',
+        message: 'Unable to reach Supabase right now. Please try again in a moment.',
+      };
+    }
+
+    return {
+      statusCode: 500,
+      errorCode: 'DATABASE_ERROR',
+      message: rawMessage || 'Unexpected database error while updating like state.',
+    };
+  }
+
   /**
    * Returns a request-scoped Supabase client carrying the authenticated user JWT
    * (so PostgreSQL RLS `auth.uid()` succeeds even without SUPABASE_SERVICE_ROLE_KEY),
@@ -459,16 +563,28 @@ class SupabaseService {
     animeId: number,
     userId?: string,
     accessToken?: string
-  ): Promise<AnimeLikeState & { unavailableReason?: string }> {
+  ): Promise<AnimeLikeState> {
     const fallback: AnimeLikeState = { animeId, likeCount: 0, userLiked: false };
     if (!Number.isInteger(animeId) || animeId <= 0) {
-      return fallback;
+      return {
+        ...fallback,
+        available: false,
+        errorCode: 'INVALID_LIKE_REQUEST',
+        unavailableReason: 'Valid positive anime ID is required.',
+      };
     }
 
     const db = this.getUserScopedClient(accessToken);
     if (!db) {
-      return { ...fallback, unavailableReason: 'Supabase client not configured' };
+      return {
+        ...fallback,
+        available: false,
+        errorCode: 'SUPABASE_NOT_CONFIGURED',
+        unavailableReason: 'Supabase client is not configured on the backend.',
+      };
     }
+
+    const hasValidUser = Boolean(userId && SupabaseService.UUID_REGEX.test(userId));
 
     try {
       const countQuery = db
@@ -476,33 +592,52 @@ class SupabaseService {
         .select('*', { count: 'exact', head: true })
         .eq('anime_id', animeId);
 
-      const userQuery = userId
+      const userQuery = hasValidUser
         ? db
             .from('anime_likes')
             .select('id')
             .eq('anime_id', animeId)
-            .eq('user_id', userId)
+            .eq('user_id', userId!)
             .maybeSingle()
         : Promise.resolve({ data: null, error: null });
 
       const [countRes, userRes] = await Promise.all([countQuery, userQuery]);
 
       if (countRes.error) {
-        if (countRes.error.code === '42P01' || countRes.error.code === 'PGRST205') {
-          return { ...fallback, unavailableReason: 'anime_likes table migration pending' };
-        }
-        return { ...fallback, unavailableReason: countRes.error.message };
+        const classified = this.classifyLikesError(countRes.error);
+        return {
+          ...fallback,
+          available: false,
+          errorCode: classified.errorCode,
+          unavailableReason: classified.message,
+        };
+      }
+
+      if (userRes.error) {
+        const classified = this.classifyLikesError(userRes.error);
+        return {
+          animeId,
+          likeCount: typeof countRes.count === 'number' ? countRes.count : 0,
+          userLiked: false,
+          available: false,
+          errorCode: classified.errorCode,
+          unavailableReason: classified.message,
+        };
       }
 
       return {
         animeId,
         likeCount: typeof countRes.count === 'number' ? countRes.count : 0,
-        userLiked: Boolean(!userRes.error && userRes.data),
+        userLiked: Boolean(userRes.data),
+        available: true,
       };
     } catch (err: unknown) {
+      const classified = this.classifyLikesError(err);
       return {
         ...fallback,
-        unavailableReason: err instanceof Error ? err.message : String(err),
+        available: false,
+        errorCode: classified.errorCode,
+        unavailableReason: classified.message,
       };
     }
   }
@@ -515,14 +650,30 @@ class SupabaseService {
     animeId: number,
     userId: string,
     accessToken?: string
-  ): Promise<{ success: boolean; state?: AnimeLikeState; error?: string; statusCode?: number }> {
-    if (!Number.isInteger(animeId) || animeId <= 0 || !userId) {
-      return { success: false, error: 'Valid anime ID and authenticated user are required.', statusCode: 400 };
+  ): Promise<{
+    success: boolean;
+    state?: AnimeLikeState;
+    error?: string;
+    errorCode?: string;
+    statusCode?: number;
+  }> {
+    if (!Number.isInteger(animeId) || animeId <= 0 || !userId || !SupabaseService.UUID_REGEX.test(userId)) {
+      return {
+        success: false,
+        error: 'Valid anime ID and authenticated user ID are required.',
+        errorCode: 'INVALID_LIKE_REQUEST',
+        statusCode: 400,
+      };
     }
 
     const db = this.getUserScopedClient(accessToken);
     if (!db) {
-      return { success: false, error: 'Database service unavailable.', statusCode: 503 };
+      return {
+        success: false,
+        error: 'Supabase service is not configured on the backend.',
+        errorCode: 'SUPABASE_NOT_CONFIGURED',
+        statusCode: 503,
+      };
     }
 
     try {
@@ -532,19 +683,41 @@ class SupabaseService {
 
       // Unique violation 23505 -> user already liked this anime; treat cleanly as idempotent state
       if (error && error.code !== '23505') {
-        if (error.code === '42P01' || error.code === 'PGRST205') {
-          return { success: false, error: 'Likes table has not been migrated in Supabase yet.', statusCode: 503 };
-        }
-        return { success: false, error: error.message, statusCode: 500 };
+        const classified = this.classifyLikesError(error);
+        return {
+          success: false,
+          error: classified.message,
+          errorCode: classified.errorCode,
+          statusCode: classified.statusCode,
+        };
       }
 
       const state = await this.getAnimeLikesState(animeId, userId, accessToken);
-      return { success: true, state: { animeId: state.animeId, likeCount: state.likeCount, userLiked: true } };
+      if (state.available === false) {
+        return {
+          success: false,
+          error: state.unavailableReason || 'Unable to verify updated like count.',
+          errorCode: state.errorCode || 'DATABASE_ERROR',
+          statusCode: state.errorCode === 'LIKES_TABLE_NOT_MIGRATED' || state.errorCode === 'DATABASE_CONNECTION_FAILED' ? 503 : 500,
+        };
+      }
+
+      return {
+        success: true,
+        state: {
+          animeId: state.animeId,
+          likeCount: Math.max(1, state.likeCount),
+          userLiked: true,
+          available: true,
+        },
+      };
     } catch (err: unknown) {
+      const classified = this.classifyLikesError(err);
       return {
         success: false,
-        error: err instanceof Error ? err.message : String(err),
-        statusCode: 500,
+        error: classified.message,
+        errorCode: classified.errorCode,
+        statusCode: classified.statusCode,
       };
     }
   }
@@ -556,14 +729,30 @@ class SupabaseService {
     animeId: number,
     userId: string,
     accessToken?: string
-  ): Promise<{ success: boolean; state?: AnimeLikeState; error?: string; statusCode?: number }> {
-    if (!Number.isInteger(animeId) || animeId <= 0 || !userId) {
-      return { success: false, error: 'Valid anime ID and authenticated user are required.', statusCode: 400 };
+  ): Promise<{
+    success: boolean;
+    state?: AnimeLikeState;
+    error?: string;
+    errorCode?: string;
+    statusCode?: number;
+  }> {
+    if (!Number.isInteger(animeId) || animeId <= 0 || !userId || !SupabaseService.UUID_REGEX.test(userId)) {
+      return {
+        success: false,
+        error: 'Valid anime ID and authenticated user ID are required.',
+        errorCode: 'INVALID_LIKE_REQUEST',
+        statusCode: 400,
+      };
     }
 
     const db = this.getUserScopedClient(accessToken);
     if (!db) {
-      return { success: false, error: 'Database service unavailable.', statusCode: 503 };
+      return {
+        success: false,
+        error: 'Supabase service is not configured on the backend.',
+        errorCode: 'SUPABASE_NOT_CONFIGURED',
+        statusCode: 503,
+      };
     }
 
     try {
@@ -574,19 +763,41 @@ class SupabaseService {
         .eq('user_id', userId);
 
       if (error) {
-        if (error.code === '42P01' || error.code === 'PGRST205') {
-          return { success: false, error: 'Likes table has not been migrated in Supabase yet.', statusCode: 503 };
-        }
-        return { success: false, error: error.message, statusCode: 500 };
+        const classified = this.classifyLikesError(error);
+        return {
+          success: false,
+          error: classified.message,
+          errorCode: classified.errorCode,
+          statusCode: classified.statusCode,
+        };
       }
 
       const state = await this.getAnimeLikesState(animeId, userId, accessToken);
-      return { success: true, state: { animeId: state.animeId, likeCount: state.likeCount, userLiked: false } };
+      if (state.available === false) {
+        return {
+          success: false,
+          error: state.unavailableReason || 'Unable to verify updated like count.',
+          errorCode: state.errorCode || 'DATABASE_ERROR',
+          statusCode: state.errorCode === 'LIKES_TABLE_NOT_MIGRATED' || state.errorCode === 'DATABASE_CONNECTION_FAILED' ? 503 : 500,
+        };
+      }
+
+      return {
+        success: true,
+        state: {
+          animeId: state.animeId,
+          likeCount: state.likeCount,
+          userLiked: false,
+          available: true,
+        },
+      };
     } catch (err: unknown) {
+      const classified = this.classifyLikesError(err);
       return {
         success: false,
-        error: err instanceof Error ? err.message : String(err),
-        statusCode: 500,
+        error: classified.message,
+        errorCode: classified.errorCode,
+        statusCode: classified.statusCode,
       };
     }
   }

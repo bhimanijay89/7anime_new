@@ -19,6 +19,7 @@ import {
 } from '@/src/data/catalogHelpers';
 import type { AnimeTitle, RankSource, TimeframeKey } from '@/src/types/anime';
 import { AnimeCard } from '@/src/components/AnimeCard';
+import { RichText } from '@/src/components/RichText';
 import { LibraryStatusTrigger } from '@/src/components/LibraryStatusTrigger';
 import { MediaCarousel } from '@/src/components/MediaCarousel';
 import { AvatarBadge, formatTimeSec } from '@/src/components/BrandMark';
@@ -442,7 +443,13 @@ export const HomePage: React.FC = () => {
                 ))}
               </div>
 
-              <p className="spot-syn">{activeSlide.synopsis}</p>
+              <RichText
+                text={activeSlide.synopsis}
+                mode="compact"
+                collapseBreaks
+                as="p"
+                className="spot-syn"
+              />
 
               <div className="actions">
                 <Link to={`/anime/${activeSlide.routeId}?ep=1`} className="btn btn-play">

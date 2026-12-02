@@ -9,6 +9,7 @@ import { TmdbProvider, TmdbEpisode } from '../providers/tmdb.provider.js';
 import { KitsuProvider } from '../providers/kitsu.provider.js';
 import { MalProvider } from '../providers/mal.provider.js';
 import { ExternalIdResolverService } from './external-id-resolver.service.js';
+import { AnimeResolverService } from './anime-resolver.service.js';
 import { FillerClassifierService } from './filler-classifier.service.js';
 import { AnimeIdentityValidator } from './anime-identity-validator.service.js';
 import { redisCache, SEVEN_DAYS_SECONDS } from '../../cache/redis-cache.service.js';
@@ -103,7 +104,7 @@ export class EpisodeResolverService {
           const singleEp: VerifiedEpisode = {
             number: 1,
             title: primaryTitle,
-            overview: media.description || undefined,
+            overview: AnimeResolverService.cleanDescription(media.description),
             airDate: media.startDate?.year ? `${media.startDate.year}` : undefined,
             duration: media.duration,
             thumbnail: bannerThumb || coverThumb,
@@ -223,7 +224,7 @@ export class EpisodeResolverService {
                   episodeMap.set(epNum, {
                     number: epNum,
                     title: tmdbEp.name || `Episode ${epNum}`,
-                    overview: tmdbEp.overview || undefined,
+                    overview: AnimeResolverService.cleanDescription(tmdbEp.overview),
                     airDate: tmdbEp.air_date || undefined,
                     duration: tmdbEp.runtime || media.duration,
                     thumbnail: thumb,
@@ -267,6 +268,7 @@ export class EpisodeResolverService {
                     if (!totalAnnounced || kEp.number <= totalAnnounced) {
                       episodeMap.set(kEp.number, {
                         ...kEp,
+                        overview: AnimeResolverService.cleanDescription(kEp.overview),
                         thumbnail: validKitsuThumb,
                       });
                     }
@@ -278,7 +280,7 @@ export class EpisodeResolverService {
                       existing.title = kEp.title;
                     }
                     if (!existing.overview && kEp.overview) {
-                      existing.overview = kEp.overview;
+                      existing.overview = AnimeResolverService.cleanDescription(kEp.overview);
                     }
                   }
                 }

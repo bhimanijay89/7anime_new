@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Mic, Star } from 'lucide-react';
 import type { AnimeTitle } from '@/src/types/anime';
+import { RichText } from './RichText';
 
 interface WatchSidebarExtrasProps {
   relatedAnime: AnimeTitle[];
@@ -47,7 +48,13 @@ export const WatchSidebarExtras: React.FC<WatchSidebarExtrasProps> = ({
 
                 <span className="wr-rel__details">
                   <span className="wr-rel__title">{item.title}</span>
-                  <span className="wr-rel__desc">{item.synopsis}</span>
+                  <RichText
+                    text={item.synopsis}
+                    mode="inline"
+                    collapseBreaks
+                    as="span"
+                    className="wr-rel__desc"
+                  />
                   <span className="wr-rel__meta">
                     {item.genres.slice(0, 2).join(' & ') || item.type}
                     {item.year ? ` · ${item.season ? `${item.season} ` : ''}${item.year}` : ''}

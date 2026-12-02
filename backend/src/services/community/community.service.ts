@@ -251,6 +251,9 @@ export class CommunityService {
         animeId: likes.animeId,
         likeCount: likes.likeCount,
         userLiked: likes.userLiked,
+        ...(typeof likes.available === 'boolean' ? { available: likes.available } : {}),
+        ...(likes.errorCode ? { errorCode: likes.errorCode } : {}),
+        ...(likes.unavailableReason ? { unavailableReason: likes.unavailableReason } : {}),
       },
       reviews,
     };

@@ -1,4 +1,5 @@
 import React from 'react';
+import { createPortal } from 'react-dom';
 import {
   Captions,
   Check,
@@ -18,12 +19,15 @@ import {
   Sparkles,
   Volume2,
   VolumeX,
+  X,
 } from 'lucide-react';
+import { useMediaQuery } from '../../hooks/useMediaQuery';
 import type { AudioTrackState, QualityState, SubtitleTrackOption } from '../../services/player/hls';
 import type { BufferedRangePct, PlayerChapterMarker } from './playerUtils';
 import { formatPlayerTime, PLAYER_SPEEDS } from './playerUtils';
 import { PlayerProgressBar } from './PlayerProgressBar';
 import { PlayerSettingsPanel, type PlayerSettingsCategory } from './PlayerSettingsPanel';
+import { RichText } from '../RichText';
 
 export type InVideoMenuId = 'quality' | 'speed' | 'audio' | 'subtitles' | 'settings' | 'advanced' | null;
 
@@ -138,6 +142,9 @@ export const PlayerOverlayControls: React.FC<PlayerOverlayControlsProps> = ({
   serverLabel,
   chapters,
 }) => {
+  const isCompactViewport = useMediaQuery('(max-width: 767px), (orientation: landscape) and (max-height: 540px)');
+  const useMobileSheet = isCompactViewport && !isFullscreen;
+
   const toggleMenu = (menu: Exclude<InVideoMenuId, null>, cat?: PlayerSettingsCategory) => {
     if (menu === 'advanced' && cat) {
       setSettingsCategory(cat);
@@ -145,10 +152,36 @@ export const PlayerOverlayControls: React.FC<PlayerOverlayControlsProps> = ({
       return;
     }
     if (menu === 'settings') {
+      if (isCompactViewport) {
+        if (openMenu === 'advanced') {
+          setOpenMenu(null);
+        } else {
+          setSettingsCategory('overview');
+          setOpenMenu('advanced');
+        }
+        return;
+      }
       setOpenMenu(openMenu === 'settings' || openMenu === 'advanced' ? null : 'settings');
       return;
     }
     setOpenMenu(openMenu === menu ? null : menu);
+  };
+
+  const renderMenuLayer = (menuNode: React.ReactNode) => {
+    if (!menuNode) return null;
+    if (useMobileSheet && typeof document !== 'undefined') {
+      return createPortal(
+        <div
+          className="gp-mobile-sheet-scrim"
+          role="presentation"
+          onClick={() => setOpenMenu(null)}
+        >
+          {menuNode}
+        </div>,
+        document.body
+      );
+    }
+    return menuNode;
   };
 
   return (
@@ -165,38 +198,76 @@ export const PlayerOverlayControls: React.FC<PlayerOverlayControlsProps> = ({
           </span>
           <h2 className="glassplayer__pause-title">{episodeTitle}</h2>
           {episodeSynopsis && (
-            <p className="glassplayer__pause-sub">{episodeSynopsis}</p>
+            <RichText
+              text={episodeSynopsis}
+              mode="compact"
+              collapseBreaks
+              as="p"
+              className="glassplayer__pause-sub"
+            />
           )}
         </div>
       )}
 
-      {/* Single Center Play / Pause Circle (mirrors E:\ani.pm-main glassplayer__center-play) */}
+      {/* Center Transport Cluster: single Play/Pause on desktop; -10s / Play / +10s on mobile */}
       {!isBusyOverlay && openMenu === null && (
-        <button
-          type="button"
-          className="glassplayer__center-play"
-          aria-label={isPlaying ? 'Pause' : 'Play'}
-          title={isPlaying ? 'Pause (Space / K)' : 'Play (Space / K)'}
-          onClick={(e) => {
-            e.stopPropagation();
-            onTogglePlay();
-          }}
-          onPointerDown={(e) => e.stopPropagation()}
-        >
-          {isPlaying ? (
-            <Pause size={26} fill="currentColor" />
-          ) : (
-            <Play size={28} fill="currentColor" style={{ marginLeft: 3 }} />
-          )}
-        </button>
+        <div className="glassplayer__center-cluster">
+          <button
+            type="button"
+            className="glassplayer__center-skip"
+            aria-label={`Back ${skipStepSec} seconds`}
+            title={`Seek -${skipStepSec}s (J)`}
+            onClick={(e) => {
+              e.stopPropagation();
+              onSkipBy(-skipStepSec);
+            }}
+            onPointerDown={(e) => e.stopPropagation()}
+          >
+            <RotateCcw size={18} />
+            <span className="glassplayer__center-skip-sec">{skipStepSec}</span>
+          </button>
+
+          <button
+            type="button"
+            className="glassplayer__center-play"
+            aria-label={isPlaying ? 'Pause' : 'Play'}
+            title={isPlaying ? 'Pause (Space / K)' : 'Play (Space / K)'}
+            onClick={(e) => {
+              e.stopPropagation();
+              onTogglePlay();
+            }}
+            onPointerDown={(e) => e.stopPropagation()}
+          >
+            {isPlaying ? (
+              <Pause size={26} fill="currentColor" />
+            ) : (
+              <Play size={28} fill="currentColor" style={{ marginLeft: 3 }} />
+            )}
+          </button>
+
+          <button
+            type="button"
+            className="glassplayer__center-skip"
+            aria-label={`Forward ${skipStepSec} seconds`}
+            title={`Seek +${skipStepSec}s (L)`}
+            onClick={(e) => {
+              e.stopPropagation();
+              onSkipBy(skipStepSec);
+            }}
+            onPointerDown={(e) => e.stopPropagation()}
+          >
+            <RotateCw size={18} />
+            <span className="glassplayer__center-skip-sec">{skipStepSec}</span>
+          </button>
+        </div>
       )}
 
       {/* Compact Quick Menu matching E:\ani.pm-main glassplayer__menu (Quality + Speed + Audio + Subtitles) */}
-      {openMenu === 'settings' && (
+      {openMenu === 'settings' && renderMenuLayer(
         <div
-          className="glassplayer__menu"
+          className={`glassplayer__menu${isCompactViewport ? ' is-mobile-sheet' : ''}`}
           role="dialog"
-          aria-modal="false"
+          aria-modal={useMobileSheet}
           aria-label="Player quick settings"
           onClick={(e) => e.stopPropagation()}
           onPointerDown={(e) => e.stopPropagation()}
@@ -298,15 +369,28 @@ export const PlayerOverlayControls: React.FC<PlayerOverlayControlsProps> = ({
       )}
 
       {/* Subtitles Track Selector Menu */}
-      {openMenu === 'subtitles' && (
+      {openMenu === 'subtitles' && renderMenuLayer(
         <div
-          className="glassplayer__menu"
+          className={`glassplayer__menu${isCompactViewport ? ' is-mobile-sheet' : ''}`}
           role="menu"
           aria-label="Subtitles options"
           onClick={(e) => e.stopPropagation()}
           onPointerDown={(e) => e.stopPropagation()}
         >
-          <div className="glassplayer__menu-label">Subtitles</div>
+          {isCompactViewport && <div className="gp-settings__grabber" aria-hidden="true" />}
+          <div className="glassplayer__menu-head">
+            <div className="glassplayer__menu-label">Subtitles</div>
+            {isCompactViewport && (
+              <button
+                type="button"
+                className="gp-settings__close"
+                aria-label="Close subtitles menu"
+                onClick={() => setOpenMenu(null)}
+              >
+                <X size={15} />
+              </button>
+            )}
+          </div>
           <div className="glassplayer__menu-list">
             <button
               type="button"
@@ -341,6 +425,11 @@ export const PlayerOverlayControls: React.FC<PlayerOverlayControlsProps> = ({
               );
             })}
           </div>
+          {subtitleTracks.length === 0 && (
+            <div className="glassplayer__menu-empty" style={{ marginTop: 6 }}>
+              No external subtitle tracks available on {serverLabel}.
+            </div>
+          )}
           <button
             type="button"
             className="glassplayer__menu-more"
@@ -353,15 +442,28 @@ export const PlayerOverlayControls: React.FC<PlayerOverlayControlsProps> = ({
       )}
 
       {/* Audio Track Selector Menu */}
-      {openMenu === 'audio' && (
+      {openMenu === 'audio' && renderMenuLayer(
         <div
-          className="glassplayer__menu"
+          className={`glassplayer__menu${isCompactViewport ? ' is-mobile-sheet' : ''}`}
           role="menu"
           aria-label="Audio track options"
           onClick={(e) => e.stopPropagation()}
           onPointerDown={(e) => e.stopPropagation()}
         >
-          <div className="glassplayer__menu-label">Audio Track</div>
+          {isCompactViewport && <div className="gp-settings__grabber" aria-hidden="true" />}
+          <div className="glassplayer__menu-head">
+            <div className="glassplayer__menu-label">Audio Track</div>
+            {isCompactViewport && (
+              <button
+                type="button"
+                className="gp-settings__close"
+                aria-label="Close audio track menu"
+                onClick={() => setOpenMenu(null)}
+              >
+                <X size={15} />
+              </button>
+            )}
+          </div>
           {audioState.tracks.length > 0 ? (
             <div className="glassplayer__menu-list">
               {audioState.tracks.map((tr) => {
@@ -395,17 +497,30 @@ export const PlayerOverlayControls: React.FC<PlayerOverlayControlsProps> = ({
       )}
 
       {/* Quality / Speed Direct Submenus (when opened individually) */}
-      {(openMenu === 'quality' || openMenu === 'speed') && (
+      {(openMenu === 'quality' || openMenu === 'speed') && renderMenuLayer(
         <div
-          className="glassplayer__menu"
+          className={`glassplayer__menu${isCompactViewport ? ' is-mobile-sheet' : ''}`}
           role="menu"
           aria-label={`${openMenu} options`}
           onClick={(e) => e.stopPropagation()}
           onPointerDown={(e) => e.stopPropagation()}
         >
+          {isCompactViewport && <div className="gp-settings__grabber" aria-hidden="true" />}
           {openMenu === 'quality' && (
             <>
-              <div className="glassplayer__menu-label">Quality</div>
+              <div className="glassplayer__menu-head">
+                <div className="glassplayer__menu-label">Quality</div>
+                {isCompactViewport && (
+                  <button
+                    type="button"
+                    className="gp-settings__close"
+                    aria-label="Close quality menu"
+                    onClick={() => setOpenMenu(null)}
+                  >
+                    <X size={15} />
+                  </button>
+                )}
+              </div>
               {qualityState && qualityState.levels.length > 1 ? (
                 <div className="glassplayer__menu-pills">
                   <button
@@ -443,7 +558,19 @@ export const PlayerOverlayControls: React.FC<PlayerOverlayControlsProps> = ({
 
           {openMenu === 'speed' && (
             <>
-              <div className="glassplayer__menu-label">Speed</div>
+              <div className="glassplayer__menu-head">
+                <div className="glassplayer__menu-label">Speed</div>
+                {isCompactViewport && (
+                  <button
+                    type="button"
+                    className="gp-settings__close"
+                    aria-label="Close speed menu"
+                    onClick={() => setOpenMenu(null)}
+                  >
+                    <X size={15} />
+                  </button>
+                )}
+              </div>
               <div className="glassplayer__menu-pills">
                 {PLAYER_SPEEDS.map((sp) => (
                   <button
@@ -465,7 +592,7 @@ export const PlayerOverlayControls: React.FC<PlayerOverlayControlsProps> = ({
       )}
 
       {/* Full 6-Category Advanced Settings Panel (Subtitles, Ambient, Shortcuts, Playback) */}
-      {openMenu === 'advanced' && (
+      {openMenu === 'advanced' && renderMenuLayer(
         <PlayerSettingsPanel
           initialCategory={settingsCategory}
           onClose={() => setOpenMenu(null)}
@@ -482,6 +609,7 @@ export const PlayerOverlayControls: React.FC<PlayerOverlayControlsProps> = ({
           onSelectSpeed={onSelectSpeed}
           autoSkipAvailable={autoSkipSupported}
           serverLabel={serverLabel}
+          variant={isCompactViewport ? 'sheet' : 'popover'}
         />
       )}
 

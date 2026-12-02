@@ -24,6 +24,7 @@ import type {
   SubtitleTrackOption,
 } from '@/src/services/player/hls';
 import { EmbedFrame } from './EmbedFrame';
+import { RichText } from './RichText';
 import { resolveSubtitleStyles } from './SubtitleSettingsControls';
 import {
   clampPlaybackSpeed,
@@ -1329,8 +1330,11 @@ export const GlassPlayer: React.FC<GlassPlayerProps> = ({
               }}
             >
               {activeSubtitleCues.map((text, idx) => (
-                <span
+                <RichText
                   key={idx}
+                  text={text}
+                  mode="inline"
+                  as="span"
                   className="glassplayer__subtitle-line"
                   style={{
                     display: 'inline-block',
@@ -1350,7 +1354,6 @@ export const GlassPlayer: React.FC<GlassPlayerProps> = ({
                     whiteSpace: 'pre-wrap',
                     marginBottom: 4,
                   }}
-                  dangerouslySetInnerHTML={{ __html: text }}
                 />
               ))}
             </div>

@@ -217,6 +217,9 @@ export interface AnimeLikeState {
     animeId: number;
     likeCount: number;
     userLiked: boolean;
+    available?: boolean;
+    errorCode?: string;
+    unavailableReason?: string;
 }
 export type ReviewSourcePlatform = 'anilist' | 'myanimelist';
 export interface ExternalReviewItem {

@@ -71,6 +71,18 @@ export interface UserProfileResponse {
   };
 }
 
+export class ApiRequestError extends Error {
+  public readonly status: number;
+  public readonly errorCode?: string;
+
+  constructor(message: string, status: number, errorCode?: string) {
+    super(message);
+    this.name = 'ApiRequestError';
+    this.status = status;
+    this.errorCode = errorCode;
+  }
+}
+
 class ApiClient {
   private baseUrl: string;
   private authToken: string | null = null;
@@ -989,7 +1001,11 @@ class ApiClient {
     });
     const json = await res.json().catch(() => null);
     if (!res.ok || !json?.success || !json.data) {
-      throw new Error(json?.error || json?.message || `Like failed (HTTP ${res.status})`);
+      throw new ApiRequestError(
+        json?.error || json?.message || `Like failed (HTTP ${res.status})`,
+        res.status,
+        typeof json?.errorCode === 'string' ? json.errorCode : undefined
+      );
     }
     return json.data as AnimeLikeState;
   }
@@ -1005,7 +1021,11 @@ class ApiClient {
     });
     const json = await res.json().catch(() => null);
     if (!res.ok || !json?.success || !json.data) {
-      throw new Error(json?.error || json?.message || `Unlike failed (HTTP ${res.status})`);
+      throw new ApiRequestError(
+        json?.error || json?.message || `Unlike failed (HTTP ${res.status})`,
+        res.status,
+        typeof json?.errorCode === 'string' ? json.errorCode : undefined
+      );
     }
     return json.data as AnimeLikeState;
   }

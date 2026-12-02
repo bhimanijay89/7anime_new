@@ -26,6 +26,8 @@ import {
 } from 'lucide-react';
 import type { ResolvedAnime, AnimeEpisodeCatalogue } from '@7anime/shared';
 import { useAiringCountdown } from '@/src/utils/useAiringCountdown';
+import { RichText } from '@/src/components/RichText';
+import { toPlainText } from '@/src/utils/contentSanitizer';
 import { useApp } from '@/src/context/AppContext';
 import {
   STILLS_POOL,
@@ -349,6 +351,7 @@ export const AnimeDetailPage: React.FC = () => {
     loading: communityLoading,
     error: communityError,
     liking: isLiking,
+    likeDiagnostic,
     toggleLike,
   } = useAnimeCommunity(
     anime?.anilistId ?? anime?.id ?? null,
@@ -420,8 +423,6 @@ export const AnimeDetailPage: React.FC = () => {
   const displayTitle = anime ? getDisplayTitle(anime, contentPrefs.titleLanguage === 'original') : '';
   const isLiked = community?.likes.userLiked ?? false;
   const realLikeCount = community?.likes.likeCount ?? 0;
-  const anilistFavCount = community?.favourites.anilistFavourites ?? null;
-  const malFavCount = community?.favourites.malFavourites ?? null;
   const isOngoing = anime ? (anime.status.toLowerCase().includes('releas') || anime.status.toLowerCase().includes('air')) : false;
   const realPopularity = resolvedAnime?.popularity
     ? resolvedAnime.popularity.toLocaleString()
@@ -589,19 +590,7 @@ export const AnimeDetailPage: React.FC = () => {
                 </div>
               </div>
               <div>
-                <div className="detail-sidebar-row__label">AniList Favourites</div>
-                <div className="detail-sidebar-row__val" data-testid="anilist-favourites">
-                  {anilistFavCount !== null ? anilistFavCount.toLocaleString() : '—'}
-                </div>
-              </div>
-              <div>
-                <div className="detail-sidebar-row__label">MyAnimeList Favourites</div>
-                <div className="detail-sidebar-row__val" data-testid="mal-favourites">
-                  {malFavCount !== null ? malFavCount.toLocaleString() : '—'}
-                </div>
-              </div>
-              <div>
-                <div className="detail-sidebar-row__label">7Anime Likes</div>
+                <div className="detail-sidebar-row__label">Likes</div>
                 <div className="detail-sidebar-row__val" data-testid="native-likes">
                   {realLikeCount.toLocaleString()}
                 </div>
@@ -731,7 +720,11 @@ export const AnimeDetailPage: React.FC = () => {
               ))}
             </div>
 
-            <p
+            <RichText
+              text={anime.synopsis}
+              mode={expandedSyn ? 'blocks' : 'compact'}
+              collapseBreaks={!expandedSyn}
+              as={expandedSyn ? 'div' : 'p'}
               className="detail-hero-synopsis"
               style={{
                 display: expandedSyn ? 'block' : '-webkit-box',
@@ -739,10 +732,8 @@ export const AnimeDetailPage: React.FC = () => {
                 WebkitLineClamp: expandedSyn ? undefined : 3,
                 overflow: 'hidden',
               }}
-            >
-              {anime.synopsis}
-            </p>
-            {anime.synopsis.length > 160 && (
+            />
+            {toPlainText(anime.synopsis, true).length > 160 && (
               <button
                 type="button"
                 onClick={() => setExpandedSyn((p) => !p)}
@@ -855,8 +846,9 @@ export const AnimeDetailPage: React.FC = () => {
                 type="button"
                 className="watch-pill"
                 aria-pressed={isLiked}
+                aria-busy={isLiking}
                 aria-label={isLiked ? 'Unlike this anime' : 'Like this anime'}
-                title={isLiked ? 'Remove like' : 'Like anime'}
+                title={likeDiagnostic || (isLiked ? 'Remove like' : 'Like anime')}
                 disabled={isLiking}
                 onClick={() => {
                   void toggleLike();
@@ -864,9 +856,15 @@ export const AnimeDetailPage: React.FC = () => {
                 style={{ height: 44, padding: '0 14px', gap: 6 }}
               >
                 <Heart size={16} fill={isLiked ? 'currentColor' : 'none'} />
-                <span>{realLikeCount.toLocaleString()}</span>
+                <span>{isLiking ? '...' : realLikeCount.toLocaleString()}</span>
               </button>
             </div>
+
+            {likeDiagnostic && (
+              <p className="ytw-ab-diagnostic" role="status" style={{ marginTop: 10 }}>
+                {likeDiagnostic}
+              </p>
+            )}
 
             {/* Detail Underline Tabs */}
             <div className="underline-tabs" style={{ marginTop: 24 }}>
@@ -1302,7 +1300,11 @@ export const AnimeDetailPage: React.FC = () => {
                               <span className="detail-ep-row__title">{ep.title}</span>
                             </div>
                             {ep.synopsis && (
-                              <p
+                              <RichText
+                                text={ep.synopsis}
+                                mode="compact"
+                                collapseBreaks
+                                as="p"
                                 style={{
                                   margin: 0,
                                   fontSize: 12.5,
@@ -1313,9 +1315,7 @@ export const AnimeDetailPage: React.FC = () => {
                                   overflow: 'hidden',
                                   lineHeight: 1.45,
                                 }}
-                              >
-                                {ep.synopsis}
-                              </p>
+                              />
                             )}
                             <div className="detail-ep-row__meta">
                               {ep.kind !== 'unknown' && (

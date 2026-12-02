@@ -267,3 +267,38 @@ test('Anime community & likes HTTP routes enforce auth, validate IDs, prevent du
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }
 });
+
+test('SupabaseService.classifyLikesError maps missing table, auth, RLS, validation, and connection failures accurately', async () => {
+  assert.deepEqual(
+    {
+      statusCode: supabaseService.classifyLikesError({ code: 'PGRST205', message: 'Could not find the table' }).statusCode,
+      errorCode: supabaseService.classifyLikesError({ code: 'PGRST205', message: 'Could not find the table' }).errorCode,
+    },
+    { statusCode: 503, errorCode: 'LIKES_TABLE_NOT_MIGRATED' }
+  );
+
+  assert.equal(
+    supabaseService.classifyLikesError({ code: '42P01', message: 'relation "public.anime_likes" does not exist' }).errorCode,
+    'LIKES_TABLE_NOT_MIGRATED'
+  );
+  assert.equal(
+    supabaseService.classifyLikesError({ code: '42501', message: 'new row violates row-level security policy' }).statusCode,
+    403
+  );
+  assert.equal(
+    supabaseService.classifyLikesError({ code: 'PGRST301', message: 'JWT expired' }).statusCode,
+    401
+  );
+  assert.equal(
+    supabaseService.classifyLikesError({ code: '22P02', message: 'invalid input syntax for type uuid' }).statusCode,
+    400
+  );
+  assert.equal(
+    supabaseService.classifyLikesError(new TypeError('fetch failed')).statusCode,
+    503
+  );
+  assert.equal(
+    supabaseService.classifyLikesError({ code: 'XX000', message: 'internal error' }).statusCode,
+    500
+  );
+});

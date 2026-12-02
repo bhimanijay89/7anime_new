@@ -21,6 +21,8 @@ import { useApp } from '@/src/context/AppContext';
 import { apiClient } from '@/src/services/apiClient';
 import { useAnimeCommunity } from '@/src/hooks/useAnimeCommunity';
 import { LibraryStatusTrigger } from './LibraryStatusTrigger';
+import { RichText } from './RichText';
+import { toPlainText } from '@/src/utils/contentSanitizer';
 import { AniListMark, MyAnimeListMark } from './TrackerMarks';
 
 interface WatchAnimeMetaProps {
@@ -40,7 +42,12 @@ export const WatchAnimeMeta: React.FC<WatchAnimeMetaProps> = ({ anime, watchOrde
   const [trailerOpen, setTrailerOpen] = useState(false);
   const shelfRef = useRef<HTMLDivElement | null>(null);
 
-  const { community, liking: isLiking, toggleLike } = useAnimeCommunity(
+  const {
+    community,
+    liking: isLiking,
+    likeDiagnostic,
+    toggleLike,
+  } = useAnimeCommunity(
     anime.anilistId ?? anime.id,
     anime.malId
   );
@@ -56,8 +63,6 @@ export const WatchAnimeMeta: React.FC<WatchAnimeMetaProps> = ({ anime, watchOrde
 
   const userLiked = community?.likes.userLiked ?? false;
   const likesCount = community?.likes.likeCount ?? 0;
-  const anilistFavs = community?.favourites.anilistFavourites ?? null;
-  const malFavs = community?.favourites.malFavourites ?? null;
 
   const seasonFormatted = anime.season
     ? `${anime.season.charAt(0).toUpperCase() + anime.season.slice(1).toLowerCase()} ${anime.year || ''}`.trim()
@@ -160,14 +165,15 @@ export const WatchAnimeMeta: React.FC<WatchAnimeMetaProps> = ({ anime, watchOrde
                 <button
                   type="button"
                   aria-pressed={userLiked}
+                  aria-busy={isLiking}
                   disabled={isLiking}
                   onClick={() => {
                     void toggleLike();
                   }}
-                  title={userLiked ? 'Remove 7Anime like' : 'Like on 7Anime'}
+                  title={likeDiagnostic || (userLiked ? 'Remove 7Anime like' : 'Like on 7Anime')}
                 >
                   <ThumbsUp size={14} fill={userLiked ? 'currentColor' : 'none'} />
-                  <span>{likesCount.toLocaleString()}</span>
+                  <span>{isLiking ? '...' : likesCount.toLocaleString()}</span>
                 </button>
               </div>
 
@@ -181,6 +187,12 @@ export const WatchAnimeMeta: React.FC<WatchAnimeMetaProps> = ({ anime, watchOrde
                 <span>Trailer</span>
               </button>
             </div>
+
+            {likeDiagnostic && (
+              <p className="ytw-ab-diagnostic" role="status">
+                {likeDiagnostic}
+              </p>
+            )}
           </div>
         </div>
       </div>
@@ -242,21 +254,7 @@ export const WatchAnimeMeta: React.FC<WatchAnimeMetaProps> = ({ anime, watchOrde
         </div>
 
         <div className="ytw-ab-tile">
-          <span className="ytw-ab-tile__label">AniList Favourites</span>
-          <span className="ytw-ab-tile__val">
-            {anilistFavs !== null ? anilistFavs.toLocaleString() : '—'}
-          </span>
-        </div>
-
-        <div className="ytw-ab-tile">
-          <span className="ytw-ab-tile__label">MAL Favourites</span>
-          <span className="ytw-ab-tile__val">
-            {malFavs !== null ? malFavs.toLocaleString() : '—'}
-          </span>
-        </div>
-
-        <div className="ytw-ab-tile">
-          <span className="ytw-ab-tile__label">7Anime Likes</span>
+          <span className="ytw-ab-tile__label">Likes</span>
           <span className="ytw-ab-tile__val">{likesCount.toLocaleString()}</span>
         </div>
       </section>
@@ -264,10 +262,15 @@ export const WatchAnimeMeta: React.FC<WatchAnimeMetaProps> = ({ anime, watchOrde
       {/* SECTION C: SYNOPSIS */}
       <section className="ytw-ab-synopsis-section" aria-label="Synopsis">
         <h4 className="ytw-ab-subhead">Synopsis</h4>
-        <p className={`ytw-ab-synopsis-text ${synExpanded ? 'is-expanded' : ''}`}>
-          {anime.synopsis || 'No description available for this series.'}
-        </p>
-        {anime.synopsis && anime.synopsis.length > 240 && (
+        <RichText
+          text={anime.synopsis}
+          fallback="No description available for this series."
+          mode={synExpanded ? 'blocks' : 'compact'}
+          collapseBreaks={!synExpanded}
+          as={synExpanded ? 'div' : 'p'}
+          className={`ytw-ab-synopsis-text ${synExpanded ? 'is-expanded' : ''}`}
+        />
+        {toPlainText(anime.synopsis, true).length > 240 && (
           <button
             type="button"
             className="ytw-ab-expand-btn"

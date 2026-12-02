@@ -22,6 +22,7 @@ import { WatchPlaylistPanel } from '@/src/components/WatchPlaylistPanel';
 import { WatchAnimeMeta } from '@/src/components/WatchAnimeMeta';
 import { WatchCommentsSection } from '@/src/components/WatchCommentsSection';
 import { WatchSidebarExtras } from '@/src/components/WatchSidebarExtras';
+import { RichText } from '@/src/components/RichText';
 import { AniListService } from '@/src/services/anilist';
 import { apiClient } from '@/src/services/apiClient';
 import { ArtworkResolver } from '@/src/services/artworkResolver';
@@ -498,145 +499,136 @@ export const WatchPage: React.FC = () => {
           />
 
           {/* Episode Title & Synopsis */}
-          <div className="watch-ep-summary" style={{ marginTop: 18 }}>
-            <h1 style={{ margin: '0 0 6px', fontSize: 21, fontWeight: 700 }}>
+          <section className="watch-ep-summary" aria-label="Current episode">
+            <h1 className="watch-ep-summary__title">
               {currentEpisode.number}. {currentEpisode.title}
             </h1>
-            <p
-              style={{
-                margin: 0,
-                fontSize: 13.5,
-                lineHeight: 1.5,
-                color: 'rgb(var(--c-text2))',
-                display: synExpanded ? 'block' : '-webkit-box',
-                WebkitBoxOrient: 'vertical',
-                WebkitLineClamp: synExpanded ? undefined : 2,
-                overflow: 'hidden',
-              }}
-            >
-              {currentEpisode.synopsis}
-            </p>
+            <RichText
+              text={currentEpisode.synopsis}
+              mode={synExpanded ? 'blocks' : 'compact'}
+              collapseBreaks={!synExpanded}
+              as={synExpanded ? 'div' : 'p'}
+              className={`watch-ep-summary__syn${synExpanded ? ' is-expanded' : ''}`}
+            />
             <button
               type="button"
+              className="watch-ep-summary__toggle"
+              aria-expanded={synExpanded}
               onClick={() => setSynExpanded((p) => !p)}
-              style={{
-                marginTop: 4,
-                padding: 0,
-                border: 0,
-                background: 'transparent',
-                color: '#9cc3ff',
-                fontSize: 12.5,
-                fontWeight: 600,
-                cursor: 'pointer',
-              }}
             >
               {synExpanded ? 'Show less' : 'Show more'}
             </button>
-          </div>
+          </section>
 
           {/* Server Notice Banner */}
           {!backupNoticeDismissed && (
-            <div className="watch-server-notice">
-              <Info size={16} style={{ flexShrink: 0, opacity: 0.78 }} />
-              <span style={{ flex: 1 }}>
+            <div className="watch-server-notice" role="note">
+              <Info size={16} className="watch-server-notice__icon" aria-hidden="true" />
+              <span className="watch-server-notice__text">
                 Subtitle or audio issues, lag or buffering? Try another streaming source below.
               </span>
               <button
                 type="button"
-                className="yt-icon-button"
+                className="watch-server-notice__dismiss"
                 aria-label="Dismiss tip"
                 onClick={() => setBackupNoticeDismissed(true)}
-                style={{ width: 26, height: 26, flexShrink: 0 }}
               >
-                <X size={14} />
+                <X size={15} />
               </button>
             </div>
           )}
 
           {/* Audio Mode & Server Picker */}
-          <div className="watch-server-row">
-            <div className="watch-audio-switch">
-              <button
-                type="button"
-                aria-pressed={resolvedEmbed.capabilities.supportsSubDub && audioMode === 'sub'}
-                disabled={!resolvedEmbed.capabilities.supportsSubDub}
-                title={
-                  resolvedEmbed.capabilities.supportsSubDub
-                    ? 'Subtitled audio track'
-                    : server === 'hindi'
-                      ? 'Fixed Hindi audio on Hindi server'
-                      : 'Multi-audio controlled inside Server 1 player'
-                }
-                style={{
-                  opacity: resolvedEmbed.capabilities.supportsSubDub ? 1 : 0.4,
-                  cursor: resolvedEmbed.capabilities.supportsSubDub ? 'pointer' : 'not-allowed',
-                }}
-                onClick={() => resolvedEmbed.capabilities.supportsSubDub && setAudioMode('sub')}
-              >
-                <Captions size={13} />
-                <span>SUB</span>
-              </button>
-              <button
-                type="button"
-                aria-pressed={resolvedEmbed.capabilities.supportsSubDub && audioMode === 'dub'}
-                disabled={!resolvedEmbed.capabilities.supportsSubDub}
-                title={
-                  resolvedEmbed.capabilities.supportsSubDub
-                    ? 'English Dub audio track'
-                    : server === 'hindi'
-                      ? 'Fixed Hindi audio on Hindi server'
-                      : 'Multi-audio controlled inside Server 1 player'
-                }
-                style={{
-                  opacity: resolvedEmbed.capabilities.supportsSubDub ? 1 : 0.4,
-                  cursor: resolvedEmbed.capabilities.supportsSubDub ? 'pointer' : 'not-allowed',
-                }}
-                onClick={() => resolvedEmbed.capabilities.supportsSubDub && setAudioMode('dub')}
-              >
-                <Mic size={13} />
-                <span>DUB</span>
-              </button>
+          <div className="watch-server-row" role="region" aria-label="Streaming source controls">
+            <div className="watch-server-primary">
+              <div className="watch-audio-switch">
+                <button
+                  type="button"
+                  aria-pressed={resolvedEmbed.capabilities.supportsSubDub && audioMode === 'sub'}
+                  disabled={!resolvedEmbed.capabilities.supportsSubDub}
+                  title={
+                    resolvedEmbed.capabilities.supportsSubDub
+                      ? 'Subtitled audio track'
+                      : server === 'hindi'
+                        ? 'Fixed Hindi audio on Hindi server'
+                        : 'Multi-audio controlled inside Server 1 player'
+                  }
+                  style={{
+                    opacity: resolvedEmbed.capabilities.supportsSubDub ? 1 : 0.42,
+                    cursor: resolvedEmbed.capabilities.supportsSubDub ? 'pointer' : 'not-allowed',
+                  }}
+                  onClick={() => resolvedEmbed.capabilities.supportsSubDub && setAudioMode('sub')}
+                >
+                  <Captions size={13} />
+                  <span>SUB</span>
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={resolvedEmbed.capabilities.supportsSubDub && audioMode === 'dub'}
+                  disabled={!resolvedEmbed.capabilities.supportsSubDub}
+                  title={
+                    resolvedEmbed.capabilities.supportsSubDub
+                      ? 'English Dub audio track'
+                      : server === 'hindi'
+                        ? 'Fixed Hindi audio on Hindi server'
+                        : 'Multi-audio controlled inside Server 1 player'
+                  }
+                  style={{
+                    opacity: resolvedEmbed.capabilities.supportsSubDub ? 1 : 0.42,
+                    cursor: resolvedEmbed.capabilities.supportsSubDub ? 'pointer' : 'not-allowed',
+                  }}
+                  onClick={() => resolvedEmbed.capabilities.supportsSubDub && setAudioMode('dub')}
+                >
+                  <Mic size={13} />
+                  <span>DUB</span>
+                </button>
+              </div>
+
+              <div className="watch-server-list">
+                {ORDERED_SERVER_IDS.map((srvId) => {
+                  const desc = SERVER_DESCRIPTORS[srvId];
+                  const active = server === srvId;
+                  return (
+                    <button
+                      key={srvId}
+                      type="button"
+                      className={`watch-pill watch-pill--server ${active ? 'is-server-active' : ''}`}
+                      title={desc.shortDescription}
+                      aria-pressed={active}
+                      onClick={() => handleSelectServer(srvId)}
+                    >
+                      <span className="ani-switch" data-checked={active ? 'true' : 'false'} />
+                      <span>{desc.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
             </div>
 
-            {ORDERED_SERVER_IDS.map((srvId) => {
-              const desc = SERVER_DESCRIPTORS[srvId];
-              const active = server === srvId;
-              return (
-                <button
-                  key={srvId}
-                  type="button"
-                  className={`watch-pill ${active ? 'is-server-active' : ''}`}
-                  title={desc.shortDescription}
-                  onClick={() => handleSelectServer(srvId)}
-                >
-                  <span className="ani-switch" data-checked={active ? 'true' : 'false'} />
-                  <span>{desc.label}</span>
-                </button>
-              );
-            })}
+            <div className="watch-server-utils">
+              <button
+                type="button"
+                className="watch-pill watch-pill--util"
+                title="Cycle streaming server"
+                onClick={() => {
+                  const idx = ORDERED_SERVER_IDS.indexOf(server);
+                  const next = ORDERED_SERVER_IDS[(idx + 1) % ORDERED_SERVER_IDS.length];
+                  handleSelectServer(next);
+                }}
+              >
+                <Server size={13} />
+                <span>Player</span>
+              </button>
 
-            <button
-              type="button"
-              className="watch-pill"
-              title="Cycle streaming server"
-              onClick={() => {
-                const idx = ORDERED_SERVER_IDS.indexOf(server);
-                const next = ORDERED_SERVER_IDS[(idx + 1) % ORDERED_SERVER_IDS.length];
-                handleSelectServer(next);
-              }}
-            >
-              <Server size={13} />
-              <span>Player</span>
-            </button>
-
-            <button
-              type="button"
-              className="watch-pill"
-              onClick={() => setReportOpen(true)}
-            >
-              <Flag size={13} />
-              <span>{t('watch.reportProblem')}</span>
-            </button>
+              <button
+                type="button"
+                className="watch-pill watch-pill--util"
+                onClick={() => setReportOpen(true)}
+              >
+                <Flag size={13} />
+                <span>{t('watch.reportProblem')}</span>
+              </button>
+            </div>
           </div>
 
           <WatchAnimeMeta anime={anime} watchOrder={watchOrder} />

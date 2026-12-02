@@ -21,14 +21,56 @@ export class AnimeResolverService {
   }
 
   /**
-   * Sanitizes description string (strips basic HTML tags if any).
+   * Sanitizes description string by decoding HTML entities first, removing unsafe
+   * markup containers and attributes, and normalizing safe formatting (`br`, `i`/`em`, `b`/`strong`, `u`).
    */
   public static cleanDescription(desc?: string): string | undefined {
     if (!desc) return undefined;
-    return desc
-      .replace(/<br\s*\/?>/gi, '\n')
-      .replace(/<\/?[^>]+(>|$)/g, '')
+    let clean = String(desc);
+
+    // Decode common entities up to 2 passes so double-escaped HTML is caught before stripping
+    for (let i = 0; i < 2; i++) {
+      const next = clean
+        .replace(/&amp;/gi, '&')
+        .replace(/&lt;/gi, '<')
+        .replace(/&gt;/gi, '>')
+        .replace(/&quot;/gi, '"')
+        .replace(/&#0*39;|&apos;/gi, "'")
+        .replace(/&nbsp;/gi, ' ')
+        .replace(/&mdash;/gi, '\u2014')
+        .replace(/&ndash;/gi, '\u2013')
+        .replace(/&hellip;/gi, '\u2026')
+        .replace(/&ldquo;/gi, '\u201c')
+        .replace(/&rdquo;/gi, '\u201d')
+        .replace(/&lsquo;/gi, '\u2018')
+        .replace(/&rsquo;/gi, '\u2019');
+      if (next === clean) break;
+      clean = next;
+    }
+
+    // Strip HTML comments and executable/non-content subtrees
+    clean = clean
+      .replace(/<!--[\s\S]*?(-->|$)/g, '')
+      .replace(/<(script|style|iframe|object|embed|svg|math|noscript|template)(?:\s[^>]*?)?>[\s\S]*?<\/\1\s*>/gi, ' ')
+      .replace(/<(script|style|iframe|object|embed|svg|math|noscript|template)(?:\s[^>]*?)?(?:\/?)>[\s\S]*$/gi, '');
+
+    // Normalize line breaks & paragraph tags, preserve only bare safe inline tags without attributes
+    clean = clean
+      .replace(/\r\n?/g, '\n')
+      .replace(/<br\s*\/?>/gi, '<br>')
+      .replace(/<\/?(p|div|section|article|blockquote|li|h[1-6])(?:\s[^>]*)?>/gi, '\n\n')
+      .replace(/<(\/?)(i|em|b|strong|u)(?:\s[^>]*)?>/gi, (_, slash: string, tag: string) => {
+        const t = tag.toLowerCase();
+        const canonical = t === 'i' ? 'em' : t === 'b' ? 'strong' : t;
+        return `<${slash ? '/' : ''}${canonical}>`;
+      })
+      // Strip all remaining unsafe/unsupported HTML tags while keeping comparisons like "3 < 5"
+      .replace(/<\/?[a-zA-Z][a-zA-Z0-9-]*(?:\s+(?:"[^"]*"|'[^']*'|[^>"'])*)?\s*\/?>/g, '')
+      .replace(/(?:<br>\s*){2,}/gi, '\n\n')
+      .replace(/\n{3,}/g, '\n\n')
       .trim();
+
+    return clean || undefined;
   }
 
   /**
