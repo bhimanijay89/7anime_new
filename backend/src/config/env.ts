@@ -90,6 +90,11 @@ export interface AppConfig {
   // MyAnimeList (Official v2)
   malClientId?: string;
   malClientSecret?: string;
+
+  // Web Push (VAPID)
+  vapidPublicKey?: string;
+  vapidPrivateKey?: string;
+  vapidSubject?: string;
 }
 
 /**
@@ -167,7 +172,68 @@ export const config: AppConfig = {
   // MAL
   malClientId: cleanEnvVal(process.env.MAL_CLIENT_ID),
   malClientSecret: cleanEnvVal(process.env.MAL_CLIENT_SECRET) || cleanEnvVal(process.env.Client_Secret),
+
+  // Web Push (VAPID)
+  vapidPublicKey: cleanEnvVal(process.env.VAPID_PUBLIC_KEY),
+  vapidPrivateKey: cleanEnvVal(process.env.VAPID_PRIVATE_KEY),
+  vapidSubject: cleanEnvVal(process.env.VAPID_SUBJECT),
 };
+
+export function isValidVapidSubject(subject?: string): boolean {
+  if (!subject) return false;
+  const trimmed = subject.trim();
+  if (trimmed.startsWith('mailto:')) {
+    const emailPart = trimmed.slice('mailto:'.length);
+    return emailPart.includes('@') && emailPart.includes('.');
+  }
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.protocol === 'https:';
+  } catch {
+    return false;
+  }
+}
+
+export function getVapidValidationState(): {
+  configured: boolean;
+  hasPublicKey: boolean;
+  hasPrivateKey: boolean;
+  hasSubject: boolean;
+  validSubject: boolean;
+  warning?: string;
+} {
+  const hasPublicKey = Boolean(config.vapidPublicKey && config.vapidPublicKey.length >= 20);
+  const hasPrivateKey = Boolean(config.vapidPrivateKey && config.vapidPrivateKey.length >= 20);
+  const hasSubject = Boolean(config.vapidSubject);
+  const validSubject = isValidVapidSubject(config.vapidSubject);
+
+  const anySet = Boolean(config.vapidPublicKey || config.vapidPrivateKey || config.vapidSubject);
+  const configured = hasPublicKey && hasPrivateKey && validSubject;
+
+  let warning: string | undefined;
+  if (!configured) {
+    if (!anySet) {
+      warning =
+        'Web Push VAPID credentials missing (VAPID_PUBLIC_KEY / VAPID_PRIVATE_KEY / VAPID_SUBJECT): background Web Push notifications disabled.';
+    } else {
+      const missing: string[] = [];
+      if (!hasPublicKey) missing.push('VAPID_PUBLIC_KEY');
+      if (!hasPrivateKey) missing.push('VAPID_PRIVATE_KEY');
+      if (!hasSubject) missing.push('VAPID_SUBJECT');
+      else if (!validSubject) missing.push('VAPID_SUBJECT (must be mailto:... or https://...)');
+      warning = `Web Push VAPID configuration incomplete (${missing.join(', ')}): background Web Push notifications disabled.`;
+    }
+  }
+
+  return {
+    configured,
+    hasPublicKey,
+    hasPrivateKey,
+    hasSubject,
+    validSubject,
+    warning,
+  };
+}
 
 /**
  * Validates environment readiness without throwing fatal errors for optional integrations.
@@ -190,6 +256,16 @@ export function validateEnvironment(): { ready: boolean; warnings: string[]; mis
   // Supabase check
   if (!config.supabaseUrl || !config.supabasePublishableKey) {
     warnings.push('Supabase credentials missing: user profiles and watchlists will use memory sessions.');
+  } else if (!config.supabaseServiceRoleKey) {
+    warnings.push(
+      'SUPABASE_SERVICE_ROLE_KEY missing: persistent Web Push registration and delivery storage unavailable.'
+    );
+  }
+
+  // Web Push (VAPID) check (optional — non-fatal when incomplete)
+  const vapidState = getVapidValidationState();
+  if (!vapidState.configured && vapidState.warning) {
+    warnings.push(vapidState.warning);
   }
 
   // SMTP check
@@ -228,6 +304,7 @@ export function getSanitizedConfigStatus() {
         configured: Boolean(config.supabaseUrl && config.supabasePublishableKey),
         urlHost: config.supabaseUrl ? (() => { try { return new URL(config.supabaseUrl).host; } catch { return 'invalid'; } })() : null,
         hasPublishableKey: Boolean(config.supabasePublishableKey),
+        hasServiceRoleKey: Boolean(config.supabaseServiceRoleKey),
       },
       upstashRedis: {
         configured: Boolean(config.upstashRedisRestUrl && config.upstashRedisRestToken),
@@ -269,6 +346,17 @@ export function getSanitizedConfigStatus() {
       mal: {
         configured: Boolean(config.malClientId && config.malClientId.length > 5),
       },
+      webPush: (() => {
+        const vapidState = getVapidValidationState();
+        return {
+          configured: vapidState.configured && Boolean(config.supabaseServiceRoleKey),
+          vapidConfigured: vapidState.configured,
+          hasPublicKey: vapidState.hasPublicKey,
+          hasPrivateKey: vapidState.hasPrivateKey,
+          subjectConfigured: vapidState.hasSubject,
+          subjectValid: vapidState.validSubject,
+        };
+      })(),
     },
   };
 }

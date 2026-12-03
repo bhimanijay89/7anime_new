@@ -11,6 +11,9 @@ import type {
   AnimeCommunityResponse,
   AnimeReviewsResponse,
   AnimeLikeState,
+  PushSubscriptionSummary,
+  RegisterPushSubscriptionInput,
+  VapidPublicKeyStatus,
 } from '@7anime/shared';
 import { cacheManager } from './cache';
 
@@ -47,6 +50,7 @@ export interface UserProfileResponse {
     id: string;
     email: string;
     createdAt?: string;
+    email_confirmed_at?: string | null;
     app_metadata?: {
       provider?: string;
       providers?: string[];
@@ -412,11 +416,15 @@ class ApiClient {
   /**
    * Server-side logout: calls backend logout endpoint and clears local session.
    */
-  async logout(): Promise<{ success: boolean }> {
+  async logout(tokenOverride?: string | null): Promise<{ success: boolean }> {
     try {
+      const headers = this.getHeaders();
+      if (tokenOverride) {
+        headers['Authorization'] = `Bearer ${tokenOverride}`;
+      }
       await fetch(`${this.baseUrl}/auth/logout`, {
         method: 'POST',
-        headers: this.getHeaders(),
+        headers,
         credentials: 'include',
       });
     } catch { } finally {
@@ -455,6 +463,26 @@ class ApiClient {
     }
 
     return profile;
+  }
+
+  /**
+   * Checks whether a username is available during signup without exposing user accounts.
+   */
+  async checkUsernameAvailability(username: string): Promise<{ available: boolean; checkSkipped?: boolean }> {
+    try {
+      const clean = encodeURIComponent(username.trim());
+      const res = await this.safeFetch(`/auth/username-available?username=${clean}`);
+      if (!res.ok) {
+        return { available: true, checkSkipped: true };
+      }
+      const json = await res.json();
+      return {
+        available: typeof json?.available === 'boolean' ? json.available : true,
+        checkSkipped: Boolean(json?.checkSkipped),
+      };
+    } catch {
+      return { available: true, checkSkipped: true };
+    }
   }
 
   /**
@@ -1028,6 +1056,125 @@ class ApiClient {
       );
     }
     return json.data as AnimeLikeState;
+  }
+
+  /**
+   * Fetches backend Web Push / VAPID readiness & public key (requires auth).
+   */
+  async getVapidPublicKeyStatus(): Promise<VapidPublicKeyStatus> {
+    const res = await this.safeFetch('/notifications/push/vapid-public-key', {
+      cache: 'no-store',
+      credentials: 'include',
+      timeoutMs: 6000,
+    });
+    const json = await res.json().catch(() => null);
+    if (!res.ok || !json?.success || !json.data) {
+      throw new ApiRequestError(
+        json?.message || json?.error || `Failed to load push config (HTTP ${res.status})`,
+        res.status
+      );
+    }
+    return json.data as VapidPublicKeyStatus;
+  }
+
+  /**
+   * Lists the authenticated user's registered Web Push devices.
+   */
+  async listPushSubscriptions(tokenOverride?: string | null): Promise<PushSubscriptionSummary[]> {
+    const headers: Record<string, string> = {};
+    if (tokenOverride) {
+      headers.Authorization = `Bearer ${tokenOverride}`;
+    }
+    const res = await this.safeFetch('/notifications/push/subscriptions', {
+      headers,
+      cache: 'no-store',
+      credentials: 'include',
+      timeoutMs: 6000,
+    });
+    const json = await res.json().catch(() => null);
+    if (!res.ok || !json?.success || !Array.isArray(json.data)) {
+      throw new ApiRequestError(
+        json?.message || json?.error || `Failed to list push subscriptions (HTTP ${res.status})`,
+        res.status
+      );
+    }
+    return json.data as PushSubscriptionSummary[];
+  }
+
+  /**
+   * Registers or refreshes the current browser's Web Push subscription for req.user.id.
+   */
+  async registerPushSubscription(input: RegisterPushSubscriptionInput): Promise<PushSubscriptionSummary> {
+    const res = await this.safeFetch('/notifications/push/subscriptions', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'include',
+      cache: 'no-store',
+      body: JSON.stringify(input),
+      timeoutMs: 8000,
+    });
+    const json = await res.json().catch(() => null);
+    if (!res.ok || !json?.success || !json.data) {
+      throw new ApiRequestError(
+        json?.message || json?.error || `Push subscription registration failed (HTTP ${res.status})`,
+        res.status,
+        typeof json?.error === 'string' ? json.error : undefined
+      );
+    }
+    return json.data as PushSubscriptionSummary;
+  }
+
+  /**
+   * Removes a registered Web Push device owned by the authenticated user.
+   */
+  async deletePushSubscription(subscriptionId: string, tokenOverride?: string | null): Promise<boolean> {
+    const headers: Record<string, string> = {};
+    if (tokenOverride) {
+      headers.Authorization = `Bearer ${tokenOverride}`;
+    }
+    const res = await this.safeFetch(`/notifications/push/subscriptions/${encodeURIComponent(subscriptionId)}`, {
+      method: 'DELETE',
+      headers,
+      credentials: 'include',
+      cache: 'no-store',
+      timeoutMs: 6000,
+    });
+    if (res.status === 404) {
+      return false;
+    }
+    const json = await res.json().catch(() => null);
+    if (!res.ok || !json?.success) {
+      throw new ApiRequestError(
+        json?.message || json?.error || `Failed to delete push subscription (HTTP ${res.status})`,
+        res.status
+      );
+    }
+    return true;
+  }
+
+  /**
+   * Sends a user-triggered test Web Push notification to the caller's enabled devices.
+   */
+  async sendTestPushNotification(): Promise<{ success: boolean; message: string; sent: number }> {
+    const res = await this.safeFetch('/notifications/push/test', {
+      method: 'POST',
+      credentials: 'include',
+      cache: 'no-store',
+      timeoutMs: 10000,
+    });
+    const json = await res.json().catch(() => null);
+    if (!res.ok) {
+      throw new ApiRequestError(
+        json?.message || json?.error || `Test notification failed (HTTP ${res.status})`,
+        res.status,
+        typeof json?.error === 'string' ? json.error : undefined
+      );
+    }
+    return {
+      success: Boolean(json?.success),
+      message: String(json?.message || 'Test notification dispatched.'),
+      sent: Number(json?.data?.sent ?? 0),
+    };
   }
 
   /**

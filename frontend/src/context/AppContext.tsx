@@ -50,6 +50,110 @@ import {
   INITIAL_WATCH_ROOMS,
 } from '@/src/data/catalogHelpers';
 import { apiClient, UserProfileResponse } from '@/src/services/apiClient';
+import { emailAuth, isAuthUserEmailVerified } from '@/src/services/emailAuth';
+import { pushNotifications } from '@/src/services/pushNotifications';
+
+function buildUserProfileFromMeData(
+  meData: UserProfileResponse,
+  fallbackProvider: AuthProvider = 'email'
+): UserProfile {
+  const displayName =
+    meData.profile?.displayName ||
+    meData.profile?.username ||
+    (meData.user.user_metadata?.full_name as string) ||
+    (meData.user.user_metadata?.name as string) ||
+    (meData.user.email ? meData.user.email.split('@')[0] : 'User');
+
+  const rawHandle =
+    meData.profile?.username ||
+    (meData.user.user_metadata?.username as string) ||
+    (meData.user.email ? meData.user.email.split('@')[0] : 'user');
+  const handleName = rawHandle.toLowerCase().replace(/[^a-z0-9]/g, '');
+
+  const resolvedProvider =
+    (meData.user.app_metadata?.provider as AuthProvider) || fallbackProvider;
+
+  let cachedStyle: {
+    avatarDecoration?: string;
+    bannerEffect?: string;
+    bannerUrl?: string;
+    banner?: string;
+    usernameGlow?: string | null;
+    visibility?: any;
+  } = {};
+  try {
+    const rawStyle = localStorage.getItem(`7anime:custom_style:${meData.user.id}`);
+    if (rawStyle) cachedStyle = JSON.parse(rawStyle);
+  } catch {}
+
+  const avatarDecoration =
+    meData.profile?.avatarDecoration ||
+    cachedStyle.avatarDecoration ||
+    (meData.user.user_metadata?.avatar_decoration as any) ||
+    (meData.user.user_metadata?.avatarDecoration as any) ||
+    'none';
+
+  const bannerEffect =
+    meData.profile?.bannerEffect ||
+    cachedStyle.bannerEffect ||
+    (meData.user.user_metadata?.banner_effect as any) ||
+    (meData.user.user_metadata?.bannerEffect as any) ||
+    'none';
+
+  const bannerUrl =
+    meData.profile?.bannerUrl ||
+    cachedStyle.bannerUrl ||
+    (meData.user.user_metadata?.banner_url as any) ||
+    (meData.user.user_metadata?.bannerUrl as any) ||
+    null;
+
+  return {
+    id: meData.user.id,
+    username: displayName,
+    handle: `@${handleName || 'user'}`,
+    avatar:
+      meData.profile?.avatarUrl ||
+      (meData.user.user_metadata?.avatar_url as string) ||
+      (meData.user.user_metadata?.picture as string) ||
+      null,
+    accentColor: '#8ac4ff',
+    avatarDecoration: avatarDecoration as any,
+    bannerEffect: bannerEffect as any,
+    bannerUrl: bannerUrl || undefined,
+    banner: bannerUrl || undefined,
+    usernameGlow:
+      (meData.profile as any)?.username_glow ||
+      (meData.profile as any)?.usernameGlow ||
+      cachedStyle.usernameGlow ||
+      null,
+    visibility: (meData.profile as any)?.visibility || cachedStyle.visibility || undefined,
+    frameStyle: (meData.profile?.frameStyle as any) || 'none',
+    bio: meData.profile?.bio || 'Watching subbed & dubbed anime in HD on 7Anime.',
+    level:
+      typeof (meData.user.user_metadata as any)?.level === 'number'
+        ? (meData.user.user_metadata as any).level
+        : typeof (meData.profile as any)?.level === 'number'
+          ? (meData.profile as any).level
+          : 0,
+    xp:
+      typeof (meData.user.user_metadata as any)?.xp === 'number'
+        ? (meData.user.user_metadata as any).xp
+        : typeof (meData.profile as any)?.xp === 'number'
+          ? (meData.profile as any).xp
+          : 0,
+    nextLevelXp: 75,
+    isVip: Boolean(
+      meData.user.user_metadata?.isVip ||
+      meData.user.user_metadata?.vip ||
+      meData.user.app_metadata?.isVip ||
+      meData.user.app_metadata?.claims_admin
+    ),
+    provider: resolvedProvider,
+    joinedAt: meData.user.createdAt
+      ? String(new Date(meData.user.createdAt).getFullYear())
+      : '2026',
+  };
+}
 
 const STORAGE_KEYS = {
   locale: '7anime:locale:v1',
@@ -198,7 +302,13 @@ interface AppContextValue {
 
   // Auth & Profile
   user: UserProfile | null;
-  signIn: (provider: AuthProvider, customName?: string) => void;
+  applyVerifiedAuthSession: (
+    meData: UserProfileResponse,
+    fallbackProvider?: AuthProvider,
+    options?: { toastMessage?: string; closeAuthModal?: boolean }
+  ) => void;
+  passwordRecoveryActive: boolean;
+  clearPasswordRecovery: () => void;
   signOut: () => void;
   updateUserProfile: (patch: Partial<UserProfile>) => void;
 
@@ -363,14 +473,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     readJson(STORAGE_KEYS.library, INITIAL_LIBRARY_STATE)
   );
 
-  const [user, setUser] = useState<UserProfile | null>(() => {
-    try {
-      const raw = localStorage.getItem(STORAGE_KEYS.user);
-      return raw ? (JSON.parse(raw) as UserProfile) : null;
-    } catch {
-      return null;
-    }
-  });
+  // Never hydrate authenticated user from unverified localStorage before session verification completes
+  const [user, setUser] = useState<UserProfile | null>(null);
+  const [passwordRecoveryActive, setPasswordRecoveryActive] = useState(false);
 
   const [recentSearches, setRecentSearches] = useState<string[]>(() => {
     try {
@@ -563,165 +668,73 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     [locale]
   );
 
-  const signIn = useCallback(
-    (provider: AuthProvider, customName?: string) => {
-      const displayName =
-        customName?.trim() ||
-        (provider === 'google'
-          ? 'KuroViewer'
-          : provider === 'discord'
-            ? 'ZenithPM'
-            : provider === 'anilist'
-              ? 'AniSyncer'
-              : 'Viewer');
-      const profile: UserProfile = {
-        id: `u-${Date.now()}`,
-        username: displayName,
-        handle: `@${displayName.toLowerCase().replace(/[^a-z0-9]/g, '')}`,
-        avatar: null,
-        accentColor: '#8ac4ff',
-        avatarDecoration: 'none',
-        bannerEffect: 'none',
-        bannerUrl: null,
-        frameStyle: 'none',
-        bio: 'Watching subbed & dubbed anime in HD on 7Anime.',
-        level: 0,
-        xp: 0,
-        nextLevelXp: 75,
-        isVip: false,
-        provider,
-        joinedAt: '2026',
-      };
-      setUser(profile);
-      setAuthOpen(false);
-      showToast(`Signed in as ${profile.username}`);
-    },
-    [showToast]
-  );
-
   // Refs to track active user ID and ongoing sync to prevent duplicate session initialization
   const currentUserIdRef = useRef<string | null>(null);
   const isSyncingRef = useRef<boolean>(false);
+
+  const clearPasswordRecovery = useCallback(() => {
+    setPasswordRecoveryActive(false);
+  }, []);
+
+  const applyVerifiedAuthSession = useCallback(
+    (
+      meData: UserProfileResponse,
+      fallbackProvider: AuthProvider = 'email',
+      options: { toastMessage?: string; closeAuthModal?: boolean } = {}
+    ) => {
+      const profile = buildUserProfileFromMeData(meData, fallbackProvider);
+      currentUserIdRef.current = profile.id;
+      void pushNotifications.syncAuthTransition(profile.id);
+      setUser(profile);
+      if (options.closeAuthModal !== false) {
+        setAuthOpen(false);
+      }
+      if (options.toastMessage) {
+        showToast(options.toastMessage);
+      }
+    },
+    [showToast]
+  );
 
   // Secure OAuth redirect callback handler and session restoration
   useEffect(() => {
     let isMounted = true;
 
-    // Helper: Synchronizes an authenticated Supabase session with the user profile
+    // Helper: Synchronizes an authenticated Supabase session with the backend-verified user profile
     const syncUserProfile = async (
       session: any,
-      fallbackProvider: AuthProvider = 'discord'
+      fallbackProvider: AuthProvider = 'email',
+      showWelcomeToast = true
     ): Promise<boolean> => {
+      if (!session?.access_token || !session?.user?.id) return false;
       if (isSyncingRef.current) return false;
-      if (currentUserIdRef.current === session.user?.id && user) return true;
+      if (currentUserIdRef.current === session.user.id) return true;
 
       isSyncingRef.current = true;
       try {
         apiClient.saveSession(session);
         const meData = await apiClient.getMe();
-        if (isMounted && meData?.user) {
-          const displayName =
-            meData.profile?.displayName ||
-            meData.profile?.username ||
-            (meData.user.user_metadata?.full_name as string) ||
-            (meData.user.user_metadata?.name as string) ||
-            (meData.user.email ? meData.user.email.split('@')[0] : 'User');
+        if (!isMounted) return false;
 
-          const rawHandle =
-            meData.profile?.username ||
-            (meData.user.user_metadata?.username as string) ||
-            (meData.user.email ? meData.user.email.split('@')[0] : 'user');
-          const handleName = rawHandle.toLowerCase().replace(/[^a-z0-9]/g, '');
-
-          const resolvedProvider =
-            (meData.user.app_metadata?.provider as AuthProvider) || fallbackProvider;
-
-          let cachedStyle: {
-            avatarDecoration?: string;
-            bannerEffect?: string;
-            bannerUrl?: string;
-            banner?: string;
-            usernameGlow?: string | null;
-            visibility?: any;
-          } = {};
-          try {
-            const rawStyle = localStorage.getItem(`7anime:custom_style:${meData.user.id}`);
-            if (rawStyle) cachedStyle = JSON.parse(rawStyle);
-          } catch {}
-
-          const avatarDecoration =
-            meData.profile?.avatarDecoration ||
-            cachedStyle.avatarDecoration ||
-            (meData.user.user_metadata?.avatar_decoration as any) ||
-            (meData.user.user_metadata?.avatarDecoration as any) ||
-            'none';
-
-          const bannerEffect =
-            meData.profile?.bannerEffect ||
-            cachedStyle.bannerEffect ||
-            (meData.user.user_metadata?.banner_effect as any) ||
-            (meData.user.user_metadata?.bannerEffect as any) ||
-            'none';
-
-          const bannerUrl =
-            meData.profile?.bannerUrl ||
-            cachedStyle.bannerUrl ||
-            (meData.user.user_metadata?.banner_url as any) ||
-            (meData.user.user_metadata?.bannerUrl as any) ||
-            null;
-
-          const profile: UserProfile = {
-            id: meData.user.id,
-            username: displayName,
-            handle: `@${handleName || 'user'}`,
-            avatar:
-              meData.profile?.avatarUrl ||
-              (meData.user.user_metadata?.avatar_url as string) ||
-              (meData.user.user_metadata?.picture as string) ||
-              null,
-            accentColor: '#8ac4ff',
-            avatarDecoration: avatarDecoration as any,
-            bannerEffect: bannerEffect as any,
-            bannerUrl: bannerUrl || undefined,
-            banner: bannerUrl || undefined,
-            usernameGlow: (meData.profile as any)?.username_glow || (meData.profile as any)?.usernameGlow || cachedStyle.usernameGlow || null,
-            visibility: (meData.profile as any)?.visibility || cachedStyle.visibility || undefined,
-            frameStyle: (meData.profile?.frameStyle as any) || 'none',
-            bio: meData.profile?.bio || 'Watching subbed & dubbed anime in HD on 7Anime.',
-            level:
-              typeof (meData.user.user_metadata as any)?.level === 'number'
-                ? (meData.user.user_metadata as any).level
-                : typeof (meData.profile as any)?.level === 'number'
-                  ? (meData.profile as any).level
-                  : 0,
-            xp:
-              typeof (meData.user.user_metadata as any)?.xp === 'number'
-                ? (meData.user.user_metadata as any).xp
-                : typeof (meData.profile as any)?.xp === 'number'
-                  ? (meData.profile as any).xp
-                  : 0,
-            nextLevelXp: 75,
-            isVip: Boolean(
-              meData.user.user_metadata?.isVip ||
-              meData.user.user_metadata?.vip ||
-              meData.user.app_metadata?.isVip ||
-              meData.user.app_metadata?.claims_admin
-            ),
-            provider: resolvedProvider,
-            joinedAt: meData.user.createdAt
-              ? String(new Date(meData.user.createdAt).getFullYear())
-              : '2026',
-          };
-
-          currentUserIdRef.current = profile.id;
-          setUser(profile);
-          setAuthOpen(false);
-          showToast(`Signed in as ${profile.username}`);
-          return true;
+        if (!meData?.user?.id || !isAuthUserEmailVerified(meData.user)) {
+          apiClient.clearSession();
+          currentUserIdRef.current = null;
+          void pushNotifications.syncAuthTransition(null);
+          setUser(null);
+          return false;
         }
-        return false;
+
+        const profile = buildUserProfileFromMeData(meData, fallbackProvider);
+        applyVerifiedAuthSession(meData, fallbackProvider, {
+          toastMessage: showWelcomeToast ? `Signed in as ${profile.username}` : undefined,
+          closeAuthModal: true,
+        });
+        return true;
       } catch (err) {
         console.warn('[AppContext] Profile synchronization error:', err);
+        apiClient.clearSession();
+        currentUserIdRef.current = null;
+        if (isMounted) setUser(null);
         return false;
       } finally {
         isSyncingRef.current = false;
@@ -776,96 +789,57 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           }
         }
 
-        // 3. Application mount: restore active session via apiClient.restoreSession()
-        const restored = await apiClient.restoreSession();
-        if (isMounted && restored?.user) {
-          const displayName =
-            restored.profile?.displayName ||
-            restored.profile?.username ||
-            (restored.user.user_metadata?.full_name as string) ||
-            (restored.user.user_metadata?.name as string) ||
-            (restored.user.email ? restored.user.email.split('@')[0] : 'User');
+        // 3. Application mount: strictly verify active session via backend before authenticating
+        const restored = await emailAuth.restoreVerifiedSession();
+        if (!isMounted) return;
 
-          const rawHandle =
-            restored.profile?.username ||
-            (restored.user.user_metadata?.username as string) ||
-            (restored.user.email ? restored.user.email.split('@')[0] : 'user');
-          const handleName = rawHandle.toLowerCase().replace(/[^a-z0-9]/g, '');
-
-          const provider =
-            (restored.user.app_metadata?.provider as AuthProvider) || 'google';
-
-          currentUserIdRef.current = restored.user.id;
-          setUser((prev) => {
-            if (prev && prev.id === restored.user.id) {
-              return {
-                ...prev,
-                username: displayName,
-                avatar: restored.profile?.avatarUrl ?? prev.avatar,
-                bio: restored.profile?.bio ?? prev.bio,
-              };
-            }
-            return {
-              id: restored.user.id,
-              username: displayName,
-              handle: `@${handleName || 'user'}`,
-              avatar: restored.profile?.avatarUrl || null,
-              bannerUrl: restored.profile?.bannerUrl || undefined,
-              banner: restored.profile?.bannerUrl || undefined,
-              accentColor: '#8ac4ff',
-              bannerEffect: (restored.profile?.bannerEffect as any) || 'sakura',
-              frameStyle: (restored.profile?.frameStyle as any) || 'none',
-              bio: restored.profile?.bio || 'Watching subbed & dubbed anime in HD on 7Anime.',
-              level: 0,
-              xp: 0,
-              nextLevelXp: 75,
-              isVip: false,
-              provider,
-              joinedAt: restored.user.createdAt
-                ? String(new Date(restored.user.createdAt).getFullYear())
-                : '2026',
-            };
+        if (restored.status === 'authenticated') {
+          applyVerifiedAuthSession(restored.meData, restored.fallbackProvider, {
+            closeAuthModal: false,
           });
-        } else if (isMounted) {
-          // If apiClient had no stored session, also check Supabase client storage directly
-          const { data: supaSessionData } = await supabase.auth.getSession();
-          if (supaSessionData?.session) {
-            await syncUserProfile(
-              supaSessionData.session,
-              (supaSessionData.session.user.app_metadata?.provider as AuthProvider) || 'discord'
-            );
-          } else {
-            currentUserIdRef.current = null;
-            setUser((prev) =>
-              prev?.provider === 'google' || prev?.provider === 'discord' ? null : prev
-            );
-          }
+        } else {
+          currentUserIdRef.current = null;
+          void pushNotifications.syncAuthTransition(null);
+          try {
+            localStorage.removeItem(STORAGE_KEYS.user);
+          } catch {}
+          setUser(null);
         }
       } catch (err) {
         console.warn('[AppContext] Auth initialization error:', err);
+        currentUserIdRef.current = null;
+        if (isMounted) setUser(null);
       }
     };
 
     initializeAuth();
 
-    // 4. Supabase auth state change listener (captures async PKCE token exchange and token refreshes)
+    // 4. Supabase auth state change listener (captures async PKCE token exchange, recovery, and token refreshes)
     const {
       data: { subscription },
     } = supabase.auth.onAuthStateChange(async (event, session) => {
       if (!isMounted) return;
 
-      if ((event === 'SIGNED_IN' || event === 'TOKEN_REFRESHED') && session) {
+      if ((event === 'SIGNED_IN' || event === 'TOKEN_REFRESHED' || event === 'PASSWORD_RECOVERY') && session) {
         apiClient.saveSession(session);
         if (currentUserIdRef.current !== session.user.id) {
           await syncUserProfile(
             session,
-            (session.user.app_metadata?.provider as AuthProvider) || 'discord'
+            (session.user.app_metadata?.provider as AuthProvider) || 'email',
+            event !== 'TOKEN_REFRESHED' && event !== 'PASSWORD_RECOVERY'
           );
         }
+        if (event === 'PASSWORD_RECOVERY') {
+          setPasswordRecoveryActive(true);
+          setAuthOpen(true);
+        }
       } else if (event === 'SIGNED_OUT') {
+        const tokenBeforeClear = apiClient.getAuthToken();
         apiClient.clearSession();
         currentUserIdRef.current = null;
-        setUser((prev) => (prev?.provider === 'discord' ? null : prev));
+        setPasswordRecoveryActive(false);
+        void pushNotifications.syncAuthTransition(null, tokenBeforeClear);
+        setUser(null);
       }
     });
 
@@ -873,14 +847,22 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       isMounted = false;
       subscription.unsubscribe();
     };
-  }, [showToast]);
+  }, [applyVerifiedAuthSession, showToast]);
 
   const signOut = useCallback(() => {
-    signOutSupabase().catch(() => {});
-    apiClient.logout().catch(() => {});
+    const outgoingToken = apiClient.getAuthToken();
+    apiClient.clearSession();
     currentUserIdRef.current = null;
+    setPasswordRecoveryActive(false);
     setUser(null);
     showToast('Signed out');
+    void pushNotifications
+      .syncAuthTransition(null, outgoingToken)
+      .catch(() => {})
+      .finally(() => {
+        signOutSupabase().catch(() => {});
+        apiClient.logout(outgoingToken).catch(() => {});
+      });
   }, [showToast]);
 
   const updateUserProfile = useCallback((patch: Partial<UserProfile>) => {
@@ -1166,7 +1148,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setDiscordPrefs,
       resetPlayerPrefs,
       user,
-      signIn,
+      applyVerifiedAuthSession,
+      passwordRecoveryActive,
+      clearPasswordRecovery,
       signOut,
       updateUserProfile,
       library,
@@ -1224,7 +1208,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       discordPrefs,
       resetPlayerPrefs,
       user,
-      signIn,
+      applyVerifiedAuthSession,
+      passwordRecoveryActive,
+      clearPasswordRecovery,
       signOut,
       updateUserProfile,
       library,

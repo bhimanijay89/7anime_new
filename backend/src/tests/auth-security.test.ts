@@ -1,0 +1,704 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import type { Request, Response } from 'express';
+import { extractCookie, isUserEmailVerified, optionalAuth, requireAuth } from '../middleware/auth.middleware.js';
+import {
+  authStore,
+  checkUsernameAvailability,
+  exchangeAuthTicket,
+  getMe,
+  getWatchlist,
+  logout,
+  sendPasswordReset,
+  updateProfile,
+  updateWatchlist,
+} from '../controllers/auth.controller.js';
+import { getJwtExpirationMs, supabaseService } from '../services/supabase/supabase.service.js';
+
+function createFakeJwt(expUnixSeconds: number): string {
+  const header = Buffer.from(JSON.stringify({ alg: 'HS256', typ: 'JWT' })).toString('base64url');
+  const payload = Buffer.from(JSON.stringify({ sub: 'user-1', exp: expUnixSeconds })).toString('base64url');
+  return `${header}.${payload}.fakesig`;
+}
+
+function createMockRes() {
+  let statusCode = 200;
+  let body: any = null;
+  const clearedCookies: string[] = [];
+  const setCookies: string[] = [];
+
+  const res = {
+    status(code: number) {
+      statusCode = code;
+      return this;
+    },
+    json(data: any) {
+      body = data;
+      return this;
+    },
+    cookie(name: string) {
+      setCookies.push(name);
+      return this;
+    },
+    clearCookie(name: string) {
+      clearedCookies.push(name);
+      return this;
+    },
+    setHeader() {
+      return this;
+    },
+  } as unknown as Response;
+
+  return {
+    res,
+    getStatus: () => statusCode,
+    getBody: () => body,
+    getClearedCookies: () => clearedCookies,
+    getSetCookies: () => setCookies,
+  };
+}
+
+test('1. getJwtExpirationMs parses valid JWT exp claims and ignores non-JWTs safely', () => {
+  const exp = Math.floor(Date.now() / 1000) + 120;
+  const jwt = createFakeJwt(exp);
+  assert.equal(getJwtExpirationMs(jwt), exp * 1000);
+  assert.equal(getJwtExpirationMs('not.a.jwt.with.four.parts'), null);
+  assert.equal(getJwtExpirationMs('opaque-token'), null);
+});
+
+test('2. requireAuth rejects missing, invalid, expired, and unverified email accounts; optionalAuth drops unverified users', async () => {
+  // Missing token
+  {
+    const req = { headers: {} } as Request;
+    const mock = createMockRes();
+    let nextCalled = false;
+    await requireAuth(req as any, mock.res, () => {
+      nextCalled = true;
+    });
+    assert.equal(nextCalled, false);
+    assert.equal(mock.getStatus(), 401);
+  }
+
+  // Expired JWT is rejected immediately
+  {
+    const expiredJwt = createFakeJwt(Math.floor(Date.now() / 1000) - 60);
+    const req = { headers: { authorization: `Bearer ${expiredJwt}` } } as Request;
+    const mock = createMockRes();
+    let nextCalled = false;
+    await requireAuth(req as any, mock.res, () => {
+      nextCalled = true;
+    });
+    assert.equal(nextCalled, false);
+    assert.equal(mock.getStatus(), 401);
+  }
+
+  const origVerify = supabaseService.verifyUserToken.bind(supabaseService);
+  try {
+    // Invalid / unverified signature token
+    supabaseService.verifyUserToken = async () => null;
+    {
+      const req = { headers: { authorization: 'Bearer bogus.token.value' } } as Request;
+      const mock = createMockRes();
+      let nextCalled = false;
+      await requireAuth(req as any, mock.res, () => {
+        nextCalled = true;
+      });
+      assert.equal(nextCalled, false);
+      assert.equal(mock.getStatus(), 401);
+    }
+
+    // Valid JWT belonging to an UNVERIFIED email account must be rejected (403 EmailNotVerified)
+    supabaseService.verifyUserToken = async () =>
+      ({
+        id: 'unverified-uuid',
+        email: 'pending@7anime.example',
+        email_confirmed_at: null,
+        app_metadata: { provider: 'email' },
+        user_metadata: { email_verified: false },
+      }) as any;
+    {
+      const req = { headers: { authorization: 'Bearer unverified.user.jwt' } } as Request;
+      const mock = createMockRes();
+      let nextCalled = false;
+      await requireAuth(req as any, mock.res, () => {
+        nextCalled = true;
+      });
+      assert.equal(nextCalled, false);
+      assert.equal(mock.getStatus(), 403);
+      assert.equal(mock.getBody()?.error, 'EmailNotVerified');
+    }
+
+    // optionalAuth must treat unverified user tokens as guest (req.user remains undefined)
+    {
+      const req = { headers: { authorization: 'Bearer unverified.user.jwt' } } as any;
+      const mock = createMockRes();
+      let nextCalled = false;
+      await optionalAuth(req, mock.res, () => {
+        nextCalled = true;
+      });
+      assert.equal(nextCalled, true);
+      assert.equal(req.user, undefined);
+    }
+
+    // Valid Google OAuth user with email_verified=true (or email_confirmed_at) passes requireAuth
+    supabaseService.verifyUserToken = async () =>
+      ({
+        id: 'google-uuid',
+        email: 'google@gmail.com',
+        email_confirmed_at: '2026-01-01T00:00:00Z',
+        app_metadata: { provider: 'google' },
+        user_metadata: { email_verified: true },
+      }) as any;
+    {
+      const req = { headers: { authorization: 'Bearer google.user.jwt' } } as any;
+      const mock = createMockRes();
+      let nextCalled = false;
+      await requireAuth(req, mock.res, () => {
+        nextCalled = true;
+      });
+      assert.equal(nextCalled, true);
+      assert.equal(req.user?.id, 'google-uuid');
+    }
+  } finally {
+    supabaseService.verifyUserToken = origVerify;
+  }
+});
+
+test('3. isUserEmailVerified correctly validates confirmed email and trusted OAuth claims', () => {
+  assert.equal(
+    isUserEmailVerified({
+      id: '1',
+      email_confirmed_at: '2026-01-01T00:00:00Z',
+      app_metadata: { provider: 'email' },
+    } as any),
+    true
+  );
+  assert.equal(
+    isUserEmailVerified({
+      id: '2',
+      email_confirmed_at: null,
+      app_metadata: { provider: 'email' },
+      user_metadata: { email_verified: true },
+    } as any),
+    false
+  );
+  assert.equal(
+    isUserEmailVerified({
+      id: '3',
+      email_confirmed_at: null,
+      app_metadata: { provider: 'google' },
+      user_metadata: { email_verified: true },
+    } as any),
+    true
+  );
+  assert.equal(
+    isUserEmailVerified({
+      id: '4',
+      email_confirmed_at: null,
+      app_metadata: { provider: 'google' },
+      user_metadata: { email_verified: false },
+    } as any),
+    false
+  );
+});
+
+test('4. logout clears cookies and invalidates cached bearer token in verification cache', async () => {
+  const validExp = Math.floor(Date.now() / 1000) + 3600;
+  const jwt = createFakeJwt(validExp);
+  const origClient = (supabaseService as any).client;
+  let getUserCalls = 0;
+  let revokeOnServer = false;
+
+  (supabaseService as any).client = {
+    auth: {
+      async getUser(token: string) {
+        getUserCalls += 1;
+        if (revokeOnServer || token !== jwt) {
+          return { data: { user: null }, error: { message: 'Session revoked' } };
+        }
+        return {
+          data: {
+            user: {
+              id: '44444444-4444-4444-8444-444444444444',
+              email: 'member@7anime.example',
+              email_confirmed_at: '2026-01-01T00:00:00Z',
+              app_metadata: { provider: 'email' },
+              user_metadata: { username: 'Member' },
+              created_at: '2026-01-01T00:00:00Z',
+            },
+          },
+          error: null,
+        };
+      },
+      async signOut() {
+        return { error: null };
+      },
+    },
+  };
+
+  try {
+    const u1 = await supabaseService.verifyUserToken(jwt);
+    assert.ok(u1);
+    assert.equal(getUserCalls, 1);
+
+    const u2 = await supabaseService.verifyUserToken(jwt);
+    assert.ok(u2);
+    assert.equal(getUserCalls, 1);
+
+    revokeOnServer = true;
+    const logoutReq = { headers: { authorization: `Bearer ${jwt}` } } as Request;
+    const logoutMock = createMockRes();
+    await logout(logoutReq, logoutMock.res);
+    assert.equal(logoutMock.getBody()?.success, true);
+    assert.deepEqual(logoutMock.getClearedCookies().sort(), [
+      'oauth_state',
+      'sb-access-token',
+      'sevenanime_token',
+    ]);
+
+    const u3 = await supabaseService.verifyUserToken(jwt);
+    assert.equal(u3, null);
+    assert.equal(getUserCalls, 2);
+  } finally {
+    supabaseService.invalidateUserToken(jwt);
+    (supabaseService as any).client = origClient;
+  }
+});
+
+test('5. Valid Google OAuth single-use auth_ticket exchange & getMe preserve Google login flow', async () => {
+  const ticket = crypto.randomBytes(16).toString('hex');
+  await authStore.saveAuthTicket(
+    ticket,
+    {
+      ticket,
+      session: {
+        access_token: 'google_access_jwt',
+        refresh_token: 'google_refresh_tok',
+        expires_in: 3600,
+        expires_at: Math.floor(Date.now() / 1000) + 3600,
+        token_type: 'bearer',
+        user: {
+          id: '55555555-5555-4555-8555-555555555555',
+          email: 'googlefan@gmail.com',
+          user_metadata: { full_name: 'GoogleFan' },
+        },
+      },
+      createdAt: Date.now(),
+    },
+    60
+  );
+
+  const req1 = { body: { ticket } } as Request;
+  const mock1 = createMockRes();
+  await exchangeAuthTicket(req1, mock1.res);
+  assert.equal(mock1.getStatus(), 200);
+  assert.equal(mock1.getBody()?.success, true);
+  assert.equal(mock1.getBody()?.session?.access_token, 'google_access_jwt');
+  assert.ok(mock1.getSetCookies().includes('sevenanime_token'));
+
+  const req2 = { body: { ticket } } as Request;
+  const mock2 = createMockRes();
+  await exchangeAuthTicket(req2, mock2.res);
+  assert.equal(mock2.getStatus(), 401);
+
+  const origGetProfile = supabaseService.getUserProfile.bind(supabaseService);
+  supabaseService.getUserProfile = async (u) => ({
+    id: u.id,
+    email: u.email || '',
+    username: 'GoogleFan',
+  });
+  try {
+    const meReq = {
+      query: { userId: 'attacker-id' },
+      user: {
+        id: '55555555-5555-4555-8555-555555555555',
+        email: 'googlefan@gmail.com',
+        created_at: '2026-01-01T00:00:00Z',
+        email_confirmed_at: '2026-01-01T00:00:00Z',
+        app_metadata: { provider: 'google' },
+        user_metadata: { full_name: 'GoogleFan' },
+      },
+    } as any;
+    const meMock = createMockRes();
+    await getMe(meReq, meMock.res);
+    assert.equal(meMock.getStatus(), 200);
+    assert.equal(meMock.getBody()?.data?.user?.id, '55555555-5555-4555-8555-555555555555');
+    assert.equal(meMock.getBody()?.data?.user?.email_confirmed_at, '2026-01-01T00:00:00Z');
+  } finally {
+    supabaseService.getUserProfile = origGetProfile;
+  }
+});
+
+test('6. checkUsernameAvailability validates format, escapes SQL wildcards, and detects taken usernames', async () => {
+  const badReq = { query: { username: 'a!' } } as unknown as Request;
+  const badMock = createMockRes();
+  await checkUsernameAvailability(badReq, badMock.res);
+  assert.equal(badMock.getStatus(), 400);
+
+  const origAdmin = (supabaseService as any).adminClient;
+  let capturedPattern = '';
+  const storedNames = ['ZoroFan99', 'Kuro_User'];
+  (supabaseService as any).adminClient = {
+    from() {
+      return {
+        select() {
+          return {
+            ilike(_col: string, pattern: string) {
+              capturedPattern = pattern;
+              return {
+                async limit() {
+                  const unescaped = pattern.replace(/\\([%_\\])/g, '$1').toLowerCase();
+                  const hit = storedNames.some((n) => n.toLowerCase() === unescaped);
+                  return { data: hit ? [{ id: 'some-id' }] : [], error: null };
+                },
+              };
+            },
+          };
+        },
+      };
+    },
+  };
+
+  try {
+    const takenReq = { query: { username: 'zorofan99' } } as unknown as Request;
+    const takenMock = createMockRes();
+    await checkUsernameAvailability(takenReq, takenMock.res);
+    assert.equal(takenMock.getStatus(), 200);
+    assert.equal(takenMock.getBody()?.available, false);
+
+    const availReq = { query: { username: 'Kuro_Fresh' } } as unknown as Request;
+    const availMock = createMockRes();
+    await checkUsernameAvailability(availReq, availMock.res);
+    assert.equal(availMock.getStatus(), 200);
+    assert.equal(availMock.getBody()?.available, true);
+    assert.equal(capturedPattern, 'Kuro\\_Fresh');
+  } finally {
+    (supabaseService as any).adminClient = origAdmin;
+  }
+});
+
+test('7. sendPasswordReset validates email, blocks caller resetCodeOrUrl injection, and stays non-enumerating', async () => {
+  const invalidReq = { body: { email: 'invalid-email' } } as Request;
+  const invalidMock = createMockRes();
+  await sendPasswordReset(invalidReq, invalidMock.res);
+  assert.equal(invalidMock.getStatus(), 400);
+
+  const origClient = (supabaseService as any).client;
+  const origIsReady = supabaseService.isReady.bind(supabaseService);
+  let capturedEmail: string | null = null;
+  let capturedRedirect: string | undefined;
+
+  supabaseService.isReady = () => true;
+  (supabaseService as any).client = {
+    auth: {
+      async resetPasswordForEmail(email: string, opts?: { redirectTo?: string }) {
+        capturedEmail = email;
+        capturedRedirect = opts?.redirectTo;
+        return { data: {}, error: null };
+      },
+    },
+  };
+
+  try {
+    const req = {
+      body: {
+        email: 'someone@7anime.example',
+        resetCodeOrUrl: 'https://evil-phishing.example/steal',
+      },
+    } as Request;
+    const mock = createMockRes();
+    await sendPasswordReset(req, mock.res);
+    assert.equal(mock.getStatus(), 200);
+    assert.equal(mock.getBody()?.success, true);
+    assert.equal(capturedEmail, 'someone@7anime.example');
+    assert.notEqual(capturedRedirect, 'https://evil-phishing.example/steal');
+    assert.doesNotMatch(mock.getBody()?.message || '', /someone@7anime\.example/);
+  } finally {
+    supabaseService.isReady = origIsReady;
+    (supabaseService as any).client = origClient;
+  }
+});
+
+test('8. ensureProfileForVerifiedUser preserves existing customized profile without overwriting or duplicating', async () => {
+  const origAdmin = (supabaseService as any).adminClient;
+  let updateCalled = false;
+  let upsertCalled = false;
+
+  const existingRow = {
+    id: '55555555-5555-4555-8555-555555555555',
+    username: 'CustomOtakuName',
+    display_name: 'Custom Otaku',
+    avatar_url: 'https://cdn.example.com/custom.png',
+  };
+
+  (supabaseService as any).adminClient = {
+    from() {
+      return {
+        select() {
+          return {
+            eq() {
+              return {
+                async maybeSingle() {
+                  return { data: existingRow, error: null };
+                },
+              };
+            },
+          };
+        },
+        update() {
+          updateCalled = true;
+          return { eq: async () => ({ error: null }) };
+        },
+        async upsert() {
+          upsertCalled = true;
+          return { error: null };
+        },
+      };
+    },
+  };
+
+  try {
+    const res = await supabaseService.ensureProfileForVerifiedUser({
+      id: existingRow.id,
+      email: 'googlefan@gmail.com',
+      user_metadata: { full_name: 'Google Default Name', avatar_url: 'https://lh3.googleusercontent.com/default.png' },
+    } as any);
+
+    assert.equal(res.success, true);
+    assert.equal(updateCalled, false);
+    assert.equal(upsertCalled, false);
+  } finally {
+    (supabaseService as any).adminClient = origAdmin;
+  }
+});
+
+test('9. Static SQL verification: auth-email-otp-profiles-migration.sql index compatibility, search_path, and GET STACKED DIAGNOSTICS', async () => {
+  const __dirname = path.dirname(fileURLToPath(import.meta.url));
+  const sqlPath = path.resolve(__dirname, '../db/auth-email-otp-profiles-migration.sql');
+  const sql = await fs.readFile(sqlPath, 'utf8');
+
+  // SECURITY DEFINER + locked empty search_path + idempotency + trigger preservation
+  assert.match(sql, /CREATE OR REPLACE FUNCTION public\.handle_new_user\(\)/);
+  assert.match(sql, /SECURITY DEFINER[\s\S]*?SET search_path = ''/);
+  assert.match(sql, /ON CONFLICT \(id\) DO NOTHING/);
+  assert.match(sql, /DROP TRIGGER IF EXISTS on_auth_user_created ON auth\.users;/);
+  assert.match(sql, /CREATE TRIGGER on_auth_user_created\s+AFTER INSERT ON auth\.users/);
+
+  // Pre-check & existing index compatibility guard (including PostgreSQL NullTest parenthesization variants)
+  assert.match(sql, /pg_catalog\.pg_get_expr\(i\.indexprs,\s*i\.indrelid\)/);
+  assert.match(sql, /pg_catalog\.pg_get_expr\(i\.indpred,\s*i\.indrelid\)/);
+  assert.match(sql, /COALESCE\(v_indnatts,\s*0\)\s*<>\s*1/);
+  assert.match(sql, /'lower\(btrim\(username\)\)'/);
+  assert.match(sql, /'\(nullif\(btrim\(username\),''''\)\)isnotnull'/);
+  assert.match(sql, /GROUP BY pg_catalog\.lower\(pg_catalog\.btrim\(username\)\)/);
+
+  // Transactional atomicity (BEGIN ... COMMIT) + specific constraint retry via GET STACKED DIAGNOSTICS
+  assert.match(sql, /^[\s\S]*?\bBEGIN;/);
+  assert.match(sql, /\bCOMMIT;\s*$/);
+  assert.match(sql, /GET STACKED DIAGNOSTICS v_constraint_name = CONSTRAINT_NAME;/);
+  assert.match(sql, /IF v_constraint_name IS DISTINCT FROM 'uq_profiles_username_lower' THEN\s+RAISE;/);
+  assert.match(sql, /DROP CONSTRAINT IF EXISTS profiles_username_key;/);
+});
+
+test('10. Trigger state-machine simulation (mocked): OAuth concurrent retry, unrelated unique_violation re-raise, and explicit collision', () => {
+  // Behavioral model of handle_new_user() (note: NOT a live PostgreSQL instance)
+  const rows = new Map<string, { id: string; email: string; username: string }>();
+
+  class PgUniqueViolation extends Error {
+    public readonly code = '23505';
+    public readonly constraint: string;
+    constructor(constraint: string) {
+      super(`duplicate key value violates unique constraint "${constraint}"`);
+      this.constraint = constraint;
+    }
+  }
+
+  function simulateHandleNewUser(opts: {
+    id: string;
+    email: string;
+    requestedUsername?: string | null;
+    forceRaceConstraintOnAttempt?: Record<number, string>;
+  }) {
+    if (rows.has(opts.id)) return rows.get(opts.id)!;
+
+    const reqName = opts.requestedUsername?.trim() || null;
+    const prefix = opts.email.split('@')[0] || 'user';
+
+    const insertRow = (candidate: string, attempt: number) => {
+      if (opts.forceRaceConstraintOnAttempt?.[attempt]) {
+        throw new PgUniqueViolation(opts.forceRaceConstraintOnAttempt[attempt]);
+      }
+      for (const existing of rows.values()) {
+        if (existing.username.trim().toLowerCase() === candidate.trim().toLowerCase()) {
+          throw new PgUniqueViolation('uq_profiles_username_lower');
+        }
+      }
+      const created = { id: opts.id, email: opts.email, username: candidate };
+      rows.set(opts.id, created);
+      return created;
+    };
+
+    if (reqName) {
+      return insertRow(reqName, 0);
+    }
+
+    const base = prefix.trim() || 'user';
+    const baseTaken = Array.from(rows.values()).some(
+      (r) => r.username.trim().toLowerCase() === base.trim().toLowerCase()
+    );
+    let attempt = baseTaken ? 1 : 0;
+    const maxAttempts = 5;
+
+    while (true) {
+      const candidate =
+        attempt === 0
+          ? base
+          : `${base.slice(0, 23)}_${
+              attempt === 1
+                ? opts.id.replace(/-/g, '').slice(0, 6)
+                : crypto.createHash('md5').update(`${opts.id}:${attempt}`).digest('hex').slice(0, 6)
+            }`;
+      assert.ok(candidate.length <= 30 || attempt === 0);
+
+      try {
+        return insertRow(candidate, attempt);
+      } catch (err) {
+        if (!(err instanceof PgUniqueViolation)) throw err;
+        if (rows.has(opts.id)) return rows.get(opts.id)!;
+        if (err.constraint !== 'uq_profiles_username_lower') throw err;
+        if (attempt >= maxAttempts) throw err;
+        attempt += 1;
+      }
+    }
+  }
+
+  // Seed existing user
+  const u1 = simulateHandleNewUser({
+    id: 'aaaa1111-0000-4000-8000-000000000001',
+    email: 'john@gmail.com',
+  });
+  assert.equal(u1.username, 'john');
+
+  // Concurrent OAuth collision on base username (0 -> uq_profiles_username_lower -> 1) and attempt 1 collision (1 -> 2)
+  const u2 = simulateHandleNewUser({
+    id: 'bbbb2222-0000-4000-8000-000000000002',
+    email: 'john@outlook.com',
+    forceRaceConstraintOnAttempt: {
+      0: 'uq_profiles_username_lower',
+      1: 'uq_profiles_username_lower',
+    },
+  });
+  assert.match(u2.username, /^john_[0-9a-f]{6}$/);
+  assert.notEqual(u2.username, 'john_bbbb22'); // transitioned past attempt 1 to attempt 2
+
+  // Unrelated unique_violation must re-raise immediately without retrying
+  assert.throws(
+    () =>
+      simulateHandleNewUser({
+        id: 'cccc3333-0000-4000-8000-000000000003',
+        email: 'alex@gmail.com',
+        forceRaceConstraintOnAttempt: { 0: 'profiles_email_key' },
+      }),
+    (err: unknown) => err instanceof PgUniqueViolation && err.constraint === 'profiles_email_key'
+  );
+
+  // Explicit user-selected username collision must fail with uq_profiles_username_lower without renaming
+  assert.throws(
+    () =>
+      simulateHandleNewUser({
+        id: 'dddd4444-0000-4000-8000-000000000004',
+        email: 'custom@7anime.example',
+        requestedUsername: 'JOHN',
+      }),
+    (err: unknown) => err instanceof PgUniqueViolation && err.constraint === 'uq_profiles_username_lower'
+  );
+});
+
+test('extractCookie preserves equals signs and safely handles malformed percent-encoding', () => {
+  const req = {
+    headers: {
+      cookie: 'other=1; sevenanime_token=abc.def==; bad_cookie=%E0%A4%A',
+    },
+  } as unknown as Request;
+
+  assert.equal(extractCookie(req, 'sevenanime_token'), 'abc.def==');
+  assert.equal(extractCookie(req, 'bad_cookie'), '%E0%A4%A');
+  assert.equal(extractCookie(req, 'missing'), null);
+});
+
+test('updateProfile returns 409 on duplicate username violation', async () => {
+  const origUpsert = supabaseService.upsertUserProfile;
+  supabaseService.upsertUserProfile = (async () => ({
+    success: false,
+    error: 'Username is already taken.',
+  })) as typeof supabaseService.upsertUserProfile;
+
+  try {
+    const req = {
+      user: { id: 'user-1', email: 'u1@example.com' },
+      accessToken: 'user-jwt',
+      body: { username: 'ExistingUser' },
+    } as unknown as Request;
+    const mockRes = createMockRes();
+    await updateProfile(req as any, mockRes.res);
+    assert.equal(mockRes.getStatus(), 409);
+    assert.equal(mockRes.getBody().success, false);
+    assert.equal(mockRes.getBody().error, 'Username is already taken.');
+  } finally {
+    supabaseService.upsertUserProfile = origUpsert;
+  }
+});
+
+test('watchlist endpoints validate inputs and forward user accessToken for RLS', async () => {
+  const origGet = supabaseService.getWatchlist;
+  const origUpsert = supabaseService.upsertWatchlistItem;
+  let capturedGetToken: string | undefined;
+  let capturedUpsertToken: string | undefined;
+
+  supabaseService.getWatchlist = (async (_userId: string, accessToken?: string) => {
+    capturedGetToken = accessToken;
+    return [];
+  }) as typeof supabaseService.getWatchlist;
+
+  supabaseService.upsertWatchlistItem = (async (_item: any, accessToken?: string) => {
+    capturedUpsertToken = accessToken;
+    return { success: true };
+  }) as typeof supabaseService.upsertWatchlistItem;
+
+  try {
+    const getReq = {
+      user: { id: 'user-rls-1' },
+      accessToken: 'jwt-token-get',
+    } as unknown as Request;
+    const getRes = createMockRes();
+    await getWatchlist(getReq as any, getRes.res);
+    assert.equal(getRes.getStatus(), 200);
+    assert.equal(capturedGetToken, 'jwt-token-get');
+
+    const invalidStatusReq = {
+      user: { id: 'user-rls-1' },
+      accessToken: 'jwt-token-put',
+      body: { animeId: 151807, animeTitle: 'Solo Leveling', status: 'invalid_state' },
+    } as unknown as Request;
+    const badRes = createMockRes();
+    await updateWatchlist(invalidStatusReq as any, badRes.res);
+    assert.equal(badRes.getStatus(), 400);
+
+    const validReq = {
+      user: { id: 'user-rls-1' },
+      accessToken: 'jwt-token-put',
+      body: { animeId: 151807, animeTitle: 'Solo Leveling', status: 'watching' },
+    } as unknown as Request;
+    const okRes = createMockRes();
+    await updateWatchlist(validReq as any, okRes.res);
+    assert.equal(okRes.getStatus(), 200);
+    assert.equal(capturedUpsertToken, 'jwt-token-put');
+  } finally {
+    supabaseService.getWatchlist = origGet;
+    supabaseService.upsertWatchlistItem = origUpsert;
+  }
+});

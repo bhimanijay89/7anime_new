@@ -11,8 +11,15 @@ export function extractCookie(req: Request, name: string): string | null {
   const cookieHeader = req.headers?.cookie;
   if (!cookieHeader) return null;
   const cookies = cookieHeader.split(';').map(c => c.trim());
-  const match = cookies.find(c => c.startsWith(`${name}=`));
-  return match ? decodeURIComponent(match.split('=')[1].trim()) : null;
+  const prefix = `${name}=`;
+  const match = cookies.find(c => c.startsWith(prefix));
+  if (!match) return null;
+  const rawValue = match.slice(prefix.length).trim();
+  try {
+    return decodeURIComponent(rawValue);
+  } catch {
+    return rawValue;
+  }
 }
 
 export function extractBearerToken(req: Request): string | null {
@@ -26,7 +33,26 @@ export function extractBearerToken(req: Request): string | null {
 }
 
 /**
- * Strict authentication middleware: requires a valid Supabase JWT session.
+ * Confirms that the verified Supabase user holds a confirmed email identity.
+ * Verified OAuth identities (e.g. Google/Discord) carry email_confirmed_at or email_verified=true.
+ */
+export function isUserEmailVerified(user: User): boolean {
+  if (user.email_confirmed_at || (user as { confirmed_at?: string | null }).confirmed_at) {
+    return true;
+  }
+  const provider = String(user.app_metadata?.provider || '').toLowerCase();
+  if (
+    (provider === 'google' || provider === 'discord') &&
+    user.user_metadata?.email_verified === true
+  ) {
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Strict authentication middleware: requires a valid Supabase JWT session
+ * with a verified email identity.
  */
 export async function requireAuth(req: AuthenticatedRequest, res: Response, next: NextFunction) {
   const token = extractBearerToken(req);
@@ -48,20 +74,28 @@ export async function requireAuth(req: AuthenticatedRequest, res: Response, next
     });
   }
 
+  if (!isUserEmailVerified(user)) {
+    return res.status(403).json({
+      success: false,
+      error: 'EmailNotVerified',
+      message: 'Email verification is required before accessing protected resources.',
+    });
+  }
+
   req.user = user;
   req.accessToken = token;
   next();
 }
 
 /**
- * Optional authentication middleware: attaches user if token is present, but allows guests.
+ * Optional authentication middleware: attaches user if token is present and verified, else allows guests.
  */
 export async function optionalAuth(req: AuthenticatedRequest, res: Response, next: NextFunction) {
   const token = extractBearerToken(req);
 
   if (token) {
     const user = await supabaseService.verifyUserToken(token);
-    if (user) {
+    if (user && isUserEmailVerified(user)) {
       req.user = user;
       req.accessToken = token;
     }

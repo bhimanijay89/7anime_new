@@ -3,6 +3,7 @@ import '@/src/styles/profile.css';
 import { Camera, CloudUpload, Sparkles } from 'lucide-react';
 import { useApp } from '@/src/context/AppContext';
 import { apiClient } from '@/src/services/apiClient';
+import { emailAuth } from '@/src/services/emailAuth';
 import { signInWithDiscord, supabase } from '@/src/services/supabase';
 import { AvatarBadge } from '@/src/components/BrandMark';
 import { BannerEffectRenderer } from '@/src/components/profile/BannerEffectRenderer';
@@ -61,12 +62,17 @@ async function syncRemote(patch: {
   bannerEffect?: string;
   frameStyle?: string;
   bio?: string;
-}) {
+}): Promise<{ ok: boolean; error?: string }> {
   try {
     const { data } = await supabase.auth.getSession();
-    if (data.session) await apiClient.updateProfile(patch);
+    if (!data.session) return { ok: true };
+    const res = await apiClient.updateProfile(patch);
+    if (res && res.success === false) {
+      return { ok: false, error: typeof res.error === 'string' ? res.error : 'Profile update failed' };
+    }
+    return { ok: true };
   } catch {
-    /* local profile is already saved */
+    return { ok: true };
   }
 }
 
@@ -465,14 +471,18 @@ const AccountOverview: React.FC<{ user: UserProfile }> = ({ user }) => {
     [showToast, updateUserProfile, user.level, user.isVip]
   );
 
-  const saveHandle = () => {
+  const saveHandle = async () => {
     const v = handleDraft.trim().replace(/^@/, '').toLowerCase();
     if (!/^[a-z0-9_]{3,20}$/.test(v)) {
       showToast('Use 3–20 letters, numbers or underscores', 'error');
       return;
     }
+    const res = await syncRemote({ username: v });
+    if (!res.ok) {
+      showToast(res.error || 'Could not update username', 'error');
+      return;
+    }
     updateUserProfile({ handle: `@${v}` });
-    void syncRemote({ username: v });
     setEditHandle(false);
     showToast('Username updated');
   };
@@ -812,8 +822,12 @@ const PasswordCard: React.FC<{ user: UserProfile }> = ({ user }) => {
     if (!email) return;
     setBusy(true);
     try {
-      const res = await apiClient.sendPasswordReset(email);
-      if (res?.success === false) throw new Error(res.error || 'Could not send reset email');
+      const redirectTo =
+        typeof window !== 'undefined' && window.location.origin
+          ? `${window.location.origin}/`
+          : undefined;
+      const res = await emailAuth.requestPasswordReset(email, redirectTo);
+      if (!res.ok) throw new Error(res.error || 'Could not send reset email');
       showToast('Password reset email sent');
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Could not send reset email', 'error');

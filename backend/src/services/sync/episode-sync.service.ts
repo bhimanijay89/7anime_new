@@ -3,6 +3,7 @@ import type { AiringScheduleItem, EpisodeNotificationItem, EpisodeSyncStatusSumm
 import { config } from '../../config/env.js';
 import { redisCache } from '../cache/redis-cache.service.js';
 import { AniListProvider } from '../metadata/providers/anilist.provider.js';
+import { notificationDispatcher } from '../notifications/notification-dispatcher.service.js';
 import {
   episodeSyncStore,
   type IEpisodeSyncStore,
@@ -25,10 +26,15 @@ export interface CacheInvalidator {
   invalidateRecentAiring(): Promise<void>;
 }
 
+export interface EpisodeNotificationDispatcherHook {
+  onEpisodeNotificationInserted(notification: EpisodeNotificationItem): Promise<{ enqueued: number }>;
+}
+
 export interface EpisodeSyncServiceOptions {
   store?: IEpisodeSyncStore;
   scheduleFetcher?: ScheduleFetcher;
   cacheInvalidator?: CacheInvalidator;
+  notificationDispatcher?: EpisodeNotificationDispatcherHook | null;
   nowSec?: () => number;
   claimLeaseSeconds?: number;
   scheduleRefreshIntervalMs?: number;
@@ -65,6 +71,7 @@ export class EpisodeSyncService {
   private store: IEpisodeSyncStore;
   private scheduleFetcher: ScheduleFetcher;
   private cacheInvalidator: CacheInvalidator;
+  private notificationDispatcher: EpisodeNotificationDispatcherHook | null;
   private nowSec: () => number;
   private claimLeaseSeconds: number;
   private scheduleRefreshIntervalMs: number;
@@ -79,6 +86,8 @@ export class EpisodeSyncService {
     this.scheduleFetcher =
       options.scheduleFetcher ?? ((s, e, p, pp) => AniListProvider.getWeeklyAiringSchedule(s, e, p, pp));
     this.cacheInvalidator = options.cacheInvalidator ?? defaultCacheInvalidator;
+    this.notificationDispatcher =
+      options.notificationDispatcher === undefined ? notificationDispatcher : options.notificationDispatcher;
     this.nowSec = options.nowSec ?? (() => Math.floor(Date.now() / 1000));
     this.claimLeaseSeconds = options.claimLeaseSeconds ?? 90;
     this.scheduleRefreshIntervalMs = options.scheduleRefreshIntervalMs ?? 15 * 60 * 1000;
@@ -295,6 +304,19 @@ export class EpisodeSyncService {
       airingAt: job.airingAt,
       availableAt: nowIso,
     });
+
+    // 4. Trigger additional delivery channels strictly on newly inserted episode notifications.
+    // Delivery/provider failures never throw out of processClaimedJob() or stall scheduling.
+    if (notifRes.inserted && this.notificationDispatcher) {
+      try {
+        await this.notificationDispatcher.onEpisodeNotificationInserted(notifRes.notification);
+      } catch (err) {
+        console.warn(
+          '[EpisodeSyncService] Notification dispatch warning (episode sync preserved):',
+          err instanceof Error ? err.message : String(err)
+        );
+      }
+    }
 
     await this.cacheInvalidator.invalidateAnimeEpisodes(job.anilistId);
 

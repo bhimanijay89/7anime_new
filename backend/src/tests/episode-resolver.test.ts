@@ -41,19 +41,31 @@ async function main() {
   console.log('=== Starting 7Anime Global Episode Catalogue & Classification Regression Suite ===\n');
 
   // 1. Black Clover Season 2 — Released episodes only (Screenshot issue fix)
-  // Currently airing (7 episodes aired, ep 8 upcoming). Must only include released episodes (<=7), exclude ep 8+.
+  // Ongoing seasonal anime: verify strictly against live airedEpisodeCount and nextUpcomingEpisode
+  // rather than hardcoding a stale weekly episode count.
   await runTest(
     '1. Released Episodes Only (BC S2)',
     195604,
     'Black Clover Season 2',
     (res) => {
-      const allReleased = res?.episodes.every((e: any) => e.number <= 7);
-      const hasNoFutureEps = !res?.episodes.some((e: any) => e.number >= 8);
+      const airedCount = res?.airedEpisodeCount ?? 0;
+      const nextEp = res?.nextUpcomingEpisode?.episode ?? null;
+      const allReleased =
+        airedCount > 0 &&
+        res?.episodes.every((e: any) => e.number >= 1 && e.number <= airedCount);
+      const hasNoFutureEps =
+        nextEp === null || !res?.episodes.some((e: any) => e.number >= nextEp);
       const ep1 = res?.episodes[0];
       const ep2 = res?.episodes[1];
-      const pass = res && res.episodes.length === 7 && res.airedEpisodeCount === 7 && allReleased && hasNoFutureEps && res.nextUpcomingEpisode?.episode === 8;
+      const pass =
+        Boolean(res) &&
+        airedCount >= 7 &&
+        res!.episodes.length === airedCount &&
+        allReleased &&
+        hasNoFutureEps &&
+        (nextEp === null || nextEp === airedCount + 1);
       return {
-        pass: Boolean(pass),
+        pass,
         details: `Records: ${res?.episodes.length}, Aired Count: ${res?.airedEpisodeCount}, Next Ep: ${res?.nextUpcomingEpisode?.episode}, Ep 1: "${ep1?.title}" (${ep1?.classification}), Ep 2: "${ep2?.title}" (${ep2?.classification})`,
       };
     }

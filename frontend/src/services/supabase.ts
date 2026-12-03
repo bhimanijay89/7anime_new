@@ -1,13 +1,18 @@
 import { createClient, SupabaseClient, Session, User } from '@supabase/supabase-js';
 
+const metaEnv =
+  (typeof import.meta !== 'undefined' &&
+    (import.meta as { env?: Record<string, string | undefined> }).env) ||
+  {};
+
 const SUPABASE_URL = (
-  import.meta.env.VITE_SUPABASE_URL ||
+  metaEnv.VITE_SUPABASE_URL ||
   'https://rlimmcvdayfekbjstyod.supabase.co'
 ).trim();
 
 const SUPABASE_PUBLISHABLE_KEY = (
-  import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY ||
-  import.meta.env.VITE_SUPABASE_ANON_KEY ||
+  metaEnv.VITE_SUPABASE_PUBLISHABLE_KEY ||
+  metaEnv.VITE_SUPABASE_ANON_KEY ||
   'sb_publishable_CRDGWovx6YFYpCJ3CUwyFg_RvFLX0rY'
 ).trim();
 

@@ -6,7 +6,9 @@ import { supabaseService } from './services/supabase/supabase.service.js';
 import { healthRouter } from './routes/health.route.js';
 import { animeRouter } from './routes/anime.route.js';
 import { authRouter } from './routes/auth.route.js';
+import { notificationRouter } from './routes/notification.route.js';
 import { episodeSyncService } from './services/sync/episode-sync.service.js';
+import { notificationDispatcher } from './services/notifications/notification-dispatcher.service.js';
 
 const app = express();
 
@@ -106,6 +108,7 @@ app.use('/health', healthRouter);
 app.use('/api', healthRouter);
 app.use('/api/anime', animeRouter);
 app.use('/api/auth', authRouter);
+app.use('/api/notifications', notificationRouter);
 
 // Root informative gateway descriptor
 app.get('/', (_req, res) => {
@@ -140,6 +143,7 @@ const server = app.listen(PORT, HOST, () => {
   console.log(`[7Anime Backend] Environment: ${status.nodeEnv} (loaded: ${loadedEnvPath})`);
   console.log(`[7Anime Backend] Integrations summary:`, {
     supabase: supabaseService.isReady(),
+    supabaseAdmin: status.integrations.supabase.hasServiceRoleKey,
     upstashRedis: status.integrations.upstashRedis.configured,
     smtp: status.integrations.smtp.configured,
     googleLogin: status.integrations.googleLogin.configured,
@@ -147,6 +151,7 @@ const server = app.listen(PORT, HOST, () => {
     tmdb: status.integrations.tmdb.hasReadAccessToken || status.integrations.tmdb.hasApiKey,
     anilist: status.integrations.anilist.configured,
     mal: status.integrations.mal.configured,
+    webPush: status.integrations.webPush.configured,
   });
 
   if (validation.warnings.length > 0) {
@@ -155,12 +160,15 @@ const server = app.listen(PORT, HOST, () => {
 
   // Start durable schedule-driven episode synchronization engine (no-op in test env)
   episodeSyncService.startScheduler();
+  // Start background notification recovery & delivery worker (no-op in test env)
+  notificationDispatcher.start();
 });
 
 // Graceful shutdown handling for Render zero-downtime deploys
 const gracefulShutdown = (signal: string) => {
   console.log(`[7Anime Backend] Received ${signal}. Starting graceful shutdown...`);
   episodeSyncService.stopScheduler();
+  notificationDispatcher.stop();
   server.close(() => {
     console.log('[7Anime Backend] HTTP server closed cleanly. Exiting process.');
     process.exit(0);

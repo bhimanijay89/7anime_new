@@ -44,7 +44,31 @@ export interface WatchHistoryItem {
   updatedAt?: string;
 }
 
-class SupabaseService {
+export function parseJwtClaims(token: string): Record<string, unknown> | null {
+  if (!token || typeof token !== 'string') return null;
+  const parts = token.split('.');
+  if (parts.length !== 3 || !parts[1]) return null;
+  try {
+    const base64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
+    const padded = base64.padEnd(base64.length + ((4 - (base64.length % 4)) % 4), '=');
+    const parsed = JSON.parse(Buffer.from(padded, 'base64').toString('utf8'));
+    return parsed && typeof parsed === 'object' ? (parsed as Record<string, unknown>) : null;
+  } catch {
+    return null;
+  }
+}
+
+export function getJwtExpirationMs(token: string): number | null {
+  const payload = parseJwtClaims(token);
+  if (!payload) return null;
+  return typeof payload.exp === 'number' && Number.isFinite(payload.exp) ? payload.exp * 1000 : null;
+}
+
+export function escapeIlikePattern(raw: string): string {
+  return raw.replace(/[\\%_]/g, '\\$&');
+}
+
+export class SupabaseService {
   private client: SupabaseClient | null = null;
   private adminClient: SupabaseClient | null = null;
   private tokenVerifyCache = new MemoryCacheService(60 * 1000, 500);
@@ -214,12 +238,18 @@ class SupabaseService {
 
   /**
    * Verifies an incoming session token / JWT via Supabase GoTrue Auth,
-   * using a short 60s hashed in-memory cache to avoid redundant round-trips on burst requests.
+   * using a short 60s hashed in-memory cache (bounded by JWT exp) to avoid redundant round-trips.
    */
   public async verifyUserToken(token: string): Promise<User | null> {
     if (!this.client || !token) return null;
 
     const tokenHash = crypto.createHash('sha256').update(token).digest('hex');
+    const expMs = getJwtExpirationMs(token);
+    if (expMs !== null && expMs <= Date.now()) {
+      this.tokenVerifyCache.delete(tokenHash);
+      return null;
+    }
+
     const cached = this.tokenVerifyCache.get<User>(tokenHash);
     if (cached) {
       return cached;
@@ -228,9 +258,14 @@ class SupabaseService {
     try {
       const { data, error } = await this.client.auth.getUser(token);
       if (error || !data.user) {
+        this.tokenVerifyCache.delete(tokenHash);
         return null;
       }
-      this.tokenVerifyCache.set(tokenHash, data.user, 60 * 1000);
+      const remainingMs = expMs !== null ? expMs - Date.now() : 60 * 1000;
+      const cacheTtlMs = Math.min(60 * 1000, remainingMs);
+      if (cacheTtlMs > 0) {
+        this.tokenVerifyCache.set(tokenHash, data.user, cacheTtlMs);
+      }
       return data.user;
     } catch {
       return null;
@@ -238,10 +273,113 @@ class SupabaseService {
   }
 
   /**
+   * Evicts a logged-out or revoked token from the verification cache immediately.
+   */
+  public invalidateUserToken(token: string | null | undefined): void {
+    if (!token) return;
+    const tokenHash = crypto.createHash('sha256').update(token).digest('hex');
+    this.tokenVerifyCache.delete(tokenHash);
+  }
+
+  /**
+   * Ensures a verified user has a `public.profiles` row without overwriting existing profile fields
+   * or triggering duplicate inserts/username constraint crashes.
+   */
+  public async ensureProfileForVerifiedUser(
+    user: User,
+    accessToken?: string
+  ): Promise<{ success: boolean; error?: string }> {
+    const db = this.getUserScopedClient(accessToken);
+    if (!db) {
+      return { success: false, error: 'Supabase client not initialized' };
+    }
+
+    const derivedUsername =
+      (user.user_metadata?.username as string) ||
+      (user.user_metadata?.full_name as string) ||
+      (user.user_metadata?.name as string) ||
+      (user.email ? user.email.split('@')[0] : 'User');
+
+    const derivedDisplayName =
+      (user.user_metadata?.displayName as string) ||
+      (user.user_metadata?.full_name as string) ||
+      (user.user_metadata?.name as string) ||
+      derivedUsername;
+
+    const avatarUrl =
+      (user.user_metadata?.avatar_url as string) ||
+      (user.user_metadata?.picture as string) ||
+      null;
+
+    try {
+      const { data: existing, error: selErr } = await db
+        .from('profiles')
+        .select('id, username, display_name, avatar_url')
+        .eq('id', user.id)
+        .maybeSingle();
+
+      if (!selErr && existing) {
+        // Existing profile found: preserve user customizations; only fill missing metadata gaps
+        const backfill: Record<string, unknown> = {};
+        if (!existing.username && derivedUsername) backfill.username = derivedUsername;
+        if (!existing.display_name && derivedDisplayName) backfill.display_name = derivedDisplayName;
+        if (!existing.avatar_url && avatarUrl) backfill.avatar_url = avatarUrl;
+
+        if (Object.keys(backfill).length > 0) {
+          backfill.updated_at = new Date().toISOString();
+          await db.from('profiles').update(backfill).eq('id', user.id);
+        }
+        return { success: true };
+      }
+
+      if (selErr) {
+        return { success: false, error: selErr.message };
+      }
+
+      const nowIso = new Date().toISOString();
+      const baseInsert = {
+        id: user.id,
+        email: user.email || '',
+        username: derivedUsername,
+        display_name: derivedDisplayName,
+        avatar_url: avatarUrl,
+        updated_at: nowIso,
+      };
+
+      const { error: insErr } = await db
+        .from('profiles')
+        .upsert(baseInsert, { onConflict: 'id', ignoreDuplicates: true });
+
+      if (!insErr) {
+        return { success: true };
+      }
+
+      // If chosen username collided on UNIQUE constraint during race, recover safely with ID suffix
+      if (insErr.code === '23505') {
+        const recoveredInsert = {
+          ...baseInsert,
+          username: `${derivedUsername.slice(0, 18)}_${user.id.slice(0, 6)}`,
+        };
+        const retryRes = await db
+          .from('profiles')
+          .upsert(recoveredInsert, { onConflict: 'id', ignoreDuplicates: true });
+        if (!retryRes.error) {
+          return { success: true };
+        }
+        return { success: false, error: retryRes.error.message };
+      }
+
+      return { success: false, error: insErr.message };
+    } catch (err: unknown) {
+      return { success: false, error: err instanceof Error ? err.message : String(err) };
+    }
+  }
+
+  /**
    * Retrieves user profile from the database, with graceful fallback
    * to Auth user metadata if the custom profiles table has not yet been migrated.
    */
-  public async getUserProfile(user: User): Promise<UserProfile> {
+  public async getUserProfile(user: User, accessToken?: string): Promise<UserProfile> {
     const derivedUsername =
       (user.user_metadata?.username as string) ||
       (user.user_metadata?.full_name as string) ||
@@ -268,10 +406,11 @@ class SupabaseService {
       createdAt: user.created_at,
     };
 
-    if (!this.client) return fallbackProfile;
+    const db = this.getUserScopedClient(accessToken);
+    if (!db) return fallbackProfile;
 
     try {
-      const { data, error } = await this.client
+      const { data, error } = await db
         .from('profiles')
         .select('*')
         .eq('id', user.id)
@@ -279,18 +418,7 @@ class SupabaseService {
 
       if (error || !data) {
         if (!data && !error) {
-          // Lazily persist fallback profile into profiles table to prevent duplicates
-          this.upsertUserProfile({
-            id: user.id,
-            email: fallbackProfile.email,
-            username: fallbackProfile.username,
-            displayName: fallbackProfile.displayName,
-            avatarUrl: fallbackProfile.avatarUrl,
-            avatarDecoration: fallbackProfile.avatarDecoration,
-            bannerEffect: fallbackProfile.bannerEffect,
-            bannerUrl: fallbackProfile.bannerUrl,
-            frameStyle: fallbackProfile.frameStyle,
-          }).catch(() => {});
+          await this.ensureProfileForVerifiedUser(user, accessToken).catch(() => {});
         }
         return fallbackProfile;
       }
@@ -317,8 +445,12 @@ class SupabaseService {
   /**
    * Saves or updates a user profile in Supabase PostgreSQL (RLS protected).
    */
-  public async upsertUserProfile(profile: Partial<UserProfile> & { id: string }): Promise<{ success: boolean; error?: string }> {
-    if (!this.client) {
+  public async upsertUserProfile(
+    profile: Partial<UserProfile> & { id: string },
+    accessToken?: string
+  ): Promise<{ success: boolean; error?: string }> {
+    const db = this.getUserScopedClient(accessToken);
+    if (!db) {
       return { success: false, error: 'Supabase client not initialized' };
     }
 
@@ -337,7 +469,7 @@ class SupabaseService {
     if (profile.frameStyle !== undefined) payload.frame_style = profile.frameStyle;
 
     try {
-      const { error } = await this.client.from('profiles').upsert(payload);
+      const { error } = await db.from('profiles').upsert(payload);
 
       if (error) {
         // If the table schema has not yet had custom cosmetics columns migrated,
@@ -359,11 +491,17 @@ class SupabaseService {
             bio: profile.bio,
             updated_at: payload.updated_at,
           };
-          const retryRes = await this.client.from('profiles').upsert(corePayload);
+          const retryRes = await db.from('profiles').upsert(corePayload);
           if (retryRes.error) {
+            if (retryRes.error.code === '23505') {
+              return { success: false, error: 'Username is already taken.' };
+            }
             return { success: false, error: retryRes.error.message };
           }
           return { success: true };
+        }
+        if (error.code === '23505') {
+          return { success: false, error: 'Username is already taken.' };
         }
         return { success: false, error: error.message };
       }
@@ -374,13 +512,48 @@ class SupabaseService {
   }
 
   /**
-   * Retrieves user watchlist items.
+   * Checks whether a username is available (case-insensitive) in `public.profiles`
+   * without returning any user IDs or email addresses.
    */
-  public async getWatchlist(userId: string): Promise<WatchlistItem[]> {
-    if (!this.client) return [];
+  public async checkUsernameAvailable(
+    rawUsername: string
+  ): Promise<{ available: boolean; checkSkipped?: boolean }> {
+    const username = rawUsername.trim();
+    const db = this.adminClient || this.client;
+    if (!db) {
+      return { available: true, checkSkipped: true };
+    }
 
     try {
-      const { data, error } = await this.client
+      const escaped = username.replace(/[\\%_]/g, '\\$&');
+      const { data, error } = await db
+        .from('profiles')
+        .select('id')
+        .ilike('username', escaped)
+        .limit(1);
+
+      if (error) {
+        if (error.code === '42P01' || error.code === 'PGRST205') {
+          return { available: true, checkSkipped: true };
+        }
+        return { available: true, checkSkipped: true };
+      }
+
+      return { available: !data || data.length === 0 };
+    } catch {
+      return { available: true, checkSkipped: true };
+    }
+  }
+
+  /**
+   * Retrieves user watchlist items (RLS-scoped via user access token).
+   */
+  public async getWatchlist(userId: string, accessToken?: string): Promise<WatchlistItem[]> {
+    const db = this.getUserScopedClient(accessToken);
+    if (!db) return [];
+
+    try {
+      const { data, error } = await db
         .from('watchlist')
         .select('*')
         .eq('user_id', userId)
@@ -406,13 +579,17 @@ class SupabaseService {
   }
 
   /**
-   * Adds or updates an anime entry in the user's watchlist.
+   * Adds or updates an anime entry in the user's watchlist (RLS-scoped via user access token).
    */
-  public async upsertWatchlistItem(item: WatchlistItem): Promise<{ success: boolean; error?: string }> {
-    if (!this.client) return { success: false, error: 'Supabase client not initialized' };
+  public async upsertWatchlistItem(
+    item: WatchlistItem,
+    accessToken?: string
+  ): Promise<{ success: boolean; error?: string }> {
+    const db = this.getUserScopedClient(accessToken);
+    if (!db) return { success: false, error: 'Supabase client not initialized' };
 
     try {
-      const { error } = await this.client.from('watchlist').upsert({
+      const { error } = await db.from('watchlist').upsert({
         user_id: item.userId,
         anime_id: item.animeId,
         anime_title: item.animeTitle,

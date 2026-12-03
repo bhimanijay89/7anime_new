@@ -183,7 +183,12 @@ test('Anime community & likes HTTP routes enforce auth, validate IDs, prevent du
 
   supabaseService.verifyUserToken = async (token: string) => {
     if (token === 'valid-jwt-alice') {
-      return { id: 'alice-uuid', email: 'alice@example.com' } as User;
+      return {
+        id: 'alice-uuid',
+        email: 'alice@example.com',
+        email_confirmed_at: '2026-01-01T00:00:00Z',
+        app_metadata: { provider: 'email' },
+      } as User;
     }
     return null;
   };

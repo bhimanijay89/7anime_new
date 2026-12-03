@@ -20,6 +20,7 @@ import { ACCENT_SWATCHES, THEME_OPTIONS } from '@/src/utils/themeUtils';
 import { ProfileStyleModal } from '@/src/components/profile/ProfileStyleModal';
 import { AmbientSettingsControls } from '@/src/components/AmbientSettingsControls';
 import { SubtitleSettingsControls } from '@/src/components/SubtitleSettingsControls';
+import { PushNotificationSettingsCard } from '@/src/components/settings/PushNotificationSettingsCard';
 import { apiClient } from '@/src/services/apiClient';
 import { discordPresenceService, type PresenceState } from '@/src/services/discordPresenceService';
 import { cacheManager, imageTracker, type CacheMetrics } from '@/src/services/cache';
@@ -579,6 +580,9 @@ export const SettingsPage: React.FC = () => {
                 <Bell size={18} />
                 <h2 style={{ margin: 0, fontSize: 18, fontWeight: 700 }}>{t('settings.notifications')} &amp; Privacy</h2>
               </div>
+
+              <PushNotificationSettingsCard />
+
               <div className="settings-card settings-card--stack" style={{ gap: 10 }}>
                 <label className="settings-toggle-row">
                   <span>Anonymous audience analytics</span>

@@ -4,7 +4,12 @@ import { config } from '../config/env.js';
 import { episodeSyncStore } from '../services/sync/episode-sync.store.js';
 import { supabaseService } from '../services/supabase/supabase.service.js';
 import { mailerService } from '../services/mail/mailer.service.js';
-import { AuthenticatedRequest, extractBearerToken, extractCookie } from '../middleware/auth.middleware.js';
+import {
+  AuthenticatedRequest,
+  extractBearerToken,
+  extractCookie,
+  isUserEmailVerified,
+} from '../middleware/auth.middleware.js';
 import {
   authStore,
   type OAuthStateRecord,
@@ -60,9 +65,34 @@ export async function getAuthStatus(req: Request, res: Response) {
   });
 }
 
-/**
- * Returns safe public client authentication configuration for the frontend UI.
- */
+function decodeIdTokenClaims(jwt: string): { email_verified?: unknown } | null {
+  const parts = typeof jwt === 'string' ? jwt.split('.') : [];
+  if (parts.length !== 3 || !parts[1]) return null;
+  try {
+    const base64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
+    const padded = base64.padEnd(base64.length + ((4 - (base64.length % 4)) % 4), '=');
+    return JSON.parse(Buffer.from(padded, 'base64').toString('utf8')) as { email_verified?: unknown };
+  } catch {
+    return null;
+  }
+}
+
+export async function checkUsernameAvailability(req: Request, res: Response) {
+  const raw = typeof req.query.username === 'string' ? req.query.username.trim() : '';
+  if (!raw || raw.length < 3 || raw.length > 30 || !/^[a-zA-Z0-9_]+$/.test(raw)) {
+    return res.status(400).json({
+      success: false,
+      error: 'Username must be 3-30 characters and contain only letters, numbers, and underscores.',
+    });
+  }
+
+  const result = await supabaseService.checkUsernameAvailable(raw);
+  return res.json({
+    success: true,
+    available: result.available,
+    ...(result.checkSkipped ? { checkSkipped: true } : {}),
+  });
+}
 export function getClientAuthConfig(req: Request, res: Response) {
   return res.json({
     success: true,
@@ -386,6 +416,15 @@ export async function handleGoogleOAuthCallback(req: Request, res: Response) {
       return res.redirect(`${targetOrigin}/?auth_error=${encodeURIComponent(errMsg)}`);
     }
 
+    const googleClaims = decodeIdTokenClaims(tokenData.id_token);
+    if (googleClaims?.email_verified !== true) {
+      const errMsg = 'Your Google account email address must be verified before signing in.';
+      if (req.headers.accept?.includes('application/json')) {
+        return res.status(401).json({ success: false, error: errMsg });
+      }
+      return res.redirect(`${targetOrigin}/?auth_error=${encodeURIComponent(errMsg)}`);
+    }
+
     // 5. Authenticate with Supabase Auth using native signInWithIdToken
     if (!supabaseService.isReady()) {
       const errMsg = 'Supabase client is not initialized on backend.';
@@ -413,24 +452,26 @@ export async function handleGoogleOAuthCallback(req: Request, res: Response) {
       return res.redirect(`${targetOrigin}/?auth_error=${encodeURIComponent(errMsg)}`);
     }
 
+    if (!isUserEmailVerified(supaAuthData.user)) {
+      const errMsg = 'Your Google email identity is not verified.';
+      if (req.headers.accept?.includes('application/json')) {
+        return res.status(401).json({ success: false, error: errMsg });
+      }
+      return res.redirect(`${targetOrigin}/?auth_error=${encodeURIComponent(errMsg)}`);
+    }
+
     const supaSession = supaAuthData.session;
     const supaUser = supaAuthData.user;
 
-    // 6. Sync user profile into Supabase PostgreSQL using genuine Supabase UUID
+    // 6. Ensure profile exists for verified Google identity without overwriting existing customizations
+    await supabaseService.ensureProfileForVerifiedUser(supaUser, supaSession.access_token).catch((err) => {
+      console.warn('[GoogleOAuth] Non-blocking profile ensure warning:', err);
+    });
+
     const derivedUsername =
       (supaUser.user_metadata?.full_name as string) ||
       (supaUser.user_metadata?.name as string) ||
       (supaUser.email ? supaUser.email.split('@')[0] : 'GoogleUser');
-
-    await supabaseService.upsertUserProfile({
-      id: supaUser.id, // Genuine Supabase User UUID
-      email: supaUser.email,
-      username: derivedUsername,
-      displayName: (supaUser.user_metadata?.full_name as string) || derivedUsername,
-      avatarUrl: (supaUser.user_metadata?.avatar_url as string) || (supaUser.user_metadata?.picture as string),
-    }).catch((err) => {
-      console.warn('[GoogleOAuth] Non-blocking profile upsert warning:', err);
-    });
 
     // 7. Store single-use authorization ticket in Redis (60-second TTL)
     const authTicket = crypto.randomBytes(32).toString('hex');
@@ -597,10 +638,13 @@ export async function logout(req: Request, res: Response) {
   res.clearCookie('sb-access-token', cookieOptions);
   res.clearCookie('oauth_state', { path: '/api/auth' });
 
-  if (token && supabaseService.isReady()) {
-    try {
-      await supabaseService.getClient()!.auth.signOut();
-    } catch {}
+  if (token) {
+    supabaseService.invalidateUserToken(token);
+    if (supabaseService.isReady()) {
+      try {
+        await supabaseService.getClient()!.auth.signOut();
+      } catch {}
+    }
   }
 
   return res.json({
@@ -617,7 +661,7 @@ export async function getMe(req: AuthenticatedRequest, res: Response) {
     return res.status(401).json({ success: false, error: 'Unauthorized' });
   }
 
-  const profile = await supabaseService.getUserProfile(req.user);
+  const profile = await supabaseService.getUserProfile(req.user, req.accessToken);
   return res.json({
     success: true,
     data: {
@@ -625,6 +669,7 @@ export async function getMe(req: AuthenticatedRequest, res: Response) {
         id: req.user.id,
         email: req.user.email,
         createdAt: req.user.created_at,
+        email_confirmed_at: req.user.email_confirmed_at ?? null,
         app_metadata: req.user.app_metadata,
         user_metadata: req.user.user_metadata,
       },
@@ -816,21 +861,25 @@ export async function updateProfile(req: AuthenticatedRequest, res: Response) {
     }
   }
 
-  const result = await supabaseService.upsertUserProfile({
-    id: req.user.id,
-    email: req.user.email,
-    username,
-    displayName,
-    avatarUrl,
-    bio,
-    avatarDecoration: normalizedAvatarDeco || undefined,
-    bannerEffect: normalizedBannerEffect || undefined,
-    bannerUrl: effectiveBannerUrl || undefined,
-    frameStyle: frameStyle || undefined,
-  });
+  const result = await supabaseService.upsertUserProfile(
+    {
+      id: req.user.id,
+      email: req.user.email,
+      username,
+      displayName,
+      avatarUrl,
+      bio,
+      avatarDecoration: normalizedAvatarDeco || undefined,
+      bannerEffect: normalizedBannerEffect || undefined,
+      bannerUrl: effectiveBannerUrl || undefined,
+      frameStyle: frameStyle || undefined,
+    },
+    req.accessToken
+  );
 
   if (!result.success) {
-    return res.status(500).json({ success: false, error: result.error });
+    const statusCode = result.error === 'Username is already taken.' ? 409 : 500;
+    return res.status(statusCode).json({ success: false, error: result.error });
   }
 
   return res.json({ success: true, message: 'Profile updated successfully' });
@@ -844,9 +893,17 @@ export async function getWatchlist(req: AuthenticatedRequest, res: Response) {
     return res.status(401).json({ success: false, error: 'Unauthorized' });
   }
 
-  const watchlist = await supabaseService.getWatchlist(req.user.id);
+  const watchlist = await supabaseService.getWatchlist(req.user.id, req.accessToken);
   return res.json({ success: true, data: watchlist });
 }
+
+const VALID_WATCHLIST_STATUSES = new Set([
+  'watching',
+  'completed',
+  'plan_to_watch',
+  'dropped',
+  'on_hold',
+]);
 
 /**
  * Adds or updates an item in user watchlist.
@@ -857,18 +914,26 @@ export async function updateWatchlist(req: AuthenticatedRequest, res: Response) 
   }
 
   const { animeId, animeTitle, posterUrl, format, status } = req.body;
-  if (!animeId || !animeTitle || !status) {
-    return res.status(400).json({ success: false, error: 'animeId, animeTitle and status are required' });
+  const parsedAnimeId = Number(animeId);
+  if (!Number.isSafeInteger(parsedAnimeId) || parsedAnimeId <= 0 || !animeTitle || typeof status !== 'string') {
+    return res.status(400).json({ success: false, error: 'Valid animeId, animeTitle and status are required' });
   }
 
-  const result = await supabaseService.upsertWatchlistItem({
-    userId: req.user.id,
-    animeId: Number(animeId),
-    animeTitle: String(animeTitle),
-    posterUrl: posterUrl ? String(posterUrl) : undefined,
-    format: format ? String(format) : undefined,
-    status,
-  });
+  if (!VALID_WATCHLIST_STATUSES.has(status)) {
+    return res.status(400).json({ success: false, error: 'Invalid watchlist status' });
+  }
+
+  const result = await supabaseService.upsertWatchlistItem(
+    {
+      userId: req.user.id,
+      animeId: parsedAnimeId,
+      animeTitle: String(animeTitle),
+      posterUrl: posterUrl ? String(posterUrl) : undefined,
+      format: format ? String(format) : undefined,
+      status: status as 'watching' | 'completed' | 'plan_to_watch' | 'dropped' | 'on_hold',
+    },
+    req.accessToken
+  );
 
   if (!result.success) {
     return res.status(500).json({ success: false, error: result.error });
@@ -878,25 +943,33 @@ export async function updateWatchlist(req: AuthenticatedRequest, res: Response) 
 }
 
 /**
- * Sends a password reset email using the verified SMTP service.
+ * Initiates a password reset via Supabase Auth without exposing email existence
+ * or trusting caller-supplied reset links/codes.
  */
 export async function sendPasswordReset(req: Request, res: Response) {
-  const { email, resetCodeOrUrl } = req.body;
+  const rawEmail = req.body?.email;
+  const cleanEmail = typeof rawEmail === 'string' ? rawEmail.trim() : '';
 
-  if (!email || typeof email !== 'string') {
+  if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
     return res.status(400).json({ success: false, error: 'Valid email address is required' });
   }
 
-  const targetCode = resetCodeOrUrl || Math.floor(100000 + Math.random() * 900000).toString();
-  const result = await mailerService.sendPasswordResetEmail(email, targetCode);
+  if (!supabaseService.isReady()) {
+    return res.status(503).json({ success: false, error: 'Authentication service is unavailable.' });
+  }
 
-  if (!result.success) {
-    return res.status(500).json({ success: false, error: result.error });
+  try {
+    const redirectOrigin = config.corsOrigins[0] || 'https://7anime-new.vercel.app';
+    await supabaseService.getClient()!.auth.resetPasswordForEmail(cleanEmail, {
+      redirectTo: `${redirectOrigin}/`,
+    });
+  } catch {
+    // Do not leak internal errors or account existence on public password reset requests
   }
 
   return res.json({
     success: true,
-    message: `Password reset email dispatched to ${email}`,
+    message: 'If an account is associated with that email address, password reset instructions have been sent.',
   });
 }
 

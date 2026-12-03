@@ -4,16 +4,17 @@ import {
   resolvePlayerEmbed,
   parseEmbedProgressMessage,
   normalizePlayerServer,
-  ANIMETVPLUS_STRICT_SANDBOX,
-  NXSHA_STANDARD_SANDBOX,
+  ORDERED_SERVER_IDS,
+  SERVER_DESCRIPTORS,
 } from './index.ts';
+import { resolveNxshaHindiEmbed } from './adapters/nxshaAdapter.ts';
 import {
-  clearAniVaultStreamCache,
+  resetAniVaultApiCache,
   FRIENDLY_STREAM_UNAVAILABLE_MESSAGE,
   resolveAniVaultStream,
 } from './anivaultApi.ts';
 
-test('AnimeTVPlus Server 1 resolves AniList embed URL with strict sandbox and no auto-next/auto-skip', () => {
+test('AnimeTVPlus Server 1 resolves AniList embed URL via active ZokoAnime descriptor without auto-next/auto-skip', () => {
   const res = resolvePlayerEmbed({
     server: 'server1',
     anilistId: 151807,
@@ -23,16 +24,14 @@ test('AnimeTVPlus Server 1 resolves AniList embed URL with strict sandbox and no
   });
 
   assert.equal(res.ok, true);
-  assert.equal(res.provider, 'animetvplus');
+  assert.equal(res.provider, 'anivault-api');
+  assert.equal(res.serverLabel, SERVER_DESCRIPTORS.server1.label);
   assert.equal(
     res.embedUrl,
     'https://embed.animetvplus.site/home/embed/anilist/151807/3'
   );
-  assert.equal(res.sandboxMode, 'strict');
-  assert.equal(res.sandboxAttribute, ANIMETVPLUS_STRICT_SANDBOX);
-  assert.equal(res.sandboxAttribute?.includes('allow-same-origin'), false);
-  assert.equal(res.sandboxAttribute?.includes('allow-popups'), false);
-  assert.equal(res.sandboxAttribute?.includes('allow-top-navigation'), false);
+  assert.equal(res.sandboxMode, 'none');
+  assert.equal(res.sandboxAttribute, undefined);
   assert.equal(res.capabilities.autoNext, false);
   assert.equal(res.capabilities.autoSkip, false);
   assert.equal(res.capabilities.theaterMode, true);
@@ -53,8 +52,8 @@ test('AnimeTVPlus never substitutes MAL ID into AniList endpoint when AniList ID
   assert.equal(res.errorCode, 'missing_anilist_id');
 });
 
-test('NXsha Hindi resolves dynamic TMDB TV URL with season, episode, ?lang=hi, and standard popup-blocking sandbox', () => {
-  const s1e1 = resolvePlayerEmbed({
+test('NXsha Hindi adapter resolves dynamic TMDB TV URL with season, episode, ?lang=hi', () => {
+  const s1e1 = resolveNxshaHindiEmbed({
     server: 'hindi',
     anilistId: 151807,
     tmdbId: 105009,
@@ -64,17 +63,14 @@ test('NXsha Hindi resolves dynamic TMDB TV URL with season, episode, ?lang=hi, a
   });
   assert.equal(s1e1.ok, true);
   assert.equal(s1e1.embedUrl, 'https://nxsha.space/embed/tv/105009/1/1?lang=hi');
-  assert.equal(s1e1.sandboxMode, 'standard');
-  assert.equal(s1e1.sandboxAttribute, NXSHA_STANDARD_SANDBOX);
-  assert.equal(s1e1.sandboxAttribute?.includes('allow-popups'), false);
-  assert.equal(s1e1.sandboxAttribute?.includes('allow-popups-to-escape-sandbox'), false);
-  assert.equal(s1e1.sandboxAttribute?.includes('allow-top-navigation'), false);
+  assert.equal(s1e1.sandboxMode, 'none');
+  assert.equal(s1e1.sandboxAttribute, undefined);
   assert.equal(s1e1.capabilities.autoplay, true);
   assert.equal(s1e1.capabilities.autoNext, false);
   assert.equal(s1e1.capabilities.autoSkip, false);
 
   // Season 2 Episode 8 (with tmdbEpisodeNumber override for continuous TMDB seasons)
-  const s2e8 = resolvePlayerEmbed({
+  const s2e8 = resolveNxshaHindiEmbed({
     server: 'hindi',
     anilistId: 145064,
     tmdbId: 95479,
@@ -87,8 +83,8 @@ test('NXsha Hindi resolves dynamic TMDB TV URL with season, episode, ?lang=hi, a
   assert.equal(s2e8.embedUrl, 'https://nxsha.space/embed/tv/95479/2/8?lang=hi');
 });
 
-test('NXsha Hindi validates TMDB ID and rejects movies or missing TMDB mappings', () => {
-  const missingTmdb = resolvePlayerEmbed({
+test('NXsha Hindi adapter validates TMDB ID and rejects movies or missing TMDB mappings', () => {
+  const missingTmdb = resolveNxshaHindiEmbed({
     server: 'hindi',
     anilistId: 163329,
     malId: 54918,
@@ -101,7 +97,7 @@ test('NXsha Hindi validates TMDB ID and rejects movies or missing TMDB mappings'
   assert.equal(missingTmdb.embedUrl, null);
   assert.equal(missingTmdb.errorCode, 'missing_tmdb_id');
 
-  const movieTmdb = resolvePlayerEmbed({
+  const movieTmdb = resolveNxshaHindiEmbed({
     server: 'hindi',
     anilistId: 21519,
     tmdbId: 372058,
@@ -114,22 +110,7 @@ test('NXsha Hindi validates TMDB ID and rejects movies or missing TMDB mappings'
   assert.equal(movieTmdb.errorCode, 'unsupported_media_type');
 });
 
-test('MegaPlay preserves AniList (beta) and MAL (default) variants with sub/dub and legacy non-sandboxed mode', () => {
-  const betaSub = resolvePlayerEmbed({
-    server: 'beta',
-    anilistId: 21,
-    malId: 21,
-    episodeNumber: 10,
-    audioMode: 'sub',
-  });
-  assert.equal(betaSub.ok, true);
-  assert.equal(betaSub.provider, 'megaplay');
-  assert.equal(betaSub.embedUrl, 'https://megaplay.buzz/stream/ani/21/10/sub');
-  assert.equal(betaSub.sandboxMode, 'none');
-  assert.equal(betaSub.sandboxAttribute, undefined);
-  assert.equal(betaSub.capabilities.autoNext, true);
-  assert.equal(betaSub.capabilities.autoSkip, true);
-
+test('MegaPlay MAL default server resolves dub/sub without sandbox and legacy aliases normalize cleanly', () => {
   const backupDub = resolvePlayerEmbed({
     server: 'default',
     anilistId: 151807,
@@ -138,16 +119,23 @@ test('MegaPlay preserves AniList (beta) and MAL (default) variants with sub/dub 
     audioMode: 'dub',
   });
   assert.equal(backupDub.ok, true);
+  assert.equal(backupDub.provider, 'anivault-api');
   assert.equal(backupDub.embedUrl, 'https://megaplay.buzz/stream/mal/52299/4/dub');
+  assert.equal(backupDub.sandboxMode, 'none');
   assert.equal(backupDub.sandboxAttribute, undefined);
+  assert.equal(backupDub.capabilities.autoNext, false);
+  assert.equal(backupDub.capabilities.autoSkip, false);
+
+  // Disabled/legacy server IDs normalize safely to 'default'
+  assert.deepEqual(ORDERED_SERVER_IDS, ['default', 'server1']);
+  assert.equal(normalizePlayerServer('hindi'), 'default');
+  assert.equal(normalizePlayerServer('beta'), 'default');
+  assert.equal(normalizePlayerServer('default'), 'default');
+  assert.equal(normalizePlayerServer('server1'), 'server1');
+  assert.equal(normalizePlayerServer('unknown'), 'default');
 });
 
-test('normalizePlayerServer and parseEmbedProgressMessage behave cleanly', () => {
-  assert.equal(normalizePlayerServer('hindi'), 'hindi');
-  assert.equal(normalizePlayerServer('beta'), 'beta');
-  assert.equal(normalizePlayerServer('default'), 'default');
-  assert.equal(normalizePlayerServer('unknown'), 'server1');
-
+test('parseEmbedProgressMessage parses cross-origin telemetry cleanly', () => {
   const parsed = parseEmbedProgressMessage({
     data: JSON.stringify({ currentTime: 125.4, duration: 1420, ended: false }),
   } as MessageEvent);
@@ -160,7 +148,7 @@ test('normalizePlayerServer and parseEmbedProgressMessage behave cleanly', () =>
 });
 
 test('resolveAniVaultStream calls AniVault once on user Play and succeeds cleanly', async () => {
-  clearAniVaultStreamCache();
+  resetAniVaultApiCache();
   let fetchCalls = 0;
 
   const mockFetch = (async () => {
@@ -192,7 +180,7 @@ test('resolveAniVaultStream calls AniVault once on user Play and succeeds cleanl
 });
 
 test('resolveAniVaultStream makes zero automatic retries on failure and shows friendly message', async () => {
-  clearAniVaultStreamCache();
+  resetAniVaultApiCache();
   let fetchCalls = 0;
 
   const failingFetch = (async () => {
@@ -242,7 +230,7 @@ test('resolveAniVaultStream makes zero automatic retries on failure and shows fr
 });
 
 test('resolveAniVaultStream deduplicates concurrent user play clicks and rejects empty responses', async () => {
-  clearAniVaultStreamCache();
+  resetAniVaultApiCache();
   let concurrentCalls = 0;
 
   const slowFetch = (async () => {

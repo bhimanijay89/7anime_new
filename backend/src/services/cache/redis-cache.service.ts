@@ -148,21 +148,26 @@ export class RedisCacheService {
     fetchFn: () => Promise<T>,
     ttlSeconds: number = SEVEN_DAYS_SECONDS
   ): Promise<T> {
-    // 1. Check existing cache
-    const cached = await this.get<T>(key);
-    if (cached !== null && cached !== undefined) {
-      return cached;
+    // 1. Fast synchronous L1 hit check
+    const l1 = this.memoryFallback.get<T>(key);
+    if (l1 !== null && l1 !== undefined) {
+      return l1;
     }
 
-    // 2. Check if identical request is currently in-flight
+    // 2. Coalesce concurrent requests BEFORE async Redis I/O to prevent stampedes
     const inFlight = this.inFlightRequests.get(key);
     if (inFlight) {
       return inFlight as Promise<T>;
     }
 
-    // 3. Execute fetch and broadcast to concurrent callers
+    // 3. Check Redis once, then execute fetch and broadcast to all concurrent callers
     const fetchPromise = (async (): Promise<T> => {
       try {
+        const cached = await this.get<T>(key);
+        if (cached !== null && cached !== undefined) {
+          return cached;
+        }
+
         const result = await fetchFn();
         if (result !== null && result !== undefined) {
           await this.set(key, result, ttlSeconds);
