@@ -1,7 +1,7 @@
 import type { AuthProvider } from '@/src/types/user';
 import type { UserProfileResponse } from './apiClient';
 import { apiClient } from './apiClient';
-import { getSupabaseSession, signOutSupabase, supabase } from './supabase';
+import { getSupabaseClient, getSupabaseSession, signOutSupabase } from './supabase';
 
 export const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 export const USERNAME_REGEX = /^[a-zA-Z0-9_]+$/;
@@ -336,7 +336,8 @@ function classifyVerifyOtpError(err: AuthErrorLike | null): { code: VerifyOtpErr
 export function createDefaultEmailAuthAdapter(): EmailAuthAdapter {
   return {
     async signInWithPassword(email, password) {
-      const { data, error } = await supabase.auth.signInWithPassword({ email, password });
+      const client = await getSupabaseClient();
+      const { data, error } = await client.auth.signInWithPassword({ email, password });
       return {
         data: {
           session: (data?.session as unknown as AuthSessionLike | null) ?? null,
@@ -346,7 +347,8 @@ export function createDefaultEmailAuthAdapter(): EmailAuthAdapter {
       };
     },
     async signUp({ email, password, username, emailRedirectTo }) {
-      const { data, error } = await supabase.auth.signUp({
+      const client = await getSupabaseClient();
+      const { data, error } = await client.auth.signUp({
         email,
         password,
         options: {
@@ -366,7 +368,8 @@ export function createDefaultEmailAuthAdapter(): EmailAuthAdapter {
       };
     },
     async verifyOtp({ email, token, type }) {
-      const { data, error } = await supabase.auth.verifyOtp({ email, token, type });
+      const client = await getSupabaseClient();
+      const { data, error } = await client.auth.verifyOtp({ email, token, type });
       return {
         data: {
           session: (data?.session as unknown as AuthSessionLike | null) ?? null,
@@ -377,7 +380,8 @@ export function createDefaultEmailAuthAdapter(): EmailAuthAdapter {
     },
     checkUsernameAvailability: (username) => apiClient.checkUsernameAvailability(username),
     async resetPasswordForEmail(email, redirectTo) {
-      const { error } = await supabase.auth.resetPasswordForEmail(
+      const client = await getSupabaseClient();
+      const { error } = await client.auth.resetPasswordForEmail(
         email,
         redirectTo ? { redirectTo } : undefined
       );
@@ -386,7 +390,8 @@ export function createDefaultEmailAuthAdapter(): EmailAuthAdapter {
       };
     },
     async resendVerificationEmail(email, emailRedirectTo) {
-      const { error } = await supabase.auth.resend({
+      const client = await getSupabaseClient();
+      const { error } = await client.auth.resend({
         type: 'signup',
         email,
         options: emailRedirectTo ? { emailRedirectTo } : undefined,
@@ -396,7 +401,8 @@ export function createDefaultEmailAuthAdapter(): EmailAuthAdapter {
       };
     },
     async updateUserPassword(newPassword) {
-      const { error } = await supabase.auth.updateUser({ password: newPassword });
+      const client = await getSupabaseClient();
+      const { error } = await client.auth.updateUser({ password: newPassword });
       return {
         error: error ? { message: error.message, code: error.code, status: error.status } : null,
       };
@@ -406,7 +412,8 @@ export function createDefaultEmailAuthAdapter(): EmailAuthAdapter {
       return (session as unknown as AuthSessionLike | null) ?? null;
     },
     async refreshSupabaseSession() {
-      const { data, error } = await supabase.auth.refreshSession();
+      const client = await getSupabaseClient();
+      const { data, error } = await client.auth.refreshSession();
       if (error || !data.session) return null;
       return data.session as unknown as AuthSessionLike;
     },

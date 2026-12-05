@@ -654,6 +654,41 @@ export async function logout(req: Request, res: Response) {
 }
 
 /**
+ * Non-failing session probe for browser startup: returns HTTP 200 `{ authenticated: false }`
+ * for guests (or unverified sessions) so unauthenticated visitors never trigger spurious 401s,
+ * while hydrating valid verified sessions from Bearer tokens or HttpOnly cookies.
+ */
+export async function getSessionState(req: AuthenticatedRequest, res: Response) {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+  res.setHeader('Vary', 'Cookie, Authorization');
+
+  if (!req.user) {
+    return res.json({
+      success: true,
+      authenticated: false,
+      data: null,
+    });
+  }
+
+  const profile = await supabaseService.getUserProfile(req.user, req.accessToken);
+  return res.json({
+    success: true,
+    authenticated: true,
+    data: {
+      user: {
+        id: req.user.id,
+        email: req.user.email,
+        createdAt: req.user.created_at,
+        email_confirmed_at: req.user.email_confirmed_at ?? null,
+        app_metadata: req.user.app_metadata,
+        user_metadata: req.user.user_metadata,
+      },
+      profile,
+    },
+  });
+}
+
+/**
  * Returns the currently authenticated user's profile.
  */
 export async function getMe(req: AuthenticatedRequest, res: Response) {

@@ -1,5 +1,5 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { supabase, signOutSupabase } from '@/src/services/supabase';
+import { getSupabaseClient, signOutSupabase } from '@/src/services/supabase';
 import {
   DEFAULT_LOCALE,
   detectBrowserLocale,
@@ -741,26 +741,69 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
     };
 
+    let authUnsubscribe: (() => void) | null = null;
+    let listenerAttached = false;
+
+    const attachSupabaseAuthListener = (sb: Awaited<ReturnType<typeof getSupabaseClient>>) => {
+      if (!isMounted || listenerAttached) return;
+      listenerAttached = true;
+      const {
+        data: { subscription },
+      } = sb.auth.onAuthStateChange(async (event, session) => {
+        if (!isMounted) return;
+
+        if ((event === 'SIGNED_IN' || event === 'TOKEN_REFRESHED' || event === 'PASSWORD_RECOVERY') && session) {
+          apiClient.saveSession(session);
+          if (currentUserIdRef.current !== session.user.id) {
+            await syncUserProfile(
+              session,
+              (session.user.app_metadata?.provider as AuthProvider) || 'email',
+              event !== 'TOKEN_REFRESHED' && event !== 'PASSWORD_RECOVERY'
+            );
+          }
+          if (event === 'PASSWORD_RECOVERY') {
+            setPasswordRecoveryActive(true);
+            setAuthOpen(true);
+          }
+        } else if (event === 'SIGNED_OUT') {
+          const tokenBeforeClear = apiClient.getAuthToken();
+          apiClient.clearSession();
+          currentUserIdRef.current = null;
+          setPasswordRecoveryActive(false);
+          void pushNotifications.syncAuthTransition(null, tokenBeforeClear);
+          setUser(null);
+        }
+      });
+      authUnsubscribe = () => subscription.unsubscribe();
+    };
+
     const initializeAuth = async () => {
       try {
         const params = new URLSearchParams(window.location.search);
         const authTicket = params.get('auth_ticket');
         const authError =
           params.get('auth_error') || params.get('error_description') || params.get('error');
-
-        // Clean sensitive parameters from URL history
-        if (
-          authTicket ||
-          authError ||
-          params.has('code') ||
+        const hasPkceCode = params.has('code');
+        const rawHash = window.location.hash || '';
+        const hasSupabaseHashCallback = /(?:^|[#&])(?:access_token|refresh_token|type=(?:recovery|signup|email|magiclink)|error)=/.test(
+          rawHash
+        );
+        const hasSensitiveQueryParams =
+          Boolean(authTicket) ||
+          Boolean(authError) ||
+          hasPkceCode ||
           params.has('auth_success') ||
-          params.has('auth_provider')
-        ) {
-          const cleanUrl = window.location.pathname;
-          window.history.replaceState({}, document.title, cleanUrl);
+          params.has('auth_provider');
+
+        // Clean non-Supabase parameters immediately; keep ?code= intact until Supabase PKCE exchange runs
+        if (hasSensitiveQueryParams && !hasPkceCode) {
+          window.history.replaceState({}, document.title, window.location.pathname + rawHash);
         }
 
         if (authError) {
+          if (hasPkceCode) {
+            window.history.replaceState({}, document.title, window.location.pathname);
+          }
           showToast(decodeURIComponent(authError), 'error');
           return;
         }
@@ -776,15 +819,23 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           return;
         }
 
-        // 2. Discord / Supabase PKCE OAuth callback flow
-        if (params.has('code')) {
-          const { data: supaSessionData, error: supaErr } = await supabase.auth.getSession();
+        // 2. Discord / Supabase PKCE or email recovery callback flow (attach listener before URL session completes)
+        if (hasPkceCode || hasSupabaseHashCallback) {
+          const sb = await getSupabaseClient();
+          attachSupabaseAuthListener(sb);
+          const { data: supaSessionData, error: supaErr } = await sb.auth.getSession();
+          if (hasPkceCode) {
+            window.history.replaceState({}, document.title, window.location.pathname);
+          }
           if (supaErr) {
-            showToast(supaErr.message || 'Discord authentication failed. Please try signing in again.', 'error');
+            showToast(supaErr.message || 'Authentication failed. Please try signing in again.', 'error');
             return;
           }
           if (supaSessionData?.session) {
-            await syncUserProfile(supaSessionData.session, 'discord');
+            const callbackProvider =
+              (supaSessionData.session.user?.app_metadata?.provider as AuthProvider) ||
+              (hasPkceCode ? 'discord' : 'email');
+            await syncUserProfile(supaSessionData.session, callbackProvider, !hasSupabaseHashCallback);
             return;
           }
         }
@@ -812,40 +863,20 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
     };
 
-    initializeAuth();
-
-    // 4. Supabase auth state change listener (captures async PKCE token exchange, recovery, and token refreshes)
-    const {
-      data: { subscription },
-    } = supabase.auth.onAuthStateChange(async (event, session) => {
+    const setupAuthAndRestore = async () => {
+      await initializeAuth();
       if (!isMounted) return;
 
-      if ((event === 'SIGNED_IN' || event === 'TOKEN_REFRESHED' || event === 'PASSWORD_RECOVERY') && session) {
-        apiClient.saveSession(session);
-        if (currentUserIdRef.current !== session.user.id) {
-          await syncUserProfile(
-            session,
-            (session.user.app_metadata?.provider as AuthProvider) || 'email',
-            event !== 'TOKEN_REFRESHED' && event !== 'PASSWORD_RECOVERY'
-          );
-        }
-        if (event === 'PASSWORD_RECOVERY') {
-          setPasswordRecoveryActive(true);
-          setAuthOpen(true);
-        }
-      } else if (event === 'SIGNED_OUT') {
-        const tokenBeforeClear = apiClient.getAuthToken();
-        apiClient.clearSession();
-        currentUserIdRef.current = null;
-        setPasswordRecoveryActive(false);
-        void pushNotifications.syncAuthTransition(null, tokenBeforeClear);
-        setUser(null);
-      }
-    });
+      // 4. Lazily attach Supabase auth state change listener if not already attached during callback handling
+      const sb = await getSupabaseClient();
+      attachSupabaseAuthListener(sb);
+    };
+
+    void setupAuthAndRestore();
 
     return () => {
       isMounted = false;
-      subscription.unsubscribe();
+      authUnsubscribe?.();
     };
   }, [applyVerifiedAuthSession, showToast]);
 

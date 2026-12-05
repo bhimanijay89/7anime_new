@@ -16,6 +16,12 @@
     <link rel="apple-touch-icon" href="/assets/branding/7anime-icon-128.png" />
     <title>7Anime — Watch Anime Free in HD, English Sub and Dub</title>
     <meta name="description" content="Discover, stream, and customize your anime experience with 7Anime. Featuring high-contrast themes, customized accents, and cinematic presentation." />
+    <!-- Preconnect critical API and image CDN origins (max 4) -->
+    <link rel="preconnect" href="https://graphql.anilist.co" crossorigin />
+    <link rel="preconnect" href="https://s4.anilist.co" />
+    <link rel="preconnect" href="https://sevenanime-new.onrender.com" crossorigin />
+    <!-- Preload critical primary Latin UI font only (subsetted Geist Variable WOFF2) -->
+    <link rel="preload" href="/assets/fonts/geist-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin />
     <!-- Fonts are self-hosted via @font-face in src/styles/fonts.css; remove duplicate render-blocking Google Fonts stylesheets -->
     <!-- Pre-paint Theme Initializer to prevent FOUC -->
     <script>

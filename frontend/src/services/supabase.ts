@@ -1,4 +1,4 @@
-import { createClient, SupabaseClient, Session, User } from '@supabase/supabase-js';
+import type { Session, SupabaseClient, User } from '@supabase/supabase-js';
 
 const metaEnv =
   (typeof import.meta !== 'undefined' &&
@@ -16,18 +16,28 @@ const SUPABASE_PUBLISHABLE_KEY = (
   'sb_publishable_CRDGWovx6YFYpCJ3CUwyFg_RvFLX0rY'
 ).trim();
 
+let clientPromise: Promise<SupabaseClient> | null = null;
+
 /**
- * Singleton Supabase Client for Frontend Authentication
- * Configured with PKCE flow for secure browser OAuth (Discord, etc.)
+ * Lazily loads and initializes the singleton Supabase Auth client on demand
+ * so `@supabase/supabase-js` stays off the synchronous initial critical path.
+ * Configured with PKCE flow for secure browser OAuth (Discord, etc.).
  */
-export const supabase: SupabaseClient = createClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, {
-  auth: {
-    persistSession: true,
-    autoRefreshToken: true,
-    detectSessionInUrl: true,
-    flowType: 'pkce',
-  },
-});
+export function getSupabaseClient(): Promise<SupabaseClient> {
+  if (!clientPromise) {
+    clientPromise = import('@supabase/supabase-js').then(({ createClient }) =>
+      createClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, {
+        auth: {
+          persistSession: true,
+          autoRefreshToken: true,
+          detectSessionInUrl: true,
+          flowType: 'pkce',
+        },
+      })
+    );
+  }
+  return clientPromise;
+}
 
 /**
  * Initiates Discord OAuth login via Supabase.
@@ -42,7 +52,8 @@ export async function signInWithDiscord(): Promise<{
       ? `${window.location.origin}/`
       : 'https://7anime-new.vercel.app/';
 
-  const { data, error } = await supabase.auth.signInWithOAuth({
+  const client = await getSupabaseClient();
+  const { data, error } = await client.auth.signInWithOAuth({
     provider: 'discord',
     options: {
       redirectTo,
@@ -60,7 +71,8 @@ export async function signInWithDiscord(): Promise<{
  * Retrieves the currently active Supabase session.
  */
 export async function getSupabaseSession(): Promise<Session | null> {
-  const { data, error } = await supabase.auth.getSession();
+  const client = await getSupabaseClient();
+  const { data, error } = await client.auth.getSession();
   if (error || !data.session) {
     return null;
   }
@@ -72,7 +84,8 @@ export async function getSupabaseSession(): Promise<Session | null> {
  */
 export async function signOutSupabase(): Promise<void> {
   try {
-    await supabase.auth.signOut();
+    const client = await getSupabaseClient();
+    await client.auth.signOut();
   } catch {}
 }
 

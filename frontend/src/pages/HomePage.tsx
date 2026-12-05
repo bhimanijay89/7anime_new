@@ -53,6 +53,7 @@ export const HomePage: React.FC = () => {
   } = useApp();
 
   const [slideIdx, setSlideIdx] = useState(0);
+  const [loadedSlides, setLoadedSlides] = useState<number[]>([0]);
   const [paused, setPaused] = useState(false);
 
   // Rail selectors
@@ -170,7 +171,11 @@ export const HomePage: React.FC = () => {
   useEffect(() => {
     if (paused || slides.length <= 1) return;
     const id = window.setInterval(() => {
-      setSlideIdx((prev) => (prev + 1) % slides.length);
+      setSlideIdx((prev) => {
+        const next = (prev + 1) % slides.length;
+        setLoadedSlides((loaded) => (loaded.includes(next) ? loaded : [...loaded, next]));
+        return next;
+      });
     }, 6500);
     return () => window.clearInterval(id);
   }, [paused, slides.length]);
@@ -236,7 +241,7 @@ export const HomePage: React.FC = () => {
       anime: a,
       episode: a.subCount || 1,
       totalEpisodes: a.episodeCount,
-      thumbnail: a.banner || a.poster,
+      thumbnail: a.poster || a.banner,
       timeLabel: `${10 + (idx % 12)}:00`,
       relativeLabel: idx === 0 ? 'Now' : `in ${idx * 45}m`,
       hasSub: true,
@@ -262,7 +267,7 @@ export const HomePage: React.FC = () => {
       routeId: a.routeId,
       title: a.title,
       episode: a.subCount || 1,
-      thumbnail: a.banner || a.poster,
+      thumbnail: a.poster || a.banner,
       duration: typeof a.duration === 'string' ? a.duration : '24:00',
       timeAgo: 'Recently',
       hasSub: true,
@@ -303,8 +308,20 @@ export const HomePage: React.FC = () => {
 
   const currentBanner = activeSlide?.banner ?? activeSlide?.poster;
 
-  const prevSlide = () => setSlideIdx((prev) => (prev - 1 + slides.length) % slides.length);
-  const nextSlide = () => setSlideIdx((prev) => (prev + 1) % slides.length);
+  const prevSlide = () => {
+    setSlideIdx((prev) => {
+      const target = (prev - 1 + slides.length) % slides.length;
+      setLoadedSlides((loaded) => (loaded.includes(target) ? loaded : [...loaded, target]));
+      return target;
+    });
+  };
+  const nextSlide = () => {
+    setSlideIdx((prev) => {
+      const target = (prev + 1) % slides.length;
+      setLoadedSlides((loaded) => (loaded.includes(target) ? loaded : [...loaded, target]));
+      return target;
+    });
+  };
 
   return (
     <div className="home">
@@ -356,7 +373,7 @@ export const HomePage: React.FC = () => {
             {currentBanner && (
               <div className="spot-ambient">
                 <img
-                  src={activeSlide?.poster ?? currentBanner}
+                  src={currentBanner}
                   alt=""
                   className="spot-ambient-image"
                   loading="lazy"
@@ -377,17 +394,20 @@ export const HomePage: React.FC = () => {
                     slide,
                     contentPrefs.titleLanguage === 'original'
                   );
-                  const isHeroOrActive = idx === 0 || idx === slideIdx;
+                  const isInitialLcpSlide = idx === 0 && slideIdx === 0;
+                  const shouldMountImage = idx === slideIdx || loadedSlides.includes(idx);
                   return (
                     <div key={slide.routeId} className="spot-slide">
                       <div className="spot-visual-art">
-                        <img
-                          src={slide.banner ?? slide.poster}
-                          alt={displayTitle}
-                          loading={isHeroOrActive ? 'eager' : 'lazy'}
-                          decoding={idx === 0 ? 'sync' : 'async'}
-                          fetchPriority={idx === 0 ? 'high' : 'low'}
-                        />
+                        {shouldMountImage && (
+                          <img
+                            src={slide.banner ?? slide.poster}
+                            alt={displayTitle}
+                            loading={isInitialLcpSlide ? 'eager' : 'lazy'}
+                            decoding="async"
+                            fetchPriority={isInitialLcpSlide ? 'high' : 'low'}
+                          />
+                        )}
                         <div className="spot-cinematic-grade" />
                       </div>
                     </div>
@@ -496,6 +516,7 @@ export const HomePage: React.FC = () => {
           <MediaCarousel
             title={<h2 className="row-h">{t('home.continueWatching')}</h2>}
             viewAllTo="/library?tab=history"
+            viewAllAriaLabel="View all watch history"
           >
             {library.history.map((item) => {
               const allItems = feedData
@@ -514,7 +535,7 @@ export const HomePage: React.FC = () => {
                   style={{ flex: '0 0 288px', width: 288 }}
                 >
                   <div className="cw-thumb">
-                    <img src={anime.banner ?? anime.poster} alt={anime.title} loading="lazy" />
+                    <img src={anime.poster ?? anime.banner ?? ''} alt={anime.title} loading="lazy" decoding="async" />
                     <div className="cw-shade" />
                     <div className="cw-badges-tl">
                       <span className="cw-badge">EP {item.episode}</span>
@@ -597,6 +618,7 @@ export const HomePage: React.FC = () => {
             </>
           }
           viewAllTo="/anime?sort=popular"
+          viewAllAriaLabel="View all popular anime"
         >
           {isLoading ? (
             <RailSkeleton count={6} />
@@ -669,6 +691,7 @@ export const HomePage: React.FC = () => {
             </>
           }
           viewAllTo="/anime?format=MOVIE"
+          viewAllAriaLabel="View all movies"
         >
           {isLoading ? (
             <RailSkeleton count={6} />
@@ -739,6 +762,7 @@ export const HomePage: React.FC = () => {
             </>
           }
           viewAllTo={`/anime?genre=${encodeURIComponent(selectedGenre)}`}
+          viewAllAriaLabel={`View all ${selectedGenre.toLowerCase()} anime`}
         >
           {isLoading ? (
             <RailSkeleton count={6} />
@@ -785,6 +809,13 @@ export const HomePage: React.FC = () => {
             </h2>
           }
           viewAllTo={newFormat === 'Movies' ? '/anime?sort=newest&format=MOVIE' : '/anime?sort=newest'}
+          viewAllAriaLabel={
+            newFormat === 'Movies'
+              ? 'View all newest movies'
+              : newFormat === 'OVAs'
+                ? 'View all newest OVAs'
+                : 'View all newest anime'
+          }
         >
           {isLoading ? (
             <RailSkeleton count={6} />
@@ -800,6 +831,7 @@ export const HomePage: React.FC = () => {
           <MediaCarousel
             title={<h2 className="row-h">Most anticipated</h2>}
             viewAllTo="/anime?status=upcoming"
+            viewAllAriaLabel="View all most anticipated anime"
           >
             {upcomingAnticipated.map((anime) => (
               <AnimeCard
@@ -883,7 +915,7 @@ export const HomePage: React.FC = () => {
         <section className="home-latest-feed">
           <div className="row-head">
             <h2 className="row-h">{t('home.latestEpisodes')}</h2>
-            <Link to="/latest" className="row-view-all">
+            <Link to="/latest" className="row-view-all" aria-label="View all latest episodes">
               <span>{t('home.viewAll')}</span>
               <ChevronRight size={15} />
             </Link>
@@ -937,7 +969,7 @@ export const HomePage: React.FC = () => {
         <section className="home-latest-feed">
           <div className="row-head">
             <h2 className="row-h">Today&apos;s Schedule</h2>
-            <Link to="/anime?status=airing" className="row-view-all">
+            <Link to="/anime?status=airing" className="row-view-all" aria-label="View all airing anime schedule">
               <span>{t('home.viewAll')}</span>
               <ChevronRight size={15} />
             </Link>

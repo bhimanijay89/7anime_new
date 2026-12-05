@@ -137,8 +137,46 @@ export const FULL_MEDIA_FRAGMENT = `
   }
 `;
 
+export const HOMEPAGE_RAIL_FRAGMENT = `
+  id
+  idMal
+  title {
+    romaji
+    english
+    native
+  }
+  format
+  status
+  season
+  seasonYear
+  episodes
+  duration
+  coverImage {
+    extraLarge
+    large
+    medium
+  }
+  bannerImage
+  genres
+  averageScore
+  studios(isMain: true) {
+    nodes {
+      id
+      name
+      isAnimationStudio
+    }
+  }
+  nextAiringEpisode {
+    id
+    airingAt
+    timeUntilAiring
+    episode
+  }
+`;
+
 /**
  * Batched query for Homepage sections to minimize round-trips.
+ * Only spotlight pulls full description/metadata; rail sections use HOMEPAGE_RAIL_FRAGMENT.
  */
 export const HOMEPAGE_SECTIONS_QUERY = `
   query GetHomepageSections($season: MediaSeason, $seasonYear: Int) {
@@ -149,37 +187,37 @@ export const HOMEPAGE_SECTIONS_QUERY = `
     }
     trending: Page(page: 1, perPage: 18) {
       media(type: ANIME, sort: [TRENDING_DESC]) {
-        ${MEDIA_CARD_FRAGMENT}
+        ${HOMEPAGE_RAIL_FRAGMENT}
       }
     }
     popular: Page(page: 1, perPage: 18) {
       media(type: ANIME, sort: [POPULARITY_DESC]) {
-        ${MEDIA_CARD_FRAGMENT}
+        ${HOMEPAGE_RAIL_FRAGMENT}
       }
     }
     airing: Page(page: 1, perPage: 18) {
       media(type: ANIME, status: RELEASING, sort: [POPULARITY_DESC]) {
-        ${MEDIA_CARD_FRAGMENT}
+        ${HOMEPAGE_RAIL_FRAGMENT}
       }
     }
     topRated: Page(page: 1, perPage: 18) {
       media(type: ANIME, sort: [SCORE_DESC]) {
-        ${MEDIA_CARD_FRAGMENT}
+        ${HOMEPAGE_RAIL_FRAGMENT}
       }
     }
     seasonal: Page(page: 1, perPage: 18) {
       media(type: ANIME, season: $season, seasonYear: $seasonYear, sort: [POPULARITY_DESC]) {
-        ${MEDIA_CARD_FRAGMENT}
+        ${HOMEPAGE_RAIL_FRAGMENT}
       }
     }
     movies: Page(page: 1, perPage: 18) {
       media(type: ANIME, format: MOVIE, sort: [POPULARITY_DESC]) {
-        ${MEDIA_CARD_FRAGMENT}
+        ${HOMEPAGE_RAIL_FRAGMENT}
       }
     }
     upcoming: Page(page: 1, perPage: 18) {
       media(type: ANIME, status: NOT_YET_RELEASED, sort: [POPULARITY_DESC]) {
-        ${MEDIA_CARD_FRAGMENT}
+        ${HOMEPAGE_RAIL_FRAGMENT}
       }
     }
   }

@@ -11,6 +11,7 @@ import {
   checkUsernameAvailability,
   exchangeAuthTicket,
   getMe,
+  getSessionState,
   getWatchlist,
   logout,
   sendPasswordReset,
@@ -30,6 +31,7 @@ function createMockRes() {
   let body: any = null;
   const clearedCookies: string[] = [];
   const setCookies: string[] = [];
+  const headers: Record<string, string> = {};
 
   const res = {
     status(code: number) {
@@ -48,7 +50,8 @@ function createMockRes() {
       clearedCookies.push(name);
       return this;
     },
-    setHeader() {
+    setHeader(name: string, value: string | number | readonly string[]) {
+      headers[String(name).toLowerCase()] = Array.isArray(value) ? value.join(', ') : String(value);
       return this;
     },
   } as unknown as Response;
@@ -59,6 +62,7 @@ function createMockRes() {
     getBody: () => body,
     getClearedCookies: () => clearedCookies,
     getSetCookies: () => setCookies,
+    getHeaders: () => headers,
   };
 }
 
@@ -700,5 +704,73 @@ test('watchlist endpoints validate inputs and forward user accessToken for RLS',
   } finally {
     supabaseService.getWatchlist = origGet;
     supabaseService.upsertWatchlistItem = origUpsert;
+  }
+});
+
+test('getSessionState returns HTTP 200 authenticated=false for guests with no-store/Vary headers while protected auth routes require auth', async () => {
+  const guestReq = {} as unknown as Request;
+  const sessionMock = createMockRes();
+  await getSessionState(guestReq as any, sessionMock.res);
+  assert.equal(sessionMock.getStatus(), 200);
+  assert.equal(sessionMock.getBody().success, true);
+  assert.equal(sessionMock.getBody().authenticated, false);
+  assert.equal(sessionMock.getBody().data, null);
+  assert.match(sessionMock.getHeaders()['cache-control'] || '', /no-store/);
+  assert.equal(sessionMock.getHeaders()['vary'], 'Cookie, Authorization');
+
+  const meMock = createMockRes();
+  await getMe(guestReq as any, meMock.res);
+  assert.equal(meMock.getStatus(), 401);
+
+  const authRouteSrc = await fs.readFile(path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../routes/auth.route.ts'), 'utf8');
+  assert.match(authRouteSrc, /authRouter\.get\('\/session',\s*optionalAuth,\s*getSessionState\)/);
+  assert.match(authRouteSrc, /authRouter\.get\('\/me',\s*requireAuth,\s*getMe\)/);
+  assert.match(authRouteSrc, /authRouter\.post\('\/profile',\s*requireAuth,\s*updateProfile\)/);
+  assert.match(authRouteSrc, /authRouter\.get\('\/watchlist',\s*requireAuth,\s*getWatchlist\)/);
+  assert.match(authRouteSrc, /authRouter\.post\('\/watchlist',\s*requireAuth,\s*updateWatchlist\)/);
+  assert.match(authRouteSrc, /authRouter\.get\('\/alerts',\s*requireAuth,\s*getUserAlerts\)/);
+  assert.match(authRouteSrc, /authRouter\.post\('\/alerts',\s*requireAuth,\s*setUserAlert\)/);
+
+  const origVerify = supabaseService.verifyUserToken.bind(supabaseService);
+  const origProfile = supabaseService.getUserProfile;
+  supabaseService.verifyUserToken = (async (token: string) => {
+    if (token === 'cookie-verified-jwt') {
+      return {
+        id: 'u-cookie-1',
+        email: 'cookie@7anime.example',
+        email_confirmed_at: '2026-01-01T00:00:00Z',
+        app_metadata: { provider: 'google' },
+      } as any;
+    }
+    return null;
+  }) as typeof supabaseService.verifyUserToken;
+  supabaseService.getUserProfile = (async (user: any) => ({
+    id: user.id,
+    email: user.email,
+    username: 'VerifiedUser',
+    displayName: 'Verified User',
+  })) as typeof supabaseService.getUserProfile;
+
+  try {
+    // Valid cookie token passes optionalAuth and returns authenticated session
+    const cookieReq = { headers: { cookie: 'sevenanime_token=cookie-verified-jwt' } } as any;
+    await optionalAuth(cookieReq, sessionMock.res, () => {});
+    const cookieResMock = createMockRes();
+    await getSessionState(cookieReq, cookieResMock.res);
+    assert.equal(cookieResMock.getStatus(), 200);
+    assert.equal(cookieResMock.getBody().authenticated, true);
+    assert.equal(cookieResMock.getBody().data.profile.username, 'VerifiedUser');
+
+    // Invalid cookie token drops user in optionalAuth and returns authenticated=false without error
+    const badCookieReq = { headers: { cookie: 'sevenanime_token=expired-or-bogus-jwt' } } as any;
+    await optionalAuth(badCookieReq, sessionMock.res, () => {});
+    const badResMock = createMockRes();
+    await getSessionState(badCookieReq, badResMock.res);
+    assert.equal(badResMock.getStatus(), 200);
+    assert.equal(badResMock.getBody().authenticated, false);
+    assert.equal(badResMock.getBody().data, null);
+  } finally {
+    supabaseService.verifyUserToken = origVerify;
+    supabaseService.getUserProfile = origProfile;
   }
 });

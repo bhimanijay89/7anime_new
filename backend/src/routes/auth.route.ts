@@ -9,6 +9,7 @@ import {
   exchangeAuthTicket,
   refreshSession,
   logout,
+  getSessionState,
   getMe,
   updateProfile,
   getWatchlist,
@@ -17,7 +18,7 @@ import {
   getUserAlerts,
   setUserAlert,
 } from '../controllers/auth.controller.js';
-import { requireAuth } from '../middleware/auth.middleware.js';
+import { optionalAuth, requireAuth } from '../middleware/auth.middleware.js';
 import { createRateLimitMiddleware } from '../middleware/rateLimit.middleware.js';
 
 export const authRouter = Router();
@@ -51,6 +52,9 @@ authRouter.post('/session/exchange', authSensitiveLimit, exchangeAuthTicket);
 authRouter.post('/session/refresh', authSensitiveLimit, refreshSession);
 authRouter.post('/logout', logout);
 authRouter.post('/password-reset', passwordResetLimit, sendPasswordReset);
+
+// Passive session check (HTTP 200 with authenticated: false for guests; supports HttpOnly cookies)
+authRouter.get('/session', optionalAuth, getSessionState);
 
 // Protected routes (requires valid Supabase JWT)
 authRouter.get('/me', requireAuth, getMe);

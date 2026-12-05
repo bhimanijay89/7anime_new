@@ -6,6 +6,7 @@ import { useApp } from '@/src/context/AppContext';
 interface MediaCarouselProps {
   title: React.ReactNode;
   viewAllTo?: string;
+  viewAllAriaLabel?: string;
   headerRight?: React.ReactNode;
   children: React.ReactNode;
   className?: string;
@@ -14,6 +15,7 @@ interface MediaCarouselProps {
 export const MediaCarousel: React.FC<MediaCarouselProps> = ({
   title,
   viewAllTo,
+  viewAllAriaLabel,
   headerRight,
   children,
   className = '',
@@ -56,7 +58,7 @@ export const MediaCarousel: React.FC<MediaCarouselProps> = ({
         <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
           {headerRight}
           {viewAllTo && (
-            <Link to={viewAllTo} className="row-view-all">
+            <Link to={viewAllTo} className="row-view-all" aria-label={viewAllAriaLabel}>
               <span>{t('home.viewAll')}</span>
               <ChevronRight size={15} />
             </Link>

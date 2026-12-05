@@ -14,6 +14,8 @@ interface AnimeCardProps {
   anticipatedBadge?: UpcomingBadgeInfo;
 }
 
+const POSTER_FALLBACK_SRC = '/assets/posters/f382e8b3b01044cf55c0.webp';
+
 export const AnimeCard: React.FC<AnimeCardProps> = ({ anime, variant = 'rail', anticipatedBadge }) => {
   const { contentPrefs } = useApp();
   const title = getDisplayTitle(anime, contentPrefs.titleLanguage === 'original');
@@ -22,15 +24,42 @@ export const AnimeCard: React.FC<AnimeCardProps> = ({ anime, variant = 'rail', a
   const posterClass = variant === 'rail' ? 't10-poster' : 'ac-poster';
   const fadeClass = variant === 'rail' ? 't10-fade' : 'ac-fade';
 
+  const posterSrcSet =
+    anime.poster &&
+    anime.cover &&
+    anime.cover !== anime.poster &&
+    anime.poster.includes('s4.anilist.co') &&
+    anime.cover.includes('s4.anilist.co') &&
+    !anime.poster.includes('/cover/large/')
+      ? `${anime.poster} 230w, ${anime.cover} 460w`
+      : undefined;
+
+  const handlePosterError = (e: React.SyntheticEvent<HTMLImageElement>) => {
+    const img = e.currentTarget;
+    if (img.srcset) {
+      img.removeAttribute('srcset');
+      img.removeAttribute('sizes');
+      return;
+    }
+    if (img.dataset.fallbackApplied === 'true') return;
+    img.dataset.fallbackApplied = 'true';
+    img.src = POSTER_FALLBACK_SRC;
+  };
+
   return (
     <article className={rootClass}>
       <div className={posterClass}>
         <Link to={`/anime/${anime.routeId}`} className="poster-clip" aria-label={title}>
           <img
-            src={anime.poster}
+            src={anime.poster || POSTER_FALLBACK_SRC}
+            srcSet={posterSrcSet}
+            sizes={posterSrcSet ? '(max-width: 767px) 169px, (max-width: 1200px) 185px, 223px' : undefined}
             alt={title}
+            width={230}
+            height={345}
             loading="lazy"
             decoding="async"
+            onError={handlePosterError}
           />
           <div className={fadeClass} />
           {anticipatedBadge && (

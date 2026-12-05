@@ -434,7 +434,27 @@ class ApiClient {
   }
 
   /**
-   * Restores authenticated session on page load: verifies with backend /api/auth/me.
+   * Checks passive session status via /api/auth/session (returns HTTP 200 even when unauthenticated)
+   * so guest page loads never emit spurious 401 network errors while still honoring HttpOnly cookies.
+   */
+  async getOptionalSession(): Promise<UserProfileResponse | null> {
+    try {
+      const res = await fetch(`${this.baseUrl}/auth/session`, {
+        headers: this.getHeaders(),
+        credentials: 'include',
+      });
+      if (!res.ok) return null;
+      const json = await res.json();
+      return json?.success && json?.authenticated && json?.data
+        ? (json.data as UserProfileResponse)
+        : null;
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * Restores authenticated session on page load without producing spurious 401 errors for guests.
    */
   async restoreSession(): Promise<UserProfileResponse | null> {
     if (!this.authToken) {
@@ -445,8 +465,8 @@ class ApiClient {
     }
 
     if (!this.authToken) {
-      const directMe = await this.getMe();
-      if (directMe?.user) return directMe;
+      const cookieSession = await this.getOptionalSession();
+      if (cookieSession?.user) return cookieSession;
       return null;
     }
 

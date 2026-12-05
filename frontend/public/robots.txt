@@ -1,0 +1,8 @@
+User-agent: *
+Allow: /
+Disallow: /api/
+Disallow: /settings
+Disallow: /library
+Disallow: /profile
+
+Sitemap: https://7anime-new.vercel.app/sitemap.xml

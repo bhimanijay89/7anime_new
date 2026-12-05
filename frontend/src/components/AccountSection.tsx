@@ -4,7 +4,7 @@ import { Camera, CloudUpload, Sparkles } from 'lucide-react';
 import { useApp } from '@/src/context/AppContext';
 import { apiClient } from '@/src/services/apiClient';
 import { emailAuth } from '@/src/services/emailAuth';
-import { signInWithDiscord, supabase } from '@/src/services/supabase';
+import { getSupabaseClient, signInWithDiscord } from '@/src/services/supabase';
 import { AvatarBadge } from '@/src/components/BrandMark';
 import { BannerEffectRenderer } from '@/src/components/profile/BannerEffectRenderer';
 import { ProfileStyleModal } from '@/src/components/profile/ProfileStyleModal';
@@ -64,7 +64,8 @@ async function syncRemote(patch: {
   bio?: string;
 }): Promise<{ ok: boolean; error?: string }> {
   try {
-    const { data } = await supabase.auth.getSession();
+    const sb = await getSupabaseClient();
+    const { data } = await sb.auth.getSession();
     if (!data.session) return { ok: true };
     const res = await apiClient.updateProfile(patch);
     if (res && res.success === false) {
@@ -392,8 +393,8 @@ const AccountOverview: React.FC<{ user: UserProfile }> = ({ user }) => {
 
   useEffect(() => {
     let alive = true;
-    supabase.auth
-      .getSession()
+    getSupabaseClient()
+      .then((sb) => sb.auth.getSession())
       .then(({ data }) => {
         if (!alive || !data.session) return;
         const u = data.session.user;
@@ -493,7 +494,8 @@ const AccountOverview: React.FC<{ user: UserProfile }> = ({ user }) => {
       showToast('Enter a valid email address', 'error');
       return;
     }
-    const { error } = await supabase.auth.updateUser({ email: v });
+    const sb = await getSupabaseClient();
+    const { error } = await sb.auth.updateUser({ email: v });
     if (error) {
       showToast(error.message || 'Could not change email', 'error');
       return;
@@ -809,8 +811,8 @@ const PasswordCard: React.FC<{ user: UserProfile }> = ({ user }) => {
 
   useEffect(() => {
     let alive = true;
-    supabase.auth
-      .getSession()
+    getSupabaseClient()
+      .then((sb) => sb.auth.getSession())
       .then(({ data }) => alive && setEmail(data.session?.user.email ?? null))
       .catch(() => {});
     return () => {

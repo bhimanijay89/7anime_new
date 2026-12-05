@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+  <url>
+    <loc>https://7anime-new.vercel.app/</loc>
+  </url>
+  <url>
+    <loc>https://7anime-new.vercel.app/anime</loc>
+  </url>
+  <url>
+    <loc>https://7anime-new.vercel.app/schedule</loc>
+  </url>
+  <url>
+    <loc>https://7anime-new.vercel.app/latest</loc>
+  </url>
+  <url>
+    <loc>https://7anime-new.vercel.app/genres</loc>
+  </url>
+  <url>
+    <loc>https://7anime-new.vercel.app/leaderboard</loc>
+  </url>
+  <url>
+    <loc>https://7anime-new.vercel.app/about</loc>
+  </url>
+  <url>
+    <loc>https://7anime-new.vercel.app/developers</loc>
+  </url>
+  <url>
+    <loc>https://7anime-new.vercel.app/privacy</loc>
+  </url>
+  <url>
+    <loc>https://7anime-new.vercel.app/terms</loc>
+  </url>
+</urlset>
