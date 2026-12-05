@@ -19,6 +19,28 @@ const SUPABASE_PUBLISHABLE_KEY = (
 let clientPromise: Promise<SupabaseClient> | null = null;
 
 /**
+ * Checks whether a persisted Supabase Auth session exists in `localStorage`
+ * without importing `@supabase/supabase-js` on the initial guest critical path.
+ */
+export function hasStoredSupabaseSession(): boolean {
+  try {
+    if (typeof localStorage === 'undefined') return false;
+    for (let i = 0; i < localStorage.length; i++) {
+      const key = localStorage.key(i);
+      if (key && key.startsWith('sb-') && key.endsWith('-auth-token')) {
+        const val = localStorage.getItem(key);
+        if (val && val !== 'null' && val !== '{}') {
+          return true;
+        }
+      }
+    }
+  } catch {
+    // Ignore storage access errors
+  }
+  return false;
+}
+
+/**
  * Lazily loads and initializes the singleton Supabase Auth client on demand
  * so `@supabase/supabase-js` stays off the synchronous initial critical path.
  * Configured with PKCE flow for secure browser OAuth (Discord, etc.).
@@ -71,6 +93,9 @@ export async function signInWithDiscord(): Promise<{
  * Retrieves the currently active Supabase session.
  */
 export async function getSupabaseSession(): Promise<Session | null> {
+  if (!clientPromise && !hasStoredSupabaseSession()) {
+    return null;
+  }
   const client = await getSupabaseClient();
   const { data, error } = await client.auth.getSession();
   if (error || !data.session) {
@@ -83,6 +108,9 @@ export async function getSupabaseSession(): Promise<Session | null> {
  * Signs out from Supabase client-side session.
  */
 export async function signOutSupabase(): Promise<void> {
+  if (!clientPromise && !hasStoredSupabaseSession()) {
+    return;
+  }
   try {
     const client = await getSupabaseClient();
     await client.auth.signOut();

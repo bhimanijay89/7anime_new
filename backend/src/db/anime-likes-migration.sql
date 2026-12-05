@@ -21,9 +21,13 @@ CREATE INDEX IF NOT EXISTS idx_anime_likes_user_id
 
 ALTER TABLE public.anime_likes ENABLE ROW LEVEL SECURITY;
 
-GRANT USAGE ON SCHEMA public TO anon, authenticated;
+REVOKE ALL ON TABLE public.anime_likes FROM PUBLIC;
+REVOKE ALL ON TABLE public.anime_likes FROM anon;
+REVOKE UPDATE, TRUNCATE ON TABLE public.anime_likes FROM authenticated;
+GRANT USAGE ON SCHEMA public TO anon, authenticated, service_role;
 GRANT SELECT ON TABLE public.anime_likes TO anon, authenticated;
 GRANT INSERT, DELETE ON TABLE public.anime_likes TO authenticated;
+GRANT ALL ON TABLE public.anime_likes TO service_role;
 
 DROP POLICY IF EXISTS "Public can read aggregate anime likes" ON public.anime_likes;
 CREATE POLICY "Public can read aggregate anime likes"
@@ -35,13 +39,13 @@ DROP POLICY IF EXISTS "Authenticated users can insert own anime likes" ON public
 CREATE POLICY "Authenticated users can insert own anime likes"
   ON public.anime_likes
   FOR INSERT
-  WITH CHECK (auth.uid() = user_id);
+  WITH CHECK ((SELECT auth.uid()) = user_id);
 
 DROP POLICY IF EXISTS "Authenticated users can delete own anime likes" ON public.anime_likes;
 CREATE POLICY "Authenticated users can delete own anime likes"
   ON public.anime_likes
   FOR DELETE
-  USING (auth.uid() = user_id);
+  USING ((SELECT auth.uid()) = user_id);
 
 -- Refresh PostgREST schema cache immediately after DDL changes
 NOTIFY pgrst, 'reload schema';

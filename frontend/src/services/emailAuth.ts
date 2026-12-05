@@ -1,7 +1,13 @@
 import type { AuthProvider } from '@/src/types/user';
 import type { UserProfileResponse } from './apiClient';
 import { apiClient } from './apiClient';
-import { getSupabaseClient, getSupabaseSession, signOutSupabase } from './supabase';
+import {
+  getSupabaseClient,
+  getSupabaseSession,
+  hasStoredSupabaseSession,
+  signOutSupabase,
+} from './supabase';
+import { isTurnstileEnabled } from './turnstile';
 
 export const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 export const USERNAME_REGEX = /^[a-zA-Z0-9_]+$/;
@@ -35,7 +41,8 @@ export interface AuthSessionLike {
 export interface EmailAuthAdapter {
   signInWithPassword: (
     email: string,
-    password: string
+    password: string,
+    captchaToken?: string
   ) => Promise<{
     data: { session: AuthSessionLike | null; user: AuthSessionLike['user'] | null };
     error: AuthErrorLike | null;
@@ -45,6 +52,7 @@ export interface EmailAuthAdapter {
     password: string;
     username: string;
     emailRedirectTo?: string;
+    captchaToken?: string;
   }) => Promise<{
     data: { session: AuthSessionLike | null; user: AuthSessionLike['user'] | null };
     error: AuthErrorLike | null;
@@ -62,26 +70,31 @@ export interface EmailAuthAdapter {
   ) => Promise<{ available: boolean; checkSkipped?: boolean }>;
   resetPasswordForEmail: (
     email: string,
-    redirectTo?: string
+    redirectTo?: string,
+    captchaToken?: string
   ) => Promise<{ error: AuthErrorLike | null }>;
   resendVerificationEmail: (
     email: string,
-    emailRedirectTo?: string
+    emailRedirectTo?: string,
+    captchaToken?: string
   ) => Promise<{ error: AuthErrorLike | null }>;
   updateUserPassword: (
     newPassword: string
   ) => Promise<{ error: AuthErrorLike | null }>;
   getSupabaseSession: () => Promise<AuthSessionLike | null>;
+  hasStoredSupabaseSession?: () => boolean;
   refreshSupabaseSession: () => Promise<AuthSessionLike | null>;
   signOutSupabase: () => Promise<void>;
   saveSession: (session: AuthSessionLike) => void;
   clearSession: () => void;
   verifyBackendSession: () => Promise<UserProfileResponse | null>;
   restoreBackendSession: () => Promise<UserProfileResponse | null>;
+  isCaptchaEnabled?: () => boolean;
 }
 
 export type LoginErrorCode =
   | 'validation_error'
+  | 'captcha_required'
   | 'invalid_credentials'
   | 'email_not_confirmed'
   | 'rate_limited'
@@ -258,6 +271,13 @@ function classifySignInError(err: AuthErrorLike | null): { code: LoginErrorCode;
   const code = (err?.code || '').toLowerCase();
   const msg = (err?.message || '').toLowerCase();
 
+  if (code === 'captcha_failed' || msg.includes('captcha')) {
+    return {
+      code: 'captcha_required',
+      error: 'Security verification failed or expired. Please complete the challenge again.',
+    };
+  }
+
   if (code === 'email_not_confirmed' || msg.includes('email not confirmed')) {
     return {
       code: 'email_not_confirmed',
@@ -265,10 +285,17 @@ function classifySignInError(err: AuthErrorLike | null): { code: LoginErrorCode;
     };
   }
 
-  if (code === 'over_request_rate_limit' || err?.status === 429 || msg.includes('rate limit')) {
+  if (code === 'rate_limiter_unavailable' || err?.status === 503) {
+    return {
+      code: 'auth_unavailable',
+      error: err?.message || 'Authentication protection is temporarily unavailable. Please try again shortly.',
+    };
+  }
+
+  if (code === 'over_request_rate_limit' || code === 'rate_limited' || err?.status === 429 || msg.includes('rate limit')) {
     return {
       code: 'rate_limited',
-      error: 'Too many sign-in attempts. Please wait a moment and try again.',
+      error: err?.message || 'Too many sign-in attempts. Please wait a moment and try again.',
     };
   }
 
@@ -334,71 +361,64 @@ function classifyVerifyOtpError(err: AuthErrorLike | null): { code: VerifyOtpErr
 }
 
 export function createDefaultEmailAuthAdapter(): EmailAuthAdapter {
-  return {
-    async signInWithPassword(email, password) {
+  const syncBrowserSupabaseSession = async (session: AuthSessionLike | null) => {
+    if (!session?.access_token || !session?.refresh_token) return;
+    try {
       const client = await getSupabaseClient();
-      const { data, error } = await client.auth.signInWithPassword({ email, password });
-      return {
-        data: {
-          session: (data?.session as unknown as AuthSessionLike | null) ?? null,
-          user: (data?.user as unknown as AuthSessionLike['user'] | null) ?? null,
-        },
-        error: error ? { message: error.message, code: error.code, status: error.status } : null,
-      };
-    },
-    async signUp({ email, password, username, emailRedirectTo }) {
-      const client = await getSupabaseClient();
-      const { data, error } = await client.auth.signUp({
-        email,
-        password,
-        options: {
-          emailRedirectTo,
-          data: {
-            username,
-            displayName: username,
-          },
-        },
+      await client.auth.setSession({
+        access_token: session.access_token,
+        refresh_token: session.refresh_token,
       });
+    } catch {
+      // Non-blocking: backend cookies and saved token remain authoritative
+    }
+  };
+
+  return {
+    async signInWithPassword(email, password, captchaToken) {
+      const gw = await apiClient.emailGatewayLogin({ email, password, captchaToken });
+      const session = (gw.data?.session as unknown as AuthSessionLike | null) ?? null;
+      const user = (session?.user as AuthSessionLike['user'] | null) ?? null;
+      if (gw.ok && session) {
+        await syncBrowserSupabaseSession(session);
+      }
       return {
-        data: {
-          session: (data?.session as unknown as AuthSessionLike | null) ?? null,
-          user: (data?.user as unknown as AuthSessionLike['user'] | null) ?? null,
-        },
-        error: error ? { message: error.message, code: error.code, status: error.status } : null,
+        data: { session, user },
+        error: gw.error,
       };
     },
-    async verifyOtp({ email, token, type }) {
-      const client = await getSupabaseClient();
-      const { data, error } = await client.auth.verifyOtp({ email, token, type });
+    async signUp({ email, password, username, captchaToken }) {
+      const gw = await apiClient.emailGatewaySignup({ email, password, username, captchaToken });
+      const session = (gw.data?.session as unknown as AuthSessionLike | null) ?? null;
+      const user =
+        (gw.data?.user as unknown as AuthSessionLike['user'] | null) ??
+        (session?.user as AuthSessionLike['user'] | null) ??
+        null;
       return {
-        data: {
-          session: (data?.session as unknown as AuthSessionLike | null) ?? null,
-          user: (data?.user as unknown as AuthSessionLike['user'] | null) ?? null,
-        },
-        error: error ? { message: error.message, code: error.code, status: error.status } : null,
+        data: { session, user },
+        error: gw.error,
+      };
+    },
+    async verifyOtp({ email, token }) {
+      const gw = await apiClient.emailGatewayVerifyOtp({ email, token });
+      const session = (gw.data?.session as unknown as AuthSessionLike | null) ?? null;
+      const user = (session?.user as AuthSessionLike['user'] | null) ?? null;
+      if (gw.ok && session) {
+        await syncBrowserSupabaseSession(session);
+      }
+      return {
+        data: { session, user },
+        error: gw.error,
       };
     },
     checkUsernameAvailability: (username) => apiClient.checkUsernameAvailability(username),
-    async resetPasswordForEmail(email, redirectTo) {
-      const client = await getSupabaseClient();
-      const { error } = await client.auth.resetPasswordForEmail(
-        email,
-        redirectTo ? { redirectTo } : undefined
-      );
-      return {
-        error: error ? { message: error.message, code: error.code, status: error.status } : null,
-      };
+    async resetPasswordForEmail(email, _redirectTo, captchaToken) {
+      const gw = await apiClient.emailGatewayRecovery({ email, captchaToken });
+      return { error: gw.error };
     },
-    async resendVerificationEmail(email, emailRedirectTo) {
-      const client = await getSupabaseClient();
-      const { error } = await client.auth.resend({
-        type: 'signup',
-        email,
-        options: emailRedirectTo ? { emailRedirectTo } : undefined,
-      });
-      return {
-        error: error ? { message: error.message, code: error.code, status: error.status } : null,
-      };
+    async resendVerificationEmail(email, _emailRedirectTo, captchaToken) {
+      const gw = await apiClient.emailGatewayResendOtp({ email, captchaToken });
+      return { error: gw.error };
     },
     async updateUserPassword(newPassword) {
       const client = await getSupabaseClient();
@@ -411,6 +431,7 @@ export function createDefaultEmailAuthAdapter(): EmailAuthAdapter {
       const session = await getSupabaseSession();
       return (session as unknown as AuthSessionLike | null) ?? null;
     },
+    hasStoredSupabaseSession: () => hasStoredSupabaseSession(),
     async refreshSupabaseSession() {
       const client = await getSupabaseClient();
       const { data, error } = await client.auth.refreshSession();
@@ -422,6 +443,7 @@ export function createDefaultEmailAuthAdapter(): EmailAuthAdapter {
     clearSession: () => apiClient.clearSession(),
     verifyBackendSession: () => apiClient.getMe(),
     restoreBackendSession: () => apiClient.restoreSession(),
+    isCaptchaEnabled: () => isTurnstileEnabled(),
   };
 }
 
@@ -433,15 +455,32 @@ export class EmailAuthManager {
     this.adapter = adapter;
   }
 
-  public async loginWithEmailPassword(rawEmail: string, password: string): Promise<LoginResult> {
+  public async loginWithEmailPassword(
+    rawEmail: string,
+    password: string,
+    captchaToken?: string
+  ): Promise<LoginResult> {
     const validated = validateLoginInput(rawEmail, password);
     if (!validated.ok) {
       return { ok: false, code: 'validation_error', error: validated.error };
     }
 
+    const cleanCaptcha = typeof captchaToken === 'string' ? captchaToken.trim() : '';
+    if (this.adapter.isCaptchaEnabled?.() && !cleanCaptcha) {
+      return {
+        ok: false,
+        code: 'captcha_required',
+        error: 'Please complete the security verification before signing in.',
+      };
+    }
+
     let authRes: Awaited<ReturnType<EmailAuthAdapter['signInWithPassword']>>;
     try {
-      authRes = await this.adapter.signInWithPassword(validated.email, validated.password);
+      authRes = await this.adapter.signInWithPassword(
+        validated.email,
+        validated.password,
+        cleanCaptcha || undefined
+      );
     } catch {
       this.adapter.clearSession();
       return {
@@ -493,10 +532,19 @@ export class EmailAuthManager {
     password: string;
     confirmPassword: string;
     emailRedirectTo?: string;
+    captchaToken?: string;
   }): Promise<RegisterResult> {
     const validated = validateSignupInput(input);
     if (!validated.ok) {
       return { ok: false, error: validated.error };
+    }
+
+    const cleanCaptcha = typeof input.captchaToken === 'string' ? input.captchaToken.trim() : '';
+    if (this.adapter.isCaptchaEnabled?.() && !cleanCaptcha) {
+      return {
+        ok: false,
+        error: 'Please complete the security verification before creating your account.',
+      };
     }
 
     const availability = await this.adapter.checkUsernameAvailability(validated.username).catch(() => ({
@@ -517,6 +565,7 @@ export class EmailAuthManager {
         password: validated.password,
         username: validated.username,
         emailRedirectTo: input.emailRedirectTo,
+        captchaToken: cleanCaptcha || undefined,
       });
     } catch {
       return { ok: false, error: 'Unable to reach the authentication service right now. Please try again.' };
@@ -526,6 +575,12 @@ export class EmailAuthManager {
     if (error) {
       const code = (error.code || '').toLowerCase();
       const msg = (error.message || '').toLowerCase();
+      if (code === 'captcha_failed' || msg.includes('captcha')) {
+        return {
+          ok: false,
+          error: 'Security verification failed or expired. Please complete the challenge again.',
+        };
+      }
       if (
         code === 'user_already_exists' ||
         code === 'email_exists' ||
@@ -546,6 +601,7 @@ export class EmailAuthManager {
 
       // Specific username unique-index/constraint collisions (23505 on uq_profiles_username_lower)
       const isExplicitUsernameCollision =
+        code === 'username_taken' ||
         msg.includes('uq_profiles_username_lower') ||
         msg.includes('profiles_username_key') ||
         ((code === '23505' || msg.includes('23505')) &&
@@ -716,16 +772,42 @@ export class EmailAuthManager {
     }
   }
 
-  public async requestPasswordReset(rawEmail: string, redirectTo?: string): Promise<SimpleAuthResult> {
+  public async requestPasswordReset(
+    rawEmail: string,
+    redirectTo?: string,
+    captchaToken?: string
+  ): Promise<SimpleAuthResult> {
     const validated = validateEmailFormat(rawEmail);
     if (!validated.ok) {
       return { ok: false, error: validated.error };
     }
 
+    const cleanCaptcha = typeof captchaToken === 'string' ? captchaToken.trim() : '';
+    if (this.adapter.isCaptchaEnabled?.() && !cleanCaptcha) {
+      return {
+        ok: false,
+        error: 'Please complete the security verification before requesting a password reset.',
+      };
+    }
+
     try {
-      const { error } = await this.adapter.resetPasswordForEmail(validated.email, redirectTo);
-      if (error && (error.status === 429 || (error.code || '').toLowerCase().includes('rate_limit'))) {
-        return { ok: false, error: 'Too many password reset requests. Please wait a moment and try again.' };
+      const { error } = await this.adapter.resetPasswordForEmail(
+        validated.email,
+        redirectTo,
+        cleanCaptcha || undefined
+      );
+      if (error) {
+        const code = (error.code || '').toLowerCase();
+        const msg = (error.message || '').toLowerCase();
+        if (code === 'captcha_failed' || msg.includes('captcha')) {
+          return {
+            ok: false,
+            error: 'Security verification failed or expired. Please complete the challenge again.',
+          };
+        }
+        if (error.status === 429 || code.includes('rate_limit') || code === 'over_email_send_rate_limit') {
+          return { ok: false, error: 'Too many password reset requests. Please wait a moment and try again.' };
+        }
       }
     } catch {
       return { ok: false, error: 'Unable to send password reset instructions right now. Please try again.' };
@@ -737,17 +819,39 @@ export class EmailAuthManager {
     };
   }
 
-  public async resendSignupVerification(rawEmail: string, emailRedirectTo?: string): Promise<SimpleAuthResult> {
+  public async resendSignupVerification(
+    rawEmail: string,
+    emailRedirectTo?: string,
+    captchaToken?: string
+  ): Promise<SimpleAuthResult> {
     const validated = validateEmailFormat(rawEmail);
     if (!validated.ok) {
       return { ok: false, error: validated.error };
     }
 
+    const cleanCaptcha = typeof captchaToken === 'string' ? captchaToken.trim() : '';
+    if (this.adapter.isCaptchaEnabled?.() && !cleanCaptcha) {
+      return {
+        ok: false,
+        error: 'Please complete the security verification before resending the code.',
+      };
+    }
+
     try {
-      const { error } = await this.adapter.resendVerificationEmail(validated.email, emailRedirectTo);
+      const { error } = await this.adapter.resendVerificationEmail(
+        validated.email,
+        emailRedirectTo,
+        cleanCaptcha || undefined
+      );
       if (error) {
         const code = (error.code || '').toLowerCase();
         const msg = (error.message || '').toLowerCase();
+        if (code === 'captcha_failed' || msg.includes('captcha')) {
+          return {
+            ok: false,
+            error: 'Security verification failed or expired. Please complete the challenge again.',
+          };
+        }
         if (
           error.status === 429 ||
           code.includes('rate_limit') ||
@@ -790,6 +894,14 @@ export class EmailAuthManager {
     if (restored?.user?.id && isAuthUserEmailVerified(restored.user)) {
       const provider = (restored.user.app_metadata?.provider as AuthProvider) || 'email';
       return { status: 'authenticated', meData: restored, fallbackProvider: provider };
+    }
+
+    const hasLocalSupaSession = this.adapter.hasStoredSupabaseSession
+      ? this.adapter.hasStoredSupabaseSession()
+      : true;
+    if (!hasLocalSupaSession) {
+      this.adapter.clearSession();
+      return { status: 'unauthenticated' };
     }
 
     const supaSession = await this.adapter.getSupabaseSession().catch(() => null);

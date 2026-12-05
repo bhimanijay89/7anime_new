@@ -36,19 +36,24 @@ test('SEO & Agentic Discovery files (robots.txt, llms.txt, sitemap.xml, .well-kn
   }
 });
 
-test('vercel.json preserves frontend-only SPA routing, dotted slugs, content-types, and security headers', async () => {
+test('vercel.json preserves frontend-only SPA routing, static exclusions, dotted slugs, content-types, and security headers', async () => {
   const raw = await fs.readFile(path.join(REPO_ROOT, 'vercel.json'), 'utf8');
   const cfg = JSON.parse(raw);
 
   assert.equal(cfg.services, undefined, 'Must not declare a Vercel backend service');
   assert.equal(cfg.outputDirectory, 'frontend/dist');
-  assert.deepEqual(cfg.rewrites, [{ source: '/(.*)', destination: '/index.html' }]);
+  assert.deepEqual(cfg.rewrites, [
+    {
+      source: '/((?!robots\\.txt|llms\\.txt|sitemap\\.xml|assets/|\\.well-known/).*)',
+      destination: '/index.html',
+    },
+  ]);
 
   const globalHeaders = cfg.headers.find((h: any) => h.source === '/(.*)')?.headers ?? [];
   const headerMap = new Map(globalHeaders.map((h: any) => [h.key, h.value]));
   assert.equal(headerMap.get('X-Content-Type-Options'), 'nosniff');
   assert.equal(headerMap.get('Referrer-Policy'), 'strict-origin-when-cross-origin');
-  assert.equal(headerMap.get('X-Frame-Options'), 'DENY');
+  assert.equal(headerMap.get('X-Frame-Options'), 'SAMEORIGIN');
   assert.equal(headerMap.get('Cross-Origin-Opener-Policy'), 'same-origin-allow-popups');
   assert.ok(String(headerMap.get('Content-Security-Policy-Report-Only') || '').includes("default-src 'self'"));
   assert.equal(String(headerMap.get('Content-Security-Policy-Report-Only') || '').includes('require-trusted-types-for'), false);
@@ -59,15 +64,17 @@ test('vercel.json preserves frontend-only SPA routing, dotted slugs, content-typ
   assert.equal(ardHeaderMap.get('Access-Control-Allow-Origin'), '*');
 });
 
-test('index.html has bounded preconnects, critical Latin font preload, and navbar logo WebP is under 15 KiB', async () => {
+test('index.html has bounded crossorigin preconnects, critical Latin font preload, and navbar logo WebP is under 8 KiB', async () => {
   const html = await fs.readFile(path.join(FRONTEND_DIR, 'index.html'), 'utf8');
   const preconnects = html.match(/rel="preconnect"/g) ?? [];
   assert.ok(preconnects.length >= 2 && preconnects.length <= 4, `Expected <= 4 preconnects, got ${preconnects.length}`);
+  assert.match(html, /rel="preconnect" href="https:\/\/s4\.anilist\.co" crossorigin/);
+  assert.match(html, /rel="preconnect" href="https:\/\/wsrv\.nl" crossorigin/);
   assert.match(html, /rel="preload" href="\/assets\/fonts\/geist-latin-wght-normal\.woff2" as="font" type="font\/woff2" crossorigin/);
 
   const webpStat = await fs.stat(path.join(FRONTEND_DIR, 'public/assets/branding/7anime-logo.webp'));
   const pngStat = await fs.stat(path.join(FRONTEND_DIR, 'public/assets/branding/7anime-logo.png'));
-  assert.ok(webpStat.size < 15 * 1024, `Expected WebP logo < 15 KiB, got ${webpStat.size}`);
+  assert.ok(webpStat.size < 8 * 1024, `Expected WebP logo < 8 KiB, got ${webpStat.size}`);
   assert.ok(pngStat.size > 0, 'Original PNG logo must remain as fallback');
 
   const logoTsx = await fs.readFile(path.join(FRONTEND_DIR, 'src/components/common/Logo.tsx'), 'utf8');
@@ -77,17 +84,25 @@ test('index.html has bounded preconnects, critical Latin font preload, and navba
   assert.match(logoTsx, /decoding="async"/);
 });
 
-test('HomePage enforces active-only initial hero loading, small thumbnails, and accessible View All labels', async () => {
+test('HomePage, MediaCarousel, AnimeCard, and Supabase enforce LCP, ARIA, wsrv.nl fallback, and guest bundle deferral', async () => {
   const homeTsx = await fs.readFile(path.join(FRONTEND_DIR, 'src/pages/HomePage.tsx'), 'utf8');
   assert.match(homeTsx, /loadedSlides\.includes\(idx\)/);
+  assert.match(homeTsx, /const isFirstSlide = idx === 0;/);
   assert.match(homeTsx, /viewAllAriaLabel="View all popular anime"/);
   assert.match(homeTsx, /viewAllAriaLabel="View all movies"/);
   assert.match(homeTsx, /viewAllAriaLabel=\{`View all \$\{selectedGenre\.toLowerCase\(\)\} anime`\}/);
   assert.match(homeTsx, /'View all newest anime'/);
   assert.match(homeTsx, /thumbnail:\s*a\.poster \|\| a\.banner/);
 
+  const carouselTsx = await fs.readFile(path.join(FRONTEND_DIR, 'src/components/MediaCarousel.tsx'), 'utf8');
+  assert.doesNotMatch(carouselTsx, /<div className="carousel-edge-nav"\s+aria-hidden="true"/);
+  assert.match(carouselTsx, /<ChevronLeft size=\{18\} aria-hidden="true" \/>/);
+  assert.match(carouselTsx, /disabled=\{!canNext\}/);
+  assert.match(carouselTsx, /tabIndex=\{canNext \? undefined : -1\}/);
+
   const supabaseTs = await fs.readFile(path.join(FRONTEND_DIR, 'src/services/supabase.ts'), 'utf8');
   assert.match(supabaseTs, /import\('@supabase\/supabase-js'\)/);
+  assert.match(supabaseTs, /export function hasStoredSupabaseSession/);
 
   const appCtx = await fs.readFile(path.join(FRONTEND_DIR, 'src/context/AppContext.tsx'), 'utf8');
   const stripNonPkceIdx = appCtx.indexOf('if (hasSensitiveQueryParams && !hasPkceCode)');
@@ -98,8 +113,62 @@ test('HomePage enforces active-only initial hero loading, small thumbnails, and 
   assert.ok(stripNonPkceIdx > 0 && getClientCallbackIdx > stripNonPkceIdx);
   assert.ok(attachIdx > getClientCallbackIdx && getSessionIdx > attachIdx && clearPkceIdx > getSessionIdx);
   assert.match(appCtx, /let listenerAttached = false;/);
+  assert.match(appCtx, /hasStoredSupabaseSession\(\)/);
 
   const animeCard = await fs.readFile(path.join(FRONTEND_DIR, 'src/components/AnimeCard.tsx'), 'utf8');
-  assert.match(animeCard, /!anime\.poster\.includes\('\/cover\/large\/'\)/);
+  assert.match(animeCard, /getOptimizedCoverProps/);
   assert.match(animeCard, /onError=\{handlePosterError\}/);
+
+  const optimizeTs = await fs.readFile(path.join(FRONTEND_DIR, 'src/utils/optimizeImage.ts'), 'utf8');
+  assert.match(optimizeTs, /https:\/\/wsrv\.nl\/\?url=/);
+  assert.match(optimizeTs, /&output=webp&q=/);
+  assert.match(optimizeTs, /img\.src = rawOriginalUrl/);
+});
+
+test('Cloudflare Turnstile, ResetPasswordPage route, and hash/PKCE recovery handling are wired cleanly', async () => {
+  const vercelRaw = await fs.readFile(path.join(REPO_ROOT, 'vercel.json'), 'utf8');
+  const vercelCfg = JSON.parse(vercelRaw);
+  const globalHeaders = vercelCfg.headers.find((h: any) => h.source === '/(.*)')?.headers ?? [];
+  const csp = String(
+    globalHeaders.find((h: any) => h.key === 'Content-Security-Policy-Report-Only')?.value ?? ''
+  );
+  assert.match(csp, /https:\/\/challenges\.cloudflare\.com/);
+
+  const appTsx = await fs.readFile(path.join(FRONTEND_DIR, 'src/App.tsx'), 'utf8');
+  assert.match(appTsx, /path="\/reset-password"/);
+  assert.match(appTsx, /path="\/update-password"/);
+
+  const turnstileSvc = await fs.readFile(
+    path.join(FRONTEND_DIR, 'src/services/turnstile.ts'),
+    'utf8'
+  );
+  assert.match(turnstileSvc, /https:\/\/challenges\.cloudflare\.com\/turnstile\/v0\/api\.js/);
+
+  const turnstileTsx = await fs.readFile(
+    path.join(FRONTEND_DIR, 'src/components/auth/TurnstileWidget.tsx'),
+    'utf8'
+  );
+  assert.match(turnstileTsx, /TURNSTILE_SCRIPT_SRC/);
+  assert.match(turnstileTsx, /expired-callback/);
+  assert.match(turnstileTsx, /error-callback/);
+
+  const dialogsTsx = await fs.readFile(path.join(FRONTEND_DIR, 'src/components/Dialogs.tsx'), 'utf8');
+  assert.match(dialogsTsx, /<TurnstileWidget[\s\S]*action="login"/);
+  assert.match(dialogsTsx, /<TurnstileWidget[\s\S]*action="signup"/);
+  assert.match(dialogsTsx, /<TurnstileWidget[\s\S]*action="forgot_password"/);
+  assert.match(dialogsTsx, /\/reset-password/);
+  assert.match(dialogsTsx, /resetCaptchaChallenge/);
+
+  const resetTsx = await fs.readFile(
+    path.join(FRONTEND_DIR, 'src/pages/ResetPasswordPage.tsx'),
+    'utf8'
+  );
+  assert.match(resetTsx, /emailAuth\.updatePassword/);
+  assert.match(resetTsx, /emailAuth\.requestPasswordReset/);
+  assert.match(resetTsx, /<TurnstileWidget/);
+
+  const appCtx = await fs.readFile(path.join(FRONTEND_DIR, 'src/context/AppContext.tsx'), 'utf8');
+  assert.match(appCtx, /hashParams/);
+  assert.match(appCtx, /otp_expired/);
+  assert.match(appCtx, /setRecoveryError/);
 });

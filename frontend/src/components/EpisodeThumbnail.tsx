@@ -1,5 +1,9 @@
 import React, { useState } from 'react';
 import { imageTracker } from '@/src/services/cache';
+import {
+  getOptimizedThumbProps,
+  handleOptimizedImageError,
+} from '@/src/utils/optimizeImage';
 
 export interface EpisodeThumbnailProps {
   src?: string | null;
@@ -49,14 +53,21 @@ export const EpisodeThumbnail: React.FC<EpisodeThumbnailProps> = ({
     return wrapInPlaceholderDiv ? <div className="cw-placeholder">{badge}</div> : badge;
   }
 
+  const thumbOpt = getOptimizedThumbProps(src, 480);
+
   return (
     <img
-      src={src}
+      src={thumbOpt.src}
       alt={alt}
+      width={320}
+      height={180}
       loading={loading}
-      onError={() => {
-        if (src) imageTracker.markBroken(src);
-        setHasError(true);
+      decoding="async"
+      onError={(e) => {
+        handleOptimizedImageError(e, src, undefined, () => {
+          imageTracker.markBroken(src);
+          setHasError(true);
+        });
       }}
       className={className}
       style={{

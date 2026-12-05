@@ -22,6 +22,10 @@ import {
 } from '@/src/services/scheduleService';
 import type { AiringScheduleItem } from '@7anime/shared';
 import { EmptyState, ErrorState, GridSkeleton } from '@/src/components/Skeletons';
+import {
+  getOptimizedThumbProps,
+  handleOptimizedImageError,
+} from '@/src/utils/optimizeImage';
 
 type FormatFilter = 'ALL' | 'TV' | 'MOVIE' | 'ONA_OVA' | 'SPECIAL';
 type StatusFilter = 'ALL' | 'UPCOMING' | 'RELEASED';
@@ -533,19 +537,25 @@ export const SchedulePage: React.FC = () => {
                   }}
                 >
                   <img
-                    src={ep.poster}
+                    src={getOptimizedThumbProps(ep.poster, 200).src}
                     alt={ep.title}
+                    width={84}
+                    height={118}
                     loading="lazy"
+                    decoding="async"
                     style={{
                       width: '100%',
                       height: '100%',
                       objectFit: 'cover',
                       transition: 'transform 0.25s ease',
                     }}
-                    onError={(e) => {
-                      (e.currentTarget as HTMLImageElement).src =
-                        'https://placehold.co/160x220/14141e/ffffff?text=7Anime';
-                    }}
+                    onError={(e) =>
+                      handleOptimizedImageError(
+                        e,
+                        ep.poster,
+                        'https://placehold.co/160x220/14141e/ffffff?text=7Anime'
+                      )
+                    }
                   />
                   <span
                     style={{

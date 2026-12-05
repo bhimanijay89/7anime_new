@@ -147,7 +147,7 @@ export function useAnimeCommunity(
 
     if (!user || !apiClient.isAuthenticated()) {
       setAuthOpen(true);
-      showToast('Please sign in with Google or Discord to like anime.');
+      showToast('Please sign in to like anime.');
       return;
     }
 
@@ -217,9 +217,16 @@ export function useAnimeCommunity(
       if (apiErr?.status === 401 || apiErr?.errorCode === 'AUTH_SESSION_INVALID') {
         setAuthOpen(true);
       }
-      if (apiErr?.errorCode === 'LIKES_TABLE_NOT_MIGRATED') {
+      if (
+        apiErr?.errorCode === 'LIKES_TABLE_NOT_MIGRATED' ||
+        apiErr?.errorCode === 'DATABASE_CONNECTION_FAILED' ||
+        apiErr?.errorCode === 'SUPABASE_NOT_CONFIGURED'
+      ) {
         currentEntry.likeErrorCode = apiErr.errorCode;
         currentEntry.likeDiagnostic = apiErr.message;
+      } else {
+        currentEntry.likeErrorCode = null;
+        currentEntry.likeDiagnostic = null;
       }
       const message = err instanceof Error ? err.message : 'Unable to update like right now.';
       showToast(message, 'error');

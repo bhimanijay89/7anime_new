@@ -1,5 +1,9 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { getSupabaseClient, signOutSupabase } from '@/src/services/supabase';
+import {
+  getSupabaseClient,
+  hasStoredSupabaseSession,
+  signOutSupabase,
+} from '@/src/services/supabase';
 import {
   DEFAULT_LOCALE,
   detectBrowserLocale,
@@ -302,13 +306,16 @@ interface AppContextValue {
 
   // Auth & Profile
   user: UserProfile | null;
+  authInitializing: boolean;
   applyVerifiedAuthSession: (
     meData: UserProfileResponse,
     fallbackProvider?: AuthProvider,
     options?: { toastMessage?: string; closeAuthModal?: boolean }
   ) => void;
   passwordRecoveryActive: boolean;
+  recoveryError: string | null;
   clearPasswordRecovery: () => void;
+  clearRecoveryError: () => void;
   signOut: () => void;
   updateUserProfile: (patch: Partial<UserProfile>) => void;
 
@@ -475,7 +482,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   // Never hydrate authenticated user from unverified localStorage before session verification completes
   const [user, setUser] = useState<UserProfile | null>(null);
+  const [authInitializing, setAuthInitializing] = useState<boolean>(true);
   const [passwordRecoveryActive, setPasswordRecoveryActive] = useState(false);
+  const [recoveryError, setRecoveryError] = useState<string | null>(null);
 
   const [recentSearches, setRecentSearches] = useState<string[]>(() => {
     try {
@@ -671,9 +680,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   // Refs to track active user ID and ongoing sync to prevent duplicate session initialization
   const currentUserIdRef = useRef<string | null>(null);
   const isSyncingRef = useRef<boolean>(false);
+  const ensureAuthListenerRef = useRef<(() => Promise<void>) | null>(null);
 
   const clearPasswordRecovery = useCallback(() => {
     setPasswordRecoveryActive(false);
+  }, []);
+
+  const clearRecoveryError = useCallback(() => {
+    setRecoveryError(null);
   }, []);
 
   const applyVerifiedAuthSession = useCallback(
@@ -704,7 +718,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const syncUserProfile = async (
       session: any,
       fallbackProvider: AuthProvider = 'email',
-      showWelcomeToast = true
+      showWelcomeToast = true,
+      closeAuthModal = true
     ): Promise<boolean> => {
       if (!session?.access_token || !session?.user?.id) return false;
       if (isSyncingRef.current) return false;
@@ -727,7 +742,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         const profile = buildUserProfileFromMeData(meData, fallbackProvider);
         applyVerifiedAuthSession(meData, fallbackProvider, {
           toastMessage: showWelcomeToast ? `Signed in as ${profile.username}` : undefined,
-          closeAuthModal: true,
+          closeAuthModal,
         });
         return true;
       } catch (err) {
@@ -744,6 +759,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     let authUnsubscribe: (() => void) | null = null;
     let listenerAttached = false;
 
+    const isOnRecoveryRoute = () =>
+      typeof window !== 'undefined' &&
+      (window.location.pathname === '/reset-password' || window.location.pathname === '/update-password');
+
     const attachSupabaseAuthListener = (sb: Awaited<ReturnType<typeof getSupabaseClient>>) => {
       if (!isMounted || listenerAttached) return;
       listenerAttached = true;
@@ -754,16 +773,20 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
         if ((event === 'SIGNED_IN' || event === 'TOKEN_REFRESHED' || event === 'PASSWORD_RECOVERY') && session) {
           apiClient.saveSession(session);
+          if (event === 'PASSWORD_RECOVERY') {
+            setRecoveryError(null);
+            setPasswordRecoveryActive(true);
+            if (!isOnRecoveryRoute()) {
+              setAuthOpen(true);
+            }
+          }
           if (currentUserIdRef.current !== session.user.id) {
             await syncUserProfile(
               session,
               (session.user.app_metadata?.provider as AuthProvider) || 'email',
-              event !== 'TOKEN_REFRESHED' && event !== 'PASSWORD_RECOVERY'
+              event !== 'TOKEN_REFRESHED' && event !== 'PASSWORD_RECOVERY',
+              event !== 'PASSWORD_RECOVERY' && !isOnRecoveryRoute()
             );
-          }
-          if (event === 'PASSWORD_RECOVERY') {
-            setPasswordRecoveryActive(true);
-            setAuthOpen(true);
           }
         } else if (event === 'SIGNED_OUT') {
           const tokenBeforeClear = apiClient.getAuthToken();
@@ -780,11 +803,18 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const initializeAuth = async () => {
       try {
         const params = new URLSearchParams(window.location.search);
+        const rawHash = window.location.hash || '';
+        const hashParams = new URLSearchParams(rawHash.startsWith('#') ? rawHash.slice(1) : rawHash);
         const authTicket = params.get('auth_ticket');
         const authError =
-          params.get('auth_error') || params.get('error_description') || params.get('error');
+          params.get('auth_error') ||
+          params.get('error_description') ||
+          params.get('error') ||
+          hashParams.get('error_description') ||
+          hashParams.get('error');
+        const errorCode = params.get('error_code') || hashParams.get('error_code') || '';
         const hasPkceCode = params.has('code');
-        const rawHash = window.location.hash || '';
+        const hasRecoveryHash = hashParams.get('type') === 'recovery';
         const hasSupabaseHashCallback = /(?:^|[#&])(?:access_token|refresh_token|type=(?:recovery|signup|email|magiclink)|error)=/.test(
           rawHash
         );
@@ -797,14 +827,23 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
         // Clean non-Supabase parameters immediately; keep ?code= intact until Supabase PKCE exchange runs
         if (hasSensitiveQueryParams && !hasPkceCode) {
-          window.history.replaceState({}, document.title, window.location.pathname + rawHash);
+          window.history.replaceState({}, document.title, window.location.pathname + (hasSupabaseHashCallback ? '' : rawHash));
         }
 
         if (authError) {
-          if (hasPkceCode) {
+          if (hasPkceCode || rawHash) {
             window.history.replaceState({}, document.title, window.location.pathname);
           }
-          showToast(decodeURIComponent(authError), 'error');
+          const decodedError = decodeURIComponent(authError.replace(/\+/g, ' '));
+          const isExpiredOrInvalidLink =
+            errorCode === 'otp_expired' || /expired|invalid/i.test(decodedError);
+          const friendlyError = isExpiredOrInvalidLink
+            ? 'This password reset or verification link is invalid or has expired. Please request a new one.'
+            : decodedError;
+          if (isOnRecoveryRoute() || hasRecoveryHash || isExpiredOrInvalidLink) {
+            setRecoveryError(friendlyError);
+          }
+          showToast(friendlyError, 'error');
           return;
         }
 
@@ -828,14 +867,31 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             window.history.replaceState({}, document.title, window.location.pathname);
           }
           if (supaErr) {
-            showToast(supaErr.message || 'Authentication failed. Please try signing in again.', 'error');
+            const msg = supaErr.message || 'Authentication link is invalid or has expired.';
+            if (isOnRecoveryRoute() || hasRecoveryHash) {
+              setRecoveryError(msg);
+            }
+            showToast(msg, 'error');
             return;
           }
           if (supaSessionData?.session) {
+            const isRecoverySession = isOnRecoveryRoute() || hasRecoveryHash;
+            if (isRecoverySession) {
+              setRecoveryError(null);
+              setPasswordRecoveryActive(true);
+            }
             const callbackProvider =
               (supaSessionData.session.user?.app_metadata?.provider as AuthProvider) ||
               (hasPkceCode ? 'discord' : 'email');
-            await syncUserProfile(supaSessionData.session, callbackProvider, !hasSupabaseHashCallback);
+            await syncUserProfile(
+              supaSessionData.session,
+              callbackProvider,
+              !isRecoverySession && !hasSupabaseHashCallback,
+              !isRecoverySession
+            );
+            return;
+          } else if (isOnRecoveryRoute() || hasRecoveryHash) {
+            setRecoveryError('This password reset link is invalid or has already been used. Please request a new reset link.');
             return;
           }
         }
@@ -860,25 +916,43 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         console.warn('[AppContext] Auth initialization error:', err);
         currentUserIdRef.current = null;
         if (isMounted) setUser(null);
+      } finally {
+        if (isMounted) setAuthInitializing(false);
       }
     };
+
+    const ensureSupabaseAuthListener = async () => {
+      if (!isMounted || listenerAttached) return;
+      const sb = await getSupabaseClient();
+      attachSupabaseAuthListener(sb);
+    };
+    ensureAuthListenerRef.current = ensureSupabaseAuthListener;
 
     const setupAuthAndRestore = async () => {
       await initializeAuth();
       if (!isMounted) return;
 
-      // 4. Lazily attach Supabase auth state change listener if not already attached during callback handling
-      const sb = await getSupabaseClient();
-      attachSupabaseAuthListener(sb);
+      // 4. Defer `@supabase/supabase-js` import unless a local session already exists
+      if (hasStoredSupabaseSession() || apiClient.isAuthenticated()) {
+        await ensureSupabaseAuthListener();
+      }
     };
 
     void setupAuthAndRestore();
 
     return () => {
       isMounted = false;
+      ensureAuthListenerRef.current = null;
       authUnsubscribe?.();
     };
   }, [applyVerifiedAuthSession, showToast]);
+
+  // Load & attach Supabase listener lazily when user initiates sign-in or becomes authenticated
+  useEffect(() => {
+    if (authOpen || user) {
+      void ensureAuthListenerRef.current?.();
+    }
+  }, [authOpen, user]);
 
   const signOut = useCallback(() => {
     const outgoingToken = apiClient.getAuthToken();
@@ -1179,9 +1253,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setDiscordPrefs,
       resetPlayerPrefs,
       user,
+      authInitializing,
       applyVerifiedAuthSession,
       passwordRecoveryActive,
+      recoveryError,
       clearPasswordRecovery,
+      clearRecoveryError,
       signOut,
       updateUserProfile,
       library,
@@ -1239,9 +1316,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       discordPrefs,
       resetPlayerPrefs,
       user,
+      authInitializing,
       applyVerifiedAuthSession,
       passwordRecoveryActive,
+      recoveryError,
       clearPasswordRecovery,
+      clearRecoveryError,
       signOut,
       updateUserProfile,
       library,

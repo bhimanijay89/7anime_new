@@ -9,6 +9,10 @@ import { extractCookie, isUserEmailVerified, optionalAuth, requireAuth } from '.
 import {
   authStore,
   checkUsernameAvailability,
+  emailPasswordLogin,
+  emailSignup,
+  emailVerifyOtp,
+  emailResendOtp,
   exchangeAuthTicket,
   getMe,
   getSessionState,
@@ -18,6 +22,11 @@ import {
   updateProfile,
   updateWatchlist,
 } from '../controllers/auth.controller.js';
+import {
+  DistributedAuthRateLimiter,
+  hashIdentifierForRateLimit,
+  type RedisCommandClient,
+} from '../services/auth/rate-limiter.service.js';
 import { getJwtExpirationMs, supabaseService } from '../services/supabase/supabase.service.js';
 
 function createFakeJwt(expUnixSeconds: number): string {
@@ -392,12 +401,12 @@ test('7. sendPasswordReset validates email, blocks caller resetCodeOrUrl injecti
   assert.equal(invalidMock.getStatus(), 400);
 
   const origClient = (supabaseService as any).client;
+  const origCreateEphemeral = supabaseService.createEphemeralAuthClient.bind(supabaseService);
   const origIsReady = supabaseService.isReady.bind(supabaseService);
   let capturedEmail: string | null = null;
   let capturedRedirect: string | undefined;
 
-  supabaseService.isReady = () => true;
-  (supabaseService as any).client = {
+  const mockAuthClient = {
     auth: {
       async resetPasswordForEmail(email: string, opts?: { redirectTo?: string }) {
         capturedEmail = email;
@@ -407,10 +416,15 @@ test('7. sendPasswordReset validates email, blocks caller resetCodeOrUrl injecti
     },
   };
 
+  supabaseService.isReady = () => true;
+  (supabaseService as any).client = mockAuthClient;
+  supabaseService.createEphemeralAuthClient = () => mockAuthClient as any;
+
   try {
     const req = {
+      ip: `198.51.100.${(Date.now() % 180) + 10}`,
       body: {
-        email: 'someone@7anime.example',
+        email: `someone-${Date.now()}@7anime.example`,
         resetCodeOrUrl: 'https://evil-phishing.example/steal',
       },
     } as Request;
@@ -418,12 +432,14 @@ test('7. sendPasswordReset validates email, blocks caller resetCodeOrUrl injecti
     await sendPasswordReset(req, mock.res);
     assert.equal(mock.getStatus(), 200);
     assert.equal(mock.getBody()?.success, true);
-    assert.equal(capturedEmail, 'someone@7anime.example');
+    assert.equal(capturedEmail, req.body.email);
     assert.notEqual(capturedRedirect, 'https://evil-phishing.example/steal');
-    assert.doesNotMatch(mock.getBody()?.message || '', /someone@7anime\.example/);
+    assert.match(String(capturedRedirect || ''), /\/reset-password$/);
+    assert.doesNotMatch(mock.getBody()?.message || '', /7anime\.example/);
   } finally {
     supabaseService.isReady = origIsReady;
     (supabaseService as any).client = origClient;
+    supabaseService.createEphemeralAuthClient = origCreateEphemeral;
   }
 });
 
@@ -772,5 +788,240 @@ test('getSessionState returns HTTP 200 authenticated=false for guests with no-st
   } finally {
     supabaseService.verifyUserToken = origVerify;
     supabaseService.getUserProfile = origProfile;
+  }
+});
+
+test('DistributedAuthRateLimiter enforces atomic Redis limits, failed-login cooldown, multi-IP isolation, expiration, concurrency, and fail-safe outage mode', async () => {
+  let fakeNow = 1_000_000;
+  const redisData = new Map<string, { count: number; expiresAt: number }>();
+
+  const mockRedis: RedisCommandClient = {
+    async evalAtomicCounter(key, windowMs) {
+      const cur = redisData.get(key);
+      if (!cur || fakeNow >= cur.expiresAt) {
+        const next = { count: 1, expiresAt: fakeNow + windowMs };
+        redisData.set(key, next);
+        return { count: 1, ttlMs: windowMs };
+      }
+      cur.count += 1;
+      return { count: cur.count, ttlMs: Math.max(1000, cur.expiresAt - fakeNow) };
+    },
+    async peekCounter(key) {
+      const cur = redisData.get(key);
+      if (!cur || fakeNow >= cur.expiresAt) {
+        redisData.delete(key);
+        return { count: 0, ttlMs: -1 };
+      }
+      return { count: cur.count, ttlMs: Math.max(1000, cur.expiresAt - fakeNow) };
+    },
+    async deleteKey(key) {
+      redisData.delete(key);
+    },
+  };
+
+  const limiter = new DistributedAuthRateLimiter({
+    redisClient: mockRedis,
+    isProduction: () => true,
+    policy: {
+      loginWindowMs: 60_000,
+      loginIpMax: 10,
+      loginFailWindowMs: 60_000,
+      loginFailAccountMax: 3,
+      loginFailIpMax: 10,
+      signupWindowMs: 60_000,
+      signupIpMax: 3,
+      signupAccountMax: 2,
+      recoveryWindowMs: 60_000,
+      recoveryIpMax: 3,
+      recoveryAccountMax: 2,
+      otpWindowMs: 60_000,
+      otpIpMax: 4,
+      otpAccountMax: 3,
+      failClosedInProd: true,
+    },
+  });
+
+  // 1. Repeated failed sign-in attempts trigger cooldown on (ip + hashed account) ONLY, preventing cross-IP account-lockout DoS
+  for (let i = 0; i < 3; i++) {
+    const pre = await limiter.checkAuthAction('login', '198.51.100.10', 'victim@7anime.example');
+    assert.equal(pre.allowed, true);
+    await limiter.recordLoginOutcome('failure', '198.51.100.10', 'victim@7anime.example');
+  }
+  const blockedLogin = await limiter.checkAuthAction('login', '198.51.100.10', 'victim@7anime.example');
+  assert.equal(blockedLogin.allowed, false);
+  assert.ok(blockedLogin.retryAfterSec >= 1);
+
+  // Victim logging in from legitimate IP B must NOT be locked out by attacker on IP A
+  const victimOtherIp = await limiter.checkAuthAction('login', '198.51.100.99', 'victim@7anime.example');
+  assert.equal(victimOtherIp.allowed, true);
+
+  for (const key of redisData.keys()) {
+    assert.equal(key.includes('victim@7anime.example'), false, 'Raw email must never be stored in Redis keys');
+  }
+  const attackerPairKey = `auth:rl:login:fail:ip_acct:198.51.100.10:${hashIdentifierForRateLimit('victim@7anime.example')}`;
+  assert.ok(redisData.has(attackerPairKey));
+
+  // Window expiration restores access cleanly
+  fakeNow += 65_000;
+  const afterExpiryLogin = await limiter.checkAuthAction('login', '198.51.100.10', 'victim@7anime.example');
+  assert.equal(afterExpiryLogin.allowed, true);
+
+  // Success on IP B clears ONLY IP B's failure counter, never attacker IP A or global IP fail tracker
+  await limiter.recordLoginOutcome('failure', '198.51.100.10', 'victim@7anime.example');
+  await limiter.recordLoginOutcome('failure', '198.51.100.99', 'victim@7anime.example');
+  await limiter.recordLoginOutcome('success', '198.51.100.99', 'victim@7anime.example');
+  assert.equal(
+    (await limiter.peekLimit(`auth:rl:login:fail:ip_acct:198.51.100.99:${hashIdentifierForRateLimit('victim@7anime.example')}`, 3)).count,
+    0
+  );
+  assert.equal((await limiter.peekLimit(attackerPairKey, 3)).count, 1);
+
+  // 2. Multi-IP isolation & concurrent signup burst safety
+  const concurrentSignups = await Promise.all(
+    Array.from({ length: 5 }, (_, idx) => limiter.checkAuthAction('signup', '198.51.100.20', `u${idx}@example.com`))
+  );
+  assert.equal(concurrentSignups.filter((r) => r.allowed).length, 3);
+  assert.equal(concurrentSignups.filter((r) => !r.allowed).length, 2);
+
+  const otherIpSignup = await limiter.checkAuthAction('signup', '198.51.100.21', 'other@example.com');
+  assert.equal(otherIpSignup.allowed, true);
+
+  // 3. Repeated password recovery caps per (ip + account) without letting IP A exhaust victim on IP B
+  assert.equal((await limiter.checkAuthAction('recovery', '198.51.100.30', 'reset@example.com')).allowed, true);
+  assert.equal((await limiter.checkAuthAction('recovery', '198.51.100.30', 'reset@example.com')).allowed, true);
+  const blockedSameIpRecovery = await limiter.checkAuthAction('recovery', '198.51.100.30', 'reset@example.com');
+  assert.equal(blockedSameIpRecovery.allowed, false);
+  assert.equal((await limiter.checkAuthAction('recovery', '198.51.100.31', 'reset@example.com')).allowed, true);
+
+  // 4. Production fail-closed protection when Redis errors
+  const brokenLimiter = new DistributedAuthRateLimiter({
+    redisClient: {
+      async evalAtomicCounter() {
+        throw new Error('ECONNREFUSED');
+      },
+      async peekCounter() {
+        throw new Error('ECONNREFUSED');
+      },
+      async deleteKey() {},
+    },
+    isProduction: () => true,
+    policy: { failClosedInProd: true, recoveryIpMax: 5, recoveryWindowMs: 60_000 },
+  });
+  const outageResult = await brokenLimiter.checkAuthAction('recovery', '203.0.113.5', 'x@example.com');
+  assert.equal(outageResult.allowed, false);
+  assert.equal(outageResult.degradedUnavailable, true);
+  assert.ok(outageResult.retryAfterSec >= 1);
+});
+
+test('Server-enforced email auth gateway observes GoTrue outcomes, enforces 429 + Retry-After, and removes client outcome tampering', async () => {
+  const authRouteSrc = await fs.readFile(
+    path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../routes/auth.route.ts'),
+    'utf8'
+  );
+  assert.equal(authRouteSrc.includes('/rate-limit/outcome'), false, 'Client-spoofable outcome route must stay removed');
+  assert.equal(authRouteSrc.includes('/rate-limit/check'), false, 'Voluntary check route must stay removed');
+  assert.match(authRouteSrc, /authRouter\.post\('\/email\/login',\s*emailPasswordLogin\)/);
+  assert.match(authRouteSrc, /authRouter\.post\('\/email\/signup',\s*emailSignup\)/);
+  assert.match(authRouteSrc, /authRouter\.post\('\/email\/verify-otp',\s*emailVerifyOtp\)/);
+  assert.match(authRouteSrc, /authRouter\.post\('\/email\/resend',\s*emailResendOtp\)/);
+  assert.match(authRouteSrc, /authRouter\.post\('\/email\/recovery',\s*sendPasswordReset\)/);
+
+  const origCreateEphemeral = supabaseService.createEphemeralAuthClient.bind(supabaseService);
+  const origEnsure = supabaseService.ensureProfileForVerifiedUser;
+  let lastCaptchaSeen: string | undefined;
+  let badCredentialGoTrueCalls = 0;
+
+  supabaseService.createEphemeralAuthClient = () =>
+    ({
+      auth: {
+        async signInWithPassword({ email, password, options }: any) {
+          lastCaptchaSeen = options?.captchaToken;
+          if (options?.captchaToken === 'bad-captcha') {
+            return { data: { session: null, user: null }, error: { code: 'captcha_failed', message: 'captcha verification process failed', status: 400 } };
+          }
+          if (password === 'CorrectPass!123') {
+            return {
+              data: {
+                session: {
+                  access_token: 'gw-jwt-1',
+                  refresh_token: 'gw-rt-1',
+                  expires_at: Math.floor(Date.now() / 1000) + 3600,
+                  expires_in: 3600,
+                  token_type: 'bearer',
+                  user: { id: 'u-gw-1', email, email_confirmed_at: '2026-01-01T00:00:00Z', app_metadata: { provider: 'email' } },
+                },
+                user: { id: 'u-gw-1', email, email_confirmed_at: '2026-01-01T00:00:00Z', app_metadata: { provider: 'email' } },
+              },
+              error: null,
+            };
+          }
+          badCredentialGoTrueCalls += 1;
+          return { data: { session: null, user: null }, error: { code: 'invalid_credentials', message: 'Invalid login credentials', status: 400 } };
+        },
+        async verifyOtp() {
+          return { data: { session: null, user: null }, error: { code: 'otp_expired', message: 'Token expired', status: 400 } };
+        },
+        async resend() {
+          return { error: null };
+        },
+      },
+    }) as any;
+  supabaseService.ensureProfileForVerifiedUser = async () => ({ success: true });
+
+  try {
+    const email = `gw-brute-${Date.now()}@7anime.example`;
+    const attackerIp = `198.51.100.${(Date.now() % 180) + 10}`;
+
+    // CAPTCHA errors return 400 without consuming credential lockouts
+    const badCaptchaRes = createMockRes();
+    await emailPasswordLogin(
+      { ip: attackerIp, body: { email, password: 'Wrong!', captchaToken: 'bad-captcha' } } as unknown as Request,
+      badCaptchaRes.res
+    );
+    assert.equal(badCaptchaRes.getStatus(), 400);
+    assert.equal(badCaptchaRes.getBody()?.errorCode, 'captcha_failed');
+
+    // Server observes 5 bad credentials from GoTrue and blocks attempt 6 BEFORE reaching GoTrue (HTTP 429 + Retry-After)
+    const attemptStatuses: number[] = [];
+    let finalHeaders: Record<string, string> = {};
+    for (let i = 0; i < 6; i++) {
+      const m = createMockRes();
+      await emailPasswordLogin(
+        { ip: attackerIp, body: { email, password: 'WrongPassword!', captchaToken: 'ok-token' } } as unknown as Request,
+        m.res
+      );
+      attemptStatuses.push(m.getStatus());
+      finalHeaders = m.getHeaders();
+    }
+    assert.equal(lastCaptchaSeen, 'ok-token');
+    assert.equal(badCredentialGoTrueCalls, 5, '6th attempt must be blocked before calling GoTrue');
+    assert.deepEqual(attemptStatuses, [401, 401, 401, 401, 401, 429]);
+    assert.ok(Number(finalHeaders['retry-after']) >= 1);
+
+    // Legitimate user from another IP is NOT locked out and receives HttpOnly cookie + session
+    const validRes = createMockRes();
+    await emailPasswordLogin(
+      { ip: '203.0.113.77', body: { email, password: 'CorrectPass!123', captchaToken: 'ok-token' } } as unknown as Request,
+      validRes.res
+    );
+    assert.equal(validRes.getStatus(), 200);
+    assert.equal(validRes.getBody()?.success, true);
+    assert.equal(validRes.getBody()?.session?.access_token, 'gw-jwt-1');
+
+    // Gateway signup/otp/resend reject malformed input cleanly before touching Supabase
+    const badSignup = createMockRes();
+    await emailSignup({ ip: attackerIp, body: { email: 'bad', username: 'a', password: '123' } } as unknown as Request, badSignup.res);
+    assert.equal(badSignup.getStatus(), 400);
+
+    const badOtp = createMockRes();
+    await emailVerifyOtp({ ip: attackerIp, body: { email, token: 'abc' } } as unknown as Request, badOtp.res);
+    assert.equal(badOtp.getStatus(), 400);
+
+    const okResend = createMockRes();
+    await emailResendOtp({ ip: attackerIp, body: { email, captchaToken: 'ok-token' }, headers: {} } as unknown as Request, okResend.res);
+    assert.equal(okResend.getStatus(), 200);
+  } finally {
+    supabaseService.createEphemeralAuthClient = origCreateEphemeral;
+    supabaseService.ensureProfileForVerifiedUser = origEnsure;
   }
 });

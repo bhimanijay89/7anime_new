@@ -5,7 +5,7 @@ import { Logo } from './common/Logo';
 export const BrandMark: React.FC<{ compact?: boolean }> = ({ compact = false }) => {
   return (
     <Link to="/" className="sitebar__brand" aria-label="7Anime Home" title="7Anime — More Than Anime">
-      <Logo variant={compact ? 'mark' : 'full'} size={compact ? 'sm' : 'md'} priority />
+      <Logo variant={compact ? 'mark' : 'full'} size={compact ? 'sm' : 'lg'} priority />
     </Link>
   );
 };

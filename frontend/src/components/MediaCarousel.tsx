@@ -70,27 +70,27 @@ export const MediaCarousel: React.FC<MediaCarouselProps> = ({
         <div ref={trackRef} className="row-track embla-viewport native-shelf">
           {children}
         </div>
-        <div className="carousel-edge-nav" aria-hidden="true">
-          {canPrev && (
-            <button
-              type="button"
-              className="carousel-edge-prev"
-              aria-label="Scroll left"
-              onClick={() => scrollByPage(-1)}
-            >
-              <ChevronLeft size={18} />
-            </button>
-          )}
-          {canNext && (
-            <button
-              type="button"
-              className="carousel-edge-next"
-              aria-label="Scroll right"
-              onClick={() => scrollByPage(1)}
-            >
-              <ChevronRight size={18} />
-            </button>
-          )}
+        <div className="carousel-edge-nav">
+          <button
+            type="button"
+            className="carousel-edge-prev"
+            aria-label="Scroll left"
+            disabled={!canPrev}
+            tabIndex={canPrev ? undefined : -1}
+            onClick={() => scrollByPage(-1)}
+          >
+            <ChevronLeft size={18} aria-hidden="true" />
+          </button>
+          <button
+            type="button"
+            className="carousel-edge-next"
+            aria-label="Scroll right"
+            disabled={!canNext}
+            tabIndex={canNext ? undefined : -1}
+            onClick={() => scrollByPage(1)}
+          >
+            <ChevronRight size={18} aria-hidden="true" />
+          </button>
         </div>
       </div>
     </section>

@@ -15,6 +15,10 @@ import { findAnimeByParam } from '@/src/data/catalogService';
 import type { WatchStatus } from '@/src/types/user';
 import { AnimeCard } from '@/src/components/AnimeCard';
 import { formatTimeSec } from '@/src/components/BrandMark';
+import {
+  getOptimizedThumbProps,
+  handleOptimizedImageError,
+} from '@/src/utils/optimizeImage';
 
 type LibraryTab = 'watchlist' | 'folders' | 'history' | 'liked' | 'watch_time' | 'import';
 
@@ -286,7 +290,20 @@ export const LibraryPage: React.FC = () => {
                 return (
                   <Link key={`${h.routeId}-${h.episode}`} to={`/anime/${h.routeId}/${h.episode}`} className="cw">
                     <div className="cw-thumb">
-                      <img src={anime.banner ?? anime.poster} alt={anime.title} />
+                      {(() => {
+                        const rawLibSrc = anime.banner ?? anime.poster;
+                        return (
+                          <img
+                            src={getOptimizedThumbProps(rawLibSrc, 480).src}
+                            alt={anime.title}
+                            width={320}
+                            height={180}
+                            loading="lazy"
+                            decoding="async"
+                            onError={(e) => handleOptimizedImageError(e, rawLibSrc)}
+                          />
+                        );
+                      })()}
                       <div className="cw-shade" />
                       <div className="cw-badges-tl">
                         <span className="cw-badge">EP {h.episode}</span>

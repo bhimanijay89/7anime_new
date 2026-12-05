@@ -32,6 +32,11 @@ import { AniListService, type HomepageFeedData } from '@/src/services/anilist';
 import { SpotlightSkeleton, RailSkeleton, ErrorState } from '@/src/components/Skeletons';
 import { apiClient } from '@/src/services/apiClient';
 import { EpisodeThumbnail } from '@/src/components/EpisodeThumbnail';
+import {
+  getOptimizedBannerProps,
+  getOptimizedThumbProps,
+  handleOptimizedImageError,
+} from '@/src/utils/optimizeImage';
 import type { RecentAiredEpisodeItem } from '@7anime/shared';
 
 const TIMEFRAMES: { key: TimeframeKey; labelKey: string }[] = [
@@ -370,17 +375,23 @@ export const HomePage: React.FC = () => {
           tabIndex={0}
         >
           <div className="spot-visual">
-            {currentBanner && (
-              <div className="spot-ambient">
-                <img
-                  src={currentBanner}
-                  alt=""
-                  className="spot-ambient-image"
-                  loading="lazy"
-                  decoding="async"
-                />
-              </div>
-            )}
+            {currentBanner && (() => {
+              const ambientOpt = getOptimizedThumbProps(currentBanner, 640);
+              return (
+                <div className="spot-ambient">
+                  <img
+                    src={ambientOpt.src}
+                    alt=""
+                    width={640}
+                    height={360}
+                    className="spot-ambient-image"
+                    loading="lazy"
+                    decoding="async"
+                    onError={(e) => handleOptimizedImageError(e, currentBanner)}
+                  />
+                </div>
+              );
+            })()}
 
             <div className="spot-stage">
               <div
@@ -394,18 +405,25 @@ export const HomePage: React.FC = () => {
                     slide,
                     contentPrefs.titleLanguage === 'original'
                   );
-                  const isInitialLcpSlide = idx === 0 && slideIdx === 0;
+                  const isFirstSlide = idx === 0;
                   const shouldMountImage = idx === slideIdx || loadedSlides.includes(idx);
+                  const rawHeroUrl = slide.banner ?? slide.poster;
+                  const heroOpt = getOptimizedBannerProps(rawHeroUrl);
                   return (
                     <div key={slide.routeId} className="spot-slide">
                       <div className="spot-visual-art">
                         {shouldMountImage && (
                           <img
-                            src={slide.banner ?? slide.poster}
+                            src={heroOpt.src}
+                            srcSet={heroOpt.srcSet}
+                            sizes={heroOpt.srcSet ? heroOpt.sizes : undefined}
                             alt={displayTitle}
-                            loading={isInitialLcpSlide ? 'eager' : 'lazy'}
+                            width={1280}
+                            height={540}
+                            loading={isFirstSlide ? 'eager' : 'lazy'}
                             decoding="async"
-                            fetchPriority={isInitialLcpSlide ? 'high' : 'low'}
+                            fetchPriority={isFirstSlide ? 'high' : 'low'}
+                            onError={(e) => handleOptimizedImageError(e, rawHeroUrl)}
                           />
                         )}
                         <div className="spot-cinematic-grade" />
@@ -535,7 +553,21 @@ export const HomePage: React.FC = () => {
                   style={{ flex: '0 0 288px', width: 288 }}
                 >
                   <div className="cw-thumb">
-                    <img src={anime.poster ?? anime.banner ?? ''} alt={anime.title} loading="lazy" decoding="async" />
+                    {(() => {
+                      const rawCwSrc = anime.poster ?? anime.banner ?? '';
+                      const cwOpt = getOptimizedThumbProps(rawCwSrc, 480);
+                      return (
+                        <img
+                          src={cwOpt.src}
+                          alt={anime.title}
+                          width={288}
+                          height={162}
+                          loading="lazy"
+                          decoding="async"
+                          onError={(e) => handleOptimizedImageError(e, rawCwSrc)}
+                        />
+                      );
+                    })()}
                     <div className="cw-shade" />
                     <div className="cw-badges-tl">
                       <span className="cw-badge">EP {item.episode}</span>
@@ -868,7 +900,15 @@ export const HomePage: React.FC = () => {
             {commentsToShow.map((c) => (
               <article key={c.id} className="home-comment-card">
                 <Link to={`/anime/${c.routeId}`} className="home-comment-card__poster">
-                  <img src={c.poster} alt={c.animeTitle} loading="lazy" />
+                  <img
+                    src={getOptimizedThumbProps(c.poster, 120).src}
+                    alt={c.animeTitle}
+                    width={58}
+                    height={84}
+                    loading="lazy"
+                    decoding="async"
+                    onError={(e) => handleOptimizedImageError(e, c.poster)}
+                  />
                 </Link>
                 <div className="home-comment-card__body">
                   <div className="home-comment-card__user">

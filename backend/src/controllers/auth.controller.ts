@@ -17,6 +17,11 @@ import {
   STATE_TTL_SECONDS,
   TICKET_TTL_SECONDS,
 } from '../services/auth/auth-store.service.js';
+import {
+  authRateLimiter,
+  getTrustedClientIp,
+  type AuthRateLimitAction,
+} from '../services/auth/rate-limiter.service.js';
 
 export { STATE_TTL_SECONDS, TICKET_TTL_SECONDS, authStore };
 export type { OAuthStateRecord, AuthTicketRecord };
@@ -127,7 +132,19 @@ export const resolveGoogleRedirectUri = resolveGoogleAuthRedirectUri;
  * to prevent open-redirect vulnerabilities.
  */
 export function resolveClientRedirectOrigin(req: Request): string {
-  const candidate = (req.query.state as string) || (req.query.redirect as string) || req.get('referer');
+  const query = req.query as Record<string, unknown> | undefined;
+  const referer =
+    typeof req.get === 'function'
+      ? req.get('referer')
+      : typeof req.headers?.referer === 'string'
+        ? req.headers.referer
+        : undefined;
+  const originHeader = typeof req.headers?.origin === 'string' ? req.headers.origin : undefined;
+  const candidate =
+    (typeof query?.state === 'string' ? query.state : undefined) ||
+    (typeof query?.redirect === 'string' ? query.redirect : undefined) ||
+    referer ||
+    originHeader;
   if (candidate) {
     try {
       const origin = new URL(candidate).origin;
@@ -977,27 +994,457 @@ export async function updateWatchlist(req: AuthenticatedRequest, res: Response) 
   return res.json({ success: true, message: 'Watchlist updated' });
 }
 
+function formatCooldownDuration(seconds: number): string {
+  if (seconds >= 60) {
+    const mins = Math.ceil(seconds / 60);
+    return `${mins} minute${mins === 1 ? '' : 's'}`;
+  }
+  return `${seconds} second${seconds === 1 ? '' : 's'}`;
+}
+
+function getGatewaySupabaseClient() {
+  return supabaseService.createEphemeralAuthClient() || supabaseService.getClient();
+}
+
+function setHttpOnlySessionCookie(res: Response, accessToken: string, expiresInSec?: number | null) {
+  if (typeof res.cookie !== 'function' || !accessToken) return;
+  const isProd = config.nodeEnv === 'production';
+  res.cookie('sevenanime_token', accessToken, {
+    httpOnly: true,
+    secure: isProd,
+    sameSite: isProd ? 'none' : 'lax',
+    maxAge: (expiresInSec && expiresInSec > 0 ? expiresInSec : 3600) * 1000,
+    path: '/',
+  });
+}
+
+function isSupabaseCaptchaError(err: { code?: string; message?: string } | null | undefined): boolean {
+  const code = String(err?.code || '').toLowerCase();
+  const msg = String(err?.message || '').toLowerCase();
+  return code === 'captcha_failed' || msg.includes('captcha');
+}
+
+function applyRateLimitResponseHeaders(
+  res: Response,
+  result: { limit: number; remaining: number; resetAtMs: number; retryAfterSec?: number }
+) {
+  res.setHeader('Cache-Control', 'no-store');
+  res.setHeader('X-RateLimit-Limit', String(result.limit));
+  res.setHeader('X-RateLimit-Remaining', String(result.remaining));
+  res.setHeader('X-RateLimit-Reset', String(Math.ceil(result.resetAtMs / 1000)));
+}
+
+async function enforceGatewayRateLimit(
+  req: Request,
+  res: Response,
+  action: AuthRateLimitAction,
+  normalizedEmail?: string
+): Promise<boolean> {
+  const ip = getTrustedClientIp(req);
+  const result = await authRateLimiter.checkAuthAction(action, ip, normalizedEmail);
+  applyRateLimitResponseHeaders(res, result);
+
+  if (result.degradedUnavailable) {
+    res.setHeader('Retry-After', String(result.retryAfterSec));
+    res.status(503).json({
+      success: false,
+      errorCode: 'RATE_LIMITER_UNAVAILABLE',
+      retryAfterSec: result.retryAfterSec,
+      error: 'Authentication protection is temporarily unavailable. Please wait a moment and try again.',
+    });
+    return false;
+  }
+
+  if (!result.allowed) {
+    res.setHeader('Retry-After', String(result.retryAfterSec));
+    const waitLabel = formatCooldownDuration(result.retryAfterSec);
+    const messages: Record<AuthRateLimitAction, string> = {
+      login: `Too many sign-in attempts. Please wait ${waitLabel} before trying again.`,
+      signup: `Too many signup attempts. Please wait ${waitLabel} before trying again.`,
+      recovery: `Too many password reset requests. Please wait ${waitLabel} before trying again.`,
+      otp: `Too many verification attempts. Please wait ${waitLabel} before trying again.`,
+    };
+    res.status(429).json({
+      success: false,
+      errorCode: 'RATE_LIMITED',
+      retryAfterSec: result.retryAfterSec,
+      error: messages[action],
+    });
+    return false;
+  }
+
+  return true;
+}
+
+/**
+ * Server-enforced Email + Password login gateway backed by Supabase GoTrue and Redis rate limiting.
+ * Observes actual authentication outcome server-side; never stores or logs plaintext passwords.
+ */
+export async function emailPasswordLogin(req: Request, res: Response) {
+  const rawEmail = req.body?.email;
+  const rawPassword = req.body?.password;
+  const rawCaptcha = req.body?.captchaToken;
+
+  const cleanEmail = typeof rawEmail === 'string' ? rawEmail.trim().toLowerCase() : '';
+  const password = typeof rawPassword === 'string' ? rawPassword : '';
+  const captchaToken = typeof rawCaptcha === 'string' && rawCaptcha.trim() ? rawCaptcha.trim() : undefined;
+
+  if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail) || !password) {
+    return res.status(400).json({ success: false, errorCode: 'invalid_input', error: 'Valid email and password are required.' });
+  }
+
+  const allowed = await enforceGatewayRateLimit(req, res, 'login', cleanEmail);
+  if (!allowed) return;
+
+  const sb = getGatewaySupabaseClient();
+  if (!sb) {
+    return res.status(503).json({ success: false, errorCode: 'auth_unavailable', error: 'Authentication service is unavailable.' });
+  }
+
+  const ip = getTrustedClientIp(req);
+  try {
+    const { data, error } = await sb.auth.signInWithPassword({
+      email: cleanEmail,
+      password,
+      ...(captchaToken ? { options: { captchaToken } } : {}),
+    });
+
+    if (error) {
+      if (isSupabaseCaptchaError(error)) {
+        return res.status(400).json({
+          success: false,
+          errorCode: 'captcha_failed',
+          error: error.message || 'Security verification failed. Please complete the Cloudflare challenge.',
+        });
+      }
+
+      if (error.code === 'over_request_rate_limit' || error.status === 429) {
+        return res.status(429).json({
+          success: false,
+          errorCode: 'over_request_rate_limit',
+          error: error.message || 'Too many authentication requests. Please wait before trying again.',
+        });
+      }
+
+      const errMsgLower = String(error.message || '').toLowerCase();
+      if (error.code === 'email_not_confirmed' || errMsgLower.includes('email not confirmed')) {
+        return res.status(403).json({
+          success: false,
+          errorCode: 'email_not_confirmed',
+          error: error.message || 'Please verify your email address before signing in.',
+        });
+      }
+
+      const failRes = await authRateLimiter.recordLoginOutcome('failure', ip, cleanEmail);
+      applyRateLimitResponseHeaders(res, failRes);
+      if (failRes.degradedUnavailable) {
+        res.setHeader('Retry-After', String(failRes.retryAfterSec));
+        return res.status(503).json({
+          success: false,
+          errorCode: 'RATE_LIMITER_UNAVAILABLE',
+          retryAfterSec: failRes.retryAfterSec,
+          error: 'Authentication protection is temporarily unavailable. Please wait a moment and try again.',
+        });
+      }
+      if (!failRes.allowed) {
+        res.setHeader('Retry-After', String(failRes.retryAfterSec));
+        const waitLabel = formatCooldownDuration(failRes.retryAfterSec);
+        return res.status(429).json({
+          success: false,
+          errorCode: 'RATE_LIMITED',
+          retryAfterSec: failRes.retryAfterSec,
+          error: `Too many failed sign-in attempts. Please wait ${waitLabel} before trying again.`,
+        });
+      }
+
+      return res.status(401).json({
+        success: false,
+        errorCode: error.code || 'invalid_credentials',
+        error: error.message || 'Invalid login credentials',
+      });
+    }
+
+    if (!data?.session || !data?.user || !isUserEmailVerified(data.user)) {
+      return res.status(403).json({
+        success: false,
+        errorCode: 'email_not_confirmed',
+        error: 'Email verification is required before signing in.',
+      });
+    }
+
+    await authRateLimiter.recordLoginOutcome('success', ip, cleanEmail).catch(() => {});
+    await supabaseService.ensureProfileForVerifiedUser(data.user, data.session.access_token).catch((err) => {
+      console.warn('[EmailLogin] Non-blocking profile ensure warning:', (err as Error)?.message || err);
+    });
+
+    setHttpOnlySessionCookie(res, data.session.access_token, data.session.expires_in);
+    return res.json({
+      success: true,
+      session: {
+        access_token: data.session.access_token,
+        refresh_token: data.session.refresh_token,
+        expires_at: data.session.expires_at,
+        expires_in: data.session.expires_in,
+        token_type: data.session.token_type,
+        user: data.session.user,
+      },
+    });
+  } catch {
+    return res.status(500).json({ success: false, errorCode: 'auth_unavailable', error: 'Unable to verify credentials right now.' });
+  }
+}
+
+/**
+ * Server-enforced email signup gateway backed by Supabase Auth + distributed Redis rate limits.
+ */
+export async function emailSignup(req: Request, res: Response) {
+  const cleanEmail = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
+  const password = typeof req.body?.password === 'string' ? req.body.password : '';
+  const cleanUsername = typeof req.body?.username === 'string' ? req.body.username.trim() : '';
+  const captchaToken =
+    typeof req.body?.captchaToken === 'string' && req.body.captchaToken.trim()
+      ? req.body.captchaToken.trim()
+      : undefined;
+
+  if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+    return res.status(400).json({ success: false, errorCode: 'invalid_input', error: 'Please enter a valid email address.' });
+  }
+  if (!/^[a-zA-Z0-9_]{3,24}$/.test(cleanUsername)) {
+    return res.status(400).json({
+      success: false,
+      errorCode: 'invalid_input',
+      error: 'Username must be 3-24 characters using letters, numbers, or underscores.',
+    });
+  }
+  if (password.length < 8) {
+    return res.status(400).json({ success: false, errorCode: 'weak_password', error: 'Password must be at least 8 characters long.' });
+  }
+
+  const allowed = await enforceGatewayRateLimit(req, res, 'signup', cleanEmail);
+  if (!allowed) return;
+
+  const sb = getGatewaySupabaseClient();
+  if (!sb) {
+    return res.status(503).json({ success: false, errorCode: 'auth_unavailable', error: 'Authentication service is unavailable.' });
+  }
+
+  const avail = await supabaseService.checkUsernameAvailable(cleanUsername);
+  if (!avail.available) {
+    return res.status(409).json({
+      success: false,
+      errorCode: 'username_taken',
+      error: 'That username is already taken. Please choose a different username.',
+    });
+  }
+
+  try {
+    const redirectOrigin = resolveClientRedirectOrigin(req);
+    const { data, error } = await sb.auth.signUp({
+      email: cleanEmail,
+      password,
+      options: {
+        emailRedirectTo: `${redirectOrigin}/`,
+        data: { username: cleanUsername },
+        ...(captchaToken ? { captchaToken } : {}),
+      },
+    });
+
+    if (error) {
+      if (isSupabaseCaptchaError(error)) {
+        return res.status(400).json({
+          success: false,
+          errorCode: 'captcha_failed',
+          error: error.message || 'Security verification failed.',
+        });
+      }
+      const status = error.status === 429 || error.code === 'over_request_rate_limit' ? 429 : 400;
+      return res.status(status).json({
+        success: false,
+        errorCode: error.code || 'signup_failed',
+        error: error.message || 'Unable to register account.',
+      });
+    }
+
+    if (data.session?.access_token && data.user && isUserEmailVerified(data.user)) {
+      setHttpOnlySessionCookie(res, data.session.access_token, data.session.expires_in);
+    }
+
+    return res.json({
+      success: true,
+      session: data.session
+        ? {
+            access_token: data.session.access_token,
+            refresh_token: data.session.refresh_token,
+            expires_at: data.session.expires_at,
+            expires_in: data.session.expires_in,
+            token_type: data.session.token_type,
+            user: data.session.user,
+          }
+        : null,
+      user: data.user ?? null,
+    });
+  } catch {
+    return res.status(500).json({ success: false, errorCode: 'auth_unavailable', error: 'Unable to create account right now.' });
+  }
+}
+
+/**
+ * Server-enforced signup OTP verification gateway.
+ */
+export async function emailVerifyOtp(req: Request, res: Response) {
+  const cleanEmail = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
+  const cleanToken = typeof req.body?.token === 'string' ? req.body.token.trim() : '';
+
+  if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail) || !/^\d{6}$/.test(cleanToken)) {
+    return res.status(400).json({ success: false, errorCode: 'invalid_otp', error: 'Valid email and 6-digit code are required.' });
+  }
+
+  const allowed = await enforceGatewayRateLimit(req, res, 'otp', cleanEmail);
+  if (!allowed) return;
+
+  const sb = getGatewaySupabaseClient();
+  if (!sb) {
+    return res.status(503).json({ success: false, errorCode: 'auth_unavailable', error: 'Authentication service is unavailable.' });
+  }
+
+  const ip = getTrustedClientIp(req);
+  try {
+    const { data, error } = await sb.auth.verifyOtp({
+      email: cleanEmail,
+      token: cleanToken,
+      type: 'signup',
+    });
+
+    if (error || !data?.session || !data?.user) {
+      const status = error?.status === 429 || error?.code === 'over_request_rate_limit' ? 429 : 400;
+      return res.status(status).json({
+        success: false,
+        errorCode: error?.code || 'invalid_otp',
+        error: error?.message || 'Verification code is invalid or expired.',
+      });
+    }
+
+    await authRateLimiter.recordLoginOutcome('success', ip, cleanEmail).catch(() => {});
+    await supabaseService.ensureProfileForVerifiedUser(data.user, data.session.access_token).catch(() => {});
+    setHttpOnlySessionCookie(res, data.session.access_token, data.session.expires_in);
+
+    return res.json({
+      success: true,
+      session: {
+        access_token: data.session.access_token,
+        refresh_token: data.session.refresh_token,
+        expires_at: data.session.expires_at,
+        expires_in: data.session.expires_in,
+        token_type: data.session.token_type,
+        user: data.session.user,
+      },
+    });
+  } catch {
+    return res.status(500).json({ success: false, errorCode: 'verification_failed', error: 'Unable to verify code right now.' });
+  }
+}
+
+/**
+ * Server-enforced OTP resend gateway with Turnstile token forwarding.
+ */
+export async function emailResendOtp(req: Request, res: Response) {
+  const cleanEmail = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
+  const captchaToken =
+    typeof req.body?.captchaToken === 'string' && req.body.captchaToken.trim()
+      ? req.body.captchaToken.trim()
+      : undefined;
+
+  if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+    return res.status(400).json({ success: false, errorCode: 'invalid_email', error: 'Valid email address is required.' });
+  }
+
+  const allowed = await enforceGatewayRateLimit(req, res, 'otp', cleanEmail);
+  if (!allowed) return;
+
+  const sb = getGatewaySupabaseClient();
+  if (!sb) {
+    return res.status(503).json({ success: false, errorCode: 'auth_unavailable', error: 'Authentication service is unavailable.' });
+  }
+
+  try {
+    const redirectOrigin = resolveClientRedirectOrigin(req);
+    const { error } = await sb.auth.resend({
+      type: 'signup',
+      email: cleanEmail,
+      options: {
+        emailRedirectTo: `${redirectOrigin}/`,
+        ...(captchaToken ? { captchaToken } : {}),
+      },
+    });
+
+    if (error) {
+      if (isSupabaseCaptchaError(error)) {
+        return res.status(400).json({
+          success: false,
+          errorCode: 'captcha_failed',
+          error: error.message || 'Security verification failed.',
+        });
+      }
+      const status = error.status === 429 || error.code === 'over_request_rate_limit' ? 429 : 400;
+      return res.status(status).json({
+        success: false,
+        errorCode: error.code || 'resend_failed',
+        error: error.message || 'Unable to resend verification email.',
+      });
+    }
+
+    return res.json({ success: true });
+  } catch {
+    return res.status(500).json({ success: false, errorCode: 'resend_failed', error: 'Unable to resend verification email.' });
+  }
+}
+
 /**
  * Initiates a password reset via Supabase Auth without exposing email existence
- * or trusting caller-supplied reset links/codes.
+ * or trusting caller-supplied reset links/codes. Enforces distributed Redis rate limits.
  */
 export async function sendPasswordReset(req: Request, res: Response) {
   const rawEmail = req.body?.email;
-  const cleanEmail = typeof rawEmail === 'string' ? rawEmail.trim() : '';
+  const cleanEmail = typeof rawEmail === 'string' ? rawEmail.trim().toLowerCase() : '';
+  const captchaToken =
+    typeof req.body?.captchaToken === 'string' && req.body.captchaToken.trim()
+      ? req.body.captchaToken.trim()
+      : undefined;
 
   if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
     return res.status(400).json({ success: false, error: 'Valid email address is required' });
   }
 
-  if (!supabaseService.isReady()) {
+  const allowed = await enforceGatewayRateLimit(req, res, 'recovery', cleanEmail);
+  if (!allowed) return;
+
+  const sb = getGatewaySupabaseClient();
+  if (!supabaseService.isReady() || !sb) {
     return res.status(503).json({ success: false, error: 'Authentication service is unavailable.' });
   }
 
   try {
-    const redirectOrigin = config.corsOrigins[0] || 'https://7anime-new.vercel.app';
-    await supabaseService.getClient()!.auth.resetPasswordForEmail(cleanEmail, {
-      redirectTo: `${redirectOrigin}/`,
+    const redirectOrigin = resolveClientRedirectOrigin(req);
+    const { error } = await sb.auth.resetPasswordForEmail(cleanEmail, {
+      redirectTo: `${redirectOrigin}/reset-password`,
+      ...(captchaToken ? { captchaToken } : {}),
     });
+
+    if (error && isSupabaseCaptchaError(error)) {
+      return res.status(400).json({
+        success: false,
+        errorCode: 'captcha_failed',
+        error: error.message || 'Security verification failed. Please complete the Cloudflare challenge.',
+      });
+    }
+
+    if (error && (error.code === 'over_request_rate_limit' || error.status === 429)) {
+      return res.status(429).json({
+        success: false,
+        errorCode: 'over_request_rate_limit',
+        error: error.message || 'Too many password reset requests. Please wait before trying again.',
+      });
+    }
   } catch {
     // Do not leak internal errors or account existence on public password reset requests
   }

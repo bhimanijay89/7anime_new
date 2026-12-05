@@ -46,13 +46,13 @@ export const Logo: React.FC<LogoProps> = ({
     );
   }
 
-  // Full master logo lockup: "7ANIME — MORE THAN ANIME —" (378x160 WebP with PNG fallback)
-  const fullWidth = Math.round(heights * (378 / 160));
+  // Full master logo lockup: "7ANIME — MORE THAN ANIME —" (220x93 WebP with PNG fallback)
+  const fullWidth = Math.round(heights * (220 / 93));
 
   return (
     <span
       className={`seven-logo-wrap seven-logo-wrap--full inline-flex items-center select-none ${className}`}
-      style={{ height: `${heights}px` }}
+      style={{ height: `${heights}px`, maxHeight: '100%' }}
     >
       <picture style={{ display: 'contents' }}>
         <source srcSet="/assets/branding/7anime-logo.webp" type="image/webp" />

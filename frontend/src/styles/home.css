@@ -610,6 +610,12 @@
   color: #ffffff;
 }
 
+.carousel-edge-nav button:disabled {
+  opacity: 0;
+  pointer-events: none;
+  cursor: default;
+}
+
 .carousel-edge-prev {
   left: 8px;
 }

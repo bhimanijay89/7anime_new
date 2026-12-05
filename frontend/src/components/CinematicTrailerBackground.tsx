@@ -6,6 +6,10 @@ import {
   loadYouTubeIframeApi,
   YOUTUBE_ERROR_DESCRIPTIONS,
 } from '@/src/utils/youtubeTrailer';
+import {
+  getOptimizedBannerProps,
+  handleOptimizedImageError,
+} from '@/src/utils/optimizeImage';
 
 export type TrailerState = 'artwork' | 'trailer-loading' | 'trailer-playing' | 'trailer-failed';
 
@@ -283,23 +287,31 @@ export const CinematicTrailerBackground: React.FC<CinematicTrailerBackgroundProp
       }}
     >
       {/* 1. Static Artwork Layer (Always present, zero layout shift, seamless fallback) */}
-      {artworkUrl && !artworkLoadFailed && (
-        <img
-          src={artworkUrl}
-          alt={title ? `${title} backdrop` : ''}
-          onError={handleArtworkError}
-          style={{
-            position: 'absolute',
-            inset: 0,
-            width: '100%',
-            height: '100%',
-            objectFit: 'cover',
-            objectPosition: 'center 20%',
-            opacity: isTrailerPlaying ? 0.35 : 0.95,
-            transition: prefersReducedMotion ? 'none' : 'opacity 0.8s ease',
-          }}
-        />
-      )}
+      {artworkUrl && !artworkLoadFailed && (() => {
+        const bgOpt = getOptimizedBannerProps(artworkUrl);
+        return (
+          <img
+            src={bgOpt.src}
+            srcSet={bgOpt.srcSet}
+            sizes={bgOpt.srcSet ? bgOpt.sizes : undefined}
+            alt={title ? `${title} backdrop` : ''}
+            width={1280}
+            height={720}
+            decoding="async"
+            onError={(e) => handleOptimizedImageError(e, artworkUrl, undefined, handleArtworkError)}
+            style={{
+              position: 'absolute',
+              inset: 0,
+              width: '100%',
+              height: '100%',
+              objectFit: 'cover',
+              objectPosition: 'center 20%',
+              opacity: isTrailerPlaying ? 0.35 : 0.95,
+              transition: prefersReducedMotion ? 'none' : 'opacity 0.8s ease',
+            }}
+          />
+        );
+      })()}
 
       {/* 2. Cinematic Trailer Video Layer (Only revealed when genuinely playing) */}
       {shouldRenderPlayer && (

@@ -3,6 +3,10 @@ import { Link } from 'react-router-dom';
 import { Mic, Star } from 'lucide-react';
 import type { AnimeTitle } from '@/src/types/anime';
 import { RichText } from './RichText';
+import {
+  getOptimizedThumbProps,
+  handleOptimizedImageError,
+} from '@/src/utils/optimizeImage';
 
 interface WatchSidebarExtrasProps {
   relatedAnime: AnimeTitle[];
@@ -28,7 +32,15 @@ export const WatchSidebarExtras: React.FC<WatchSidebarExtrasProps> = ({
                 className="wr-rel"
               >
                 <span className="wr-rel__thumb">
-                  <img src={item.poster} alt="" />
+                  <img
+                    src={getOptimizedThumbProps(item.poster, 240).src}
+                    alt=""
+                    width={168}
+                    height={94}
+                    loading="lazy"
+                    decoding="async"
+                    onError={(e) => handleOptimizedImageError(e, item.poster)}
+                  />
                   {item.score !== null && (
                     <span className="wr-rel__score">
                       <Star size={10} fill="#ffd35a" color="#ffd35a" />

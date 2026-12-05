@@ -75,6 +75,21 @@ export interface UserProfileResponse {
   };
 }
 
+function isJwtExpiredOrExpiring(token: string | null | undefined, skewMs = 30_000): boolean {
+  if (!token || typeof token !== 'string') return true;
+  const parts = token.split('.');
+  if (parts.length !== 3 || !parts[1]) return false;
+  try {
+    const base64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
+    const padded = base64.padEnd(base64.length + ((4 - (base64.length % 4)) % 4), '=');
+    const payload = JSON.parse(atob(padded)) as { exp?: unknown };
+    if (typeof payload.exp !== 'number' || !Number.isFinite(payload.exp)) return false;
+    return payload.exp * 1000 <= Date.now() + skewMs;
+  } catch {
+    return false;
+  }
+}
+
 export class ApiRequestError extends Error {
   public readonly status: number;
   public readonly errorCode?: string;
@@ -366,22 +381,64 @@ class ApiClient {
   }
 
   /**
+   * Executes an authenticated fetch and transparently retries once if an expired 1-hour JWT returns 401.
+   */
+  public async safeAuthenticatedFetch(
+    urlPath: string,
+    options: RequestInit & { timeoutMs?: number } = {}
+  ): Promise<Response> {
+    if (this.authToken && isJwtExpiredOrExpiring(this.authToken)) {
+      await this.refreshSession().catch(() => false);
+    }
+
+    let res = await this.safeFetch(urlPath, options);
+    if (res.status === 401) {
+      const refreshed = await this.refreshSession().catch(() => false);
+      if (refreshed) {
+        res = await this.safeFetch(urlPath, options);
+      }
+    }
+    return res;
+  }
+
+  /**
    * Refreshes an expired Supabase session.
-   * Utilizes a shared in-flight promise to prevent concurrent refresh requests
-   * from causing Supabase Refresh Token Rotation (RTR) invalidation conflicts.
+   * Coordinates with browser Supabase SDK storage first (avoiding Refresh Token Rotation double-spend races)
+   * and falls back to `/api/auth/session/refresh` for Google OAuth backend-issued sessions.
    */
   async refreshSession(): Promise<boolean> {
     if (this.refreshPromise) {
       return this.refreshPromise;
     }
 
-    const stored = this.getStoredSession();
-    if (!stored?.refresh_token) {
-      return false;
-    }
-
     this.refreshPromise = (async (): Promise<boolean> => {
       try {
+        // 1. If browser Supabase client owns the active session (Email / Discord PKCE), let it rotate cleanly
+        try {
+          const { getSupabaseClient } = await import('./supabase');
+          const sb = await getSupabaseClient();
+          const { data: currentData } = await sb.auth.getSession();
+          if (currentData?.session?.refresh_token) {
+            if (currentData.session.access_token && !isJwtExpiredOrExpiring(currentData.session.access_token)) {
+              this.saveSession(currentData.session);
+              return true;
+            }
+            const { data: refreshedData, error: refreshErr } = await sb.auth.refreshSession();
+            if (!refreshErr && refreshedData?.session?.access_token) {
+              this.saveSession(refreshedData.session);
+              return true;
+            }
+          }
+        } catch {
+          // Fall through to backend refresh path
+        }
+
+        // 2. Fallback for Google OAuth sessions stored via exchangeAuthTicket / HttpOnly cookies
+        const stored = this.getStoredSession();
+        if (!stored?.refresh_token) {
+          return false;
+        }
+
         const res = await fetch(`${this.baseUrl}/auth/session/refresh`, {
           method: 'POST',
           headers: this.getHeaders({ 'Content-Type': 'application/json' }),
@@ -470,7 +527,11 @@ class ApiClient {
       return null;
     }
 
-    let profile = await this.getMe();
+    if (isJwtExpiredOrExpiring(this.authToken)) {
+      await this.refreshSession().catch(() => false);
+    }
+
+    let profile = this.authToken ? await this.getMe() : null;
     if (!profile) {
       const refreshed = await this.refreshSession();
       if (refreshed) {
@@ -483,6 +544,113 @@ class ApiClient {
     }
 
     return profile;
+  }
+
+  private async postEmailAuthGateway<T = Record<string, unknown>>(
+    endpoint: string,
+    payload: Record<string, unknown>
+  ): Promise<{
+    ok: boolean;
+    status: number;
+    data: T | null;
+    error: { message: string; code?: string; status: number } | null;
+  }> {
+    try {
+      const res = await fetch(`${this.baseUrl}${endpoint}`, {
+        method: 'POST',
+        headers: this.getHeaders({ 'Content-Type': 'application/json' }),
+        credentials: 'include',
+        body: JSON.stringify(payload),
+      });
+      const json = (await res.json().catch(() => null)) as Record<string, unknown> | null;
+      if (!res.ok || json?.success === false) {
+        return {
+          ok: false,
+          status: res.status,
+          data: null,
+          error: {
+            message: String(
+              json?.error ||
+                json?.message ||
+                (res.status === 429
+                  ? 'Too many requests. Please wait a moment and try again.'
+                  : res.status === 503
+                    ? 'Authentication service is temporarily unavailable. Please try again shortly.'
+                    : `Authentication request failed (HTTP ${res.status})`)
+            ),
+            code: typeof json?.errorCode === 'string' ? json.errorCode : undefined,
+            status: res.status,
+          },
+        };
+      }
+      return {
+        ok: true,
+        status: res.status,
+        data: (json as T) ?? null,
+        error: null,
+      };
+    } catch {
+      return {
+        ok: false,
+        status: 503,
+        data: null,
+        error: {
+          message: 'Unable to reach authentication server. Please try again shortly.',
+          code: 'auth_unavailable',
+          status: 503,
+        },
+      };
+    }
+  }
+
+  async emailGatewayLogin(input: {
+    email: string;
+    password: string;
+    captchaToken?: string;
+  }) {
+    return this.postEmailAuthGateway<{ session?: Record<string, unknown> }>('/auth/email/login', {
+      email: input.email,
+      password: input.password,
+      ...(input.captchaToken ? { captchaToken: input.captchaToken } : {}),
+    });
+  }
+
+  async emailGatewaySignup(input: {
+    email: string;
+    password: string;
+    username: string;
+    captchaToken?: string;
+  }) {
+    return this.postEmailAuthGateway<{
+      session?: Record<string, unknown> | null;
+      user?: Record<string, unknown> | null;
+    }>('/auth/email/signup', {
+      email: input.email,
+      password: input.password,
+      username: input.username,
+      ...(input.captchaToken ? { captchaToken: input.captchaToken } : {}),
+    });
+  }
+
+  async emailGatewayVerifyOtp(input: { email: string; token: string }) {
+    return this.postEmailAuthGateway<{ session?: Record<string, unknown> }>('/auth/email/verify-otp', {
+      email: input.email,
+      token: input.token,
+    });
+  }
+
+  async emailGatewayResendOtp(input: { email: string; captchaToken?: string }) {
+    return this.postEmailAuthGateway('/auth/email/resend', {
+      email: input.email,
+      ...(input.captchaToken ? { captchaToken: input.captchaToken } : {}),
+    });
+  }
+
+  async emailGatewayRecovery(input: { email: string; captchaToken?: string }) {
+    return this.postEmailAuthGateway('/auth/email/recovery', {
+      email: input.email,
+      ...(input.captchaToken ? { captchaToken: input.captchaToken } : {}),
+    });
   }
 
   /**
@@ -555,9 +723,9 @@ class ApiClient {
     visibility?: any;
     bio?: string;
   }) {
-    const res = await fetch(`${this.baseUrl}/auth/profile`, {
+    const res = await this.safeAuthenticatedFetch('/auth/profile', {
       method: 'POST',
-      headers: this.getHeaders({ 'Content-Type': 'application/json' }),
+      headers: { 'Content-Type': 'application/json' },
       credentials: 'include',
       body: JSON.stringify(profileData),
     });
@@ -568,8 +736,7 @@ class ApiClient {
    * Fetches user watchlist.
    */
   async getWatchlist() {
-    const res = await fetch(`${this.baseUrl}/auth/watchlist`, {
-      headers: this.getHeaders(),
+    const res = await this.safeAuthenticatedFetch('/auth/watchlist', {
       credentials: 'include',
     });
     return res.json();
@@ -579,9 +746,9 @@ class ApiClient {
    * Adds or updates anime in watchlist.
    */
   async updateWatchlist(item: { animeId: number; animeTitle: string; posterUrl?: string; format?: string; status: string }) {
-    const res = await fetch(`${this.baseUrl}/auth/watchlist`, {
+    const res = await this.safeAuthenticatedFetch('/auth/watchlist', {
       method: 'POST',
-      headers: this.getHeaders({ 'Content-Type': 'application/json' }),
+      headers: { 'Content-Type': 'application/json' },
       credentials: 'include',
       body: JSON.stringify(item),
     });
@@ -1042,7 +1209,7 @@ class ApiClient {
    * Likes an anime for the authenticated user (persisted in Supabase anime_likes).
    */
   async likeAnime(anilistId: number): Promise<AnimeLikeState> {
-    const res = await this.safeFetch(`/anime/${anilistId}/like`, {
+    const res = await this.safeAuthenticatedFetch(`/anime/${anilistId}/like`, {
       method: 'POST',
       credentials: 'include',
       timeoutMs: 8000,
@@ -1062,7 +1229,7 @@ class ApiClient {
    * Removes the authenticated user's like for an anime.
    */
   async unlikeAnime(anilistId: number): Promise<AnimeLikeState> {
-    const res = await this.safeFetch(`/anime/${anilistId}/like`, {
+    const res = await this.safeAuthenticatedFetch(`/anime/${anilistId}/like`, {
       method: 'DELETE',
       credentials: 'include',
       timeoutMs: 8000,

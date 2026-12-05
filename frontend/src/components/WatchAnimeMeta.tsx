@@ -23,6 +23,10 @@ import { useAnimeCommunity } from '@/src/hooks/useAnimeCommunity';
 import { LibraryStatusTrigger } from './LibraryStatusTrigger';
 import { RichText } from './RichText';
 import { toPlainText } from '@/src/utils/contentSanitizer';
+import {
+  getOptimizedThumbProps,
+  handleOptimizedImageError,
+} from '@/src/utils/optimizeImage';
 import { AniListMark, MyAnimeListMark } from './TrackerMarks';
 
 interface WatchAnimeMetaProps {
@@ -92,7 +96,15 @@ export const WatchAnimeMeta: React.FC<WatchAnimeMetaProps> = ({ anime, watchOrde
         <div className="ytw-ab-header-grid">
           {/* Poster */}
           <Link to={`/anime/${anime.routeId}`} className="ytw-ab-poster-wrap" aria-label={`View ${anime.title} details`}>
-            <img src={anime.poster} alt={anime.title} className="ytw-ab-poster-img" />
+            <img
+              src={getOptimizedThumbProps(anime.poster, 320).src}
+              alt={anime.title}
+              width={230}
+              height={345}
+              decoding="async"
+              className="ytw-ab-poster-img"
+              onError={(e) => handleOptimizedImageError(e, anime.poster)}
+            />
             {anime.score !== null && (
               <span className="ytw-ab-poster-score">
                 <Star size={11} fill="#ffd35a" color="#ffd35a" />
@@ -383,7 +395,15 @@ export const WatchAnimeMeta: React.FC<WatchAnimeMetaProps> = ({ anime, watchOrde
                 to={`/anime/${entry.anime.routeId}/1`}
                 className={`ytw-order-card ${entry.isCurrent ? 'is-current' : ''}`}
               >
-                <img src={entry.anime.poster} alt={entry.anime.title} />
+                <img
+                  src={getOptimizedThumbProps(entry.anime.poster, 240).src}
+                  alt={entry.anime.title}
+                  width={160}
+                  height={226}
+                  loading="lazy"
+                  decoding="async"
+                  onError={(e) => handleOptimizedImageError(e, entry.anime.poster)}
+                />
                 <div className="ytw-order-card__scrim" />
 
                 <div className="ytw-order-card__badges">

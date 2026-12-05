@@ -809,3 +809,156 @@ test('12. Signup database error handling: 23505 username collision maps cleanly 
     assert.doesNotMatch(res3.error, /42P01|public\.profiles|relation|Database error/i);
   }
 });
+
+test('13. Cloudflare Turnstile CAPTCHA enforcement: missing/invalid tokens blocked, valid token passes through, and password recovery + login reset work end-to-end', async () => {
+  let activePassword = 'OldPassword123!';
+  let captchaRequired = true;
+  let lastRedirectTo: string | undefined;
+  let resetCalls = 0;
+
+  const mockSession = (email: string) => ({
+    access_token: `jwt_${email}`,
+    refresh_token: `rt_${email}`,
+    expires_at: Math.floor(Date.now() / 1000) + 3600,
+    user: {
+      id: 'u-turnstile-1',
+      email,
+      email_confirmed_at: '2026-01-01T00:00:00Z',
+      app_metadata: { provider: 'email' },
+      user_metadata: { username: 'RecoveryHero' },
+    },
+  });
+
+  const mgr = new EmailAuthManager({
+    isCaptchaEnabled: () => captchaRequired,
+    async signInWithPassword(email, password, captchaToken) {
+      if (captchaRequired && captchaToken !== 'valid-turnstile-token') {
+        return {
+          data: { session: null, user: null },
+          error: { message: 'captcha verification process failed', code: 'captcha_failed', status: 400 },
+        };
+      }
+      if (email === 'hero@7anime.example' && password === activePassword) {
+        return {
+          data: { session: mockSession(email), user: mockSession(email).user },
+          error: null,
+        };
+      }
+      return {
+        data: { session: null, user: null },
+        error: { message: 'Invalid login credentials', code: 'invalid_credentials', status: 400 },
+      };
+    },
+    async signUp({ email, captchaToken }) {
+      if (captchaRequired && captchaToken !== 'valid-turnstile-token') {
+        return {
+          data: { session: null, user: null },
+          error: { message: 'captcha verification process failed', code: 'captcha_failed', status: 400 },
+        };
+      }
+      return {
+        data: { session: null, user: { id: 'u-turnstile-new', email, email_confirmed_at: null } },
+        error: null,
+      };
+    },
+    async verifyOtp() {
+      return { data: { session: null, user: null }, error: null };
+    },
+    async checkUsernameAvailability() {
+      return { available: true };
+    },
+    async resetPasswordForEmail(_email, redirectTo, captchaToken) {
+      resetCalls += 1;
+      lastRedirectTo = redirectTo;
+      if (captchaRequired && captchaToken !== 'valid-turnstile-token') {
+        return { error: { message: 'captcha verification process failed', code: 'captcha_failed', status: 400 } };
+      }
+      return { error: null };
+    },
+    async resendVerificationEmail(_email, _redirectTo, captchaToken) {
+      if (captchaRequired && captchaToken !== 'valid-turnstile-token') {
+        return { error: { message: 'captcha verification process failed', code: 'captcha_failed', status: 400 } };
+      }
+      return { error: null };
+    },
+    async updateUserPassword(newPassword) {
+      activePassword = newPassword;
+      return { error: null };
+    },
+    async getSupabaseSession() {
+      return null;
+    },
+    async refreshSupabaseSession() {
+      return null;
+    },
+    async signOutSupabase() {},
+    saveSession() {},
+    clearSession() {},
+    async verifyBackendSession() {
+      return {
+        user: mockSession('hero@7anime.example').user,
+        profile: { id: 'u-turnstile-1', email: 'hero@7anime.example', username: 'RecoveryHero' },
+      };
+    },
+    async restoreBackendSession() {
+      return null;
+    },
+  });
+
+  // Missing Turnstile token blocked before calling Supabase
+  const missingCaptchaLogin = await mgr.loginWithEmailPassword('hero@7anime.example', activePassword);
+  assert.equal(missingCaptchaLogin.ok, false);
+  if (!missingCaptchaLogin.ok) assert.equal(missingCaptchaLogin.code, 'captcha_required');
+
+  // Invalid/expired Turnstile token returns clear captcha error for retry
+  const invalidCaptchaLogin = await mgr.loginWithEmailPassword(
+    'hero@7anime.example',
+    activePassword,
+    'expired-or-bad-token'
+  );
+  assert.equal(invalidCaptchaLogin.ok, false);
+  if (!invalidCaptchaLogin.ok) assert.equal(invalidCaptchaLogin.code, 'captcha_required');
+
+  // Valid Turnstile token allows Forgot Password + preserves non-enumeration across known & unknown emails
+  const missingCaptchaReset = await mgr.requestPasswordReset(
+    'hero@7anime.example',
+    'https://7anime-new.vercel.app/reset-password'
+  );
+  assert.equal(missingCaptchaReset.ok, false);
+  assert.equal(resetCalls, 0);
+
+  const resetKnown = await mgr.requestPasswordReset(
+    'hero@7anime.example',
+    'https://7anime-new.vercel.app/reset-password',
+    'valid-turnstile-token'
+  );
+  const resetUnknown = await mgr.requestPasswordReset(
+    'nobody@7anime.example',
+    'https://7anime-new.vercel.app/reset-password',
+    'valid-turnstile-token'
+  );
+  assert.equal(resetKnown.ok, true);
+  assert.equal(resetUnknown.ok, true);
+  assert.equal(lastRedirectTo, 'https://7anime-new.vercel.app/reset-password');
+
+  // Update password with mismatch rejected; valid confirmation updates and enables sign-in with new password
+  const badConfirm = await mgr.updatePassword('NewStrongPass99!', 'Mismatch!');
+  assert.equal(badConfirm.ok, false);
+
+  const updated = await mgr.updatePassword('NewStrongPass99!', 'NewStrongPass99!');
+  assert.equal(updated.ok, true);
+
+  const oldPwAttempt = await mgr.loginWithEmailPassword(
+    'hero@7anime.example',
+    'OldPassword123!',
+    'valid-turnstile-token'
+  );
+  assert.equal(oldPwAttempt.ok, false);
+
+  const newPwLogin = await mgr.loginWithEmailPassword(
+    'hero@7anime.example',
+    'NewStrongPass99!',
+    'valid-turnstile-token'
+  );
+  assert.equal(newPwLogin.ok, true);
+});

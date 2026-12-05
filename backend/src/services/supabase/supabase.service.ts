@@ -130,6 +130,27 @@ export class SupabaseService {
     return this.client;
   }
 
+  /**
+   * Creates an isolated non-persisting anon Supabase client for server-side
+   * auth gateway calls so user sessions never leak across concurrent requests.
+   */
+  public createEphemeralAuthClient(): SupabaseClient | null {
+    if (!config.supabaseUrl || !config.supabasePublishableKey) {
+      return null;
+    }
+    try {
+      return createClient(config.supabaseUrl, config.supabasePublishableKey, {
+        auth: {
+          persistSession: false,
+          autoRefreshToken: false,
+          detectSessionInUrl: false,
+        },
+      });
+    } catch {
+      return null;
+    }
+  }
+
   public getAdminClient(): SupabaseClient | null {
     return this.adminClient;
   }
@@ -613,7 +634,10 @@ export class SupabaseService {
    * Maps PostgREST / PostgreSQL / network failures into accurate HTTP statuses
    * and structured machine-readable diagnostic codes for anime likes endpoints.
    */
-  public classifyLikesError(err: unknown): {
+  public classifyLikesError(
+    err: unknown,
+    httpStatus?: number
+  ): {
     statusCode: number;
     errorCode: string;
     message: string;
@@ -622,15 +646,20 @@ export class SupabaseService {
       code?: unknown;
       message?: unknown;
       details?: unknown;
+      hint?: unknown;
       name?: unknown;
+      status?: unknown;
     };
+    const statusHint = typeof httpStatus === 'number' ? httpStatus : typeof rec.status === 'number' ? rec.status : 0;
     const code = typeof rec.code === 'string' ? rec.code : '';
     const rawMessage =
       err instanceof Error
         ? err.message
-        : typeof rec.message === 'string'
+        : typeof rec.message === 'string' && rec.message.trim().length > 0
           ? rec.message
-          : String(err ?? 'Unknown database error');
+          : typeof rec.hint === 'string' && rec.hint.trim().length > 0
+            ? rec.hint
+            : '';
     const lower = rawMessage.toLowerCase();
 
     if (
@@ -647,11 +676,20 @@ export class SupabaseService {
       };
     }
 
+    if (lower.includes('invalid api key') || lower.includes('double check your api key')) {
+      return {
+        statusCode: 503,
+        errorCode: 'SUPABASE_NOT_CONFIGURED',
+        message: 'Supabase database credentials are misconfigured on the backend.',
+      };
+    }
+
     if (
       code === 'PGRST301' ||
       lower.includes('jwt expired') ||
       lower.includes('invalid jwt') ||
-      lower.includes('jwt malformed')
+      lower.includes('jwt malformed') ||
+      (statusHint === 401 && !code)
     ) {
       return {
         statusCode: 401,
@@ -663,7 +701,8 @@ export class SupabaseService {
     if (
       code === '42501' ||
       lower.includes('row-level security') ||
-      lower.includes('permission denied')
+      lower.includes('permission denied') ||
+      statusHint === 403
     ) {
       return {
         statusCode: 403,
@@ -711,13 +750,14 @@ export class SupabaseService {
   }
 
   /**
-   * Returns a request-scoped Supabase client carrying the authenticated user JWT
-   * (so PostgreSQL RLS `auth.uid()` succeeds even without SUPABASE_SERVICE_ROLE_KEY),
-   * or falls back to adminClient / anonymous publishable client when read-only.
+   * Returns a request-scoped Supabase client carrying the authenticated caller's JWT
+   * FIRST so PostgreSQL RLS (`auth.uid()`) is always enforced with the caller's identity
+   * and never bypassed or broken by an optional admin key.
+   * When no user JWT is present (server/background caller), uses adminClient if present or public client.
    */
   public getUserScopedClient(accessToken?: string): SupabaseClient | null {
-    if (this.adminClient) return this.adminClient;
-    if (accessToken && config.supabaseUrl && config.supabasePublishableKey) {
+    const cleanToken = typeof accessToken === 'string' ? accessToken.trim() : '';
+    if (cleanToken && config.supabaseUrl && config.supabasePublishableKey) {
       return createClient(config.supabaseUrl, config.supabasePublishableKey, {
         auth: {
           persistSession: false,
@@ -725,12 +765,12 @@ export class SupabaseService {
         },
         global: {
           headers: {
-            Authorization: `Bearer ${accessToken}`,
+            Authorization: `Bearer ${cleanToken}`,
           },
         },
       });
     }
-    return this.client;
+    return this.adminClient || this.client;
   }
 
   /**
@@ -751,7 +791,10 @@ export class SupabaseService {
       };
     }
 
-    const db = this.getUserScopedClient(accessToken);
+    const cleanToken = typeof accessToken === 'string' ? accessToken.trim() : '';
+    // For anonymous reads, prefer the public publishable client (`anon`) so a misconfigured admin key
+    // cannot break public like count lookups.
+    const db = cleanToken ? this.getUserScopedClient(cleanToken) : (this.client || this.adminClient);
     if (!db) {
       return {
         ...fallback,
@@ -761,13 +804,15 @@ export class SupabaseService {
       };
     }
 
-    const hasValidUser = Boolean(userId && SupabaseService.UUID_REGEX.test(userId));
+    const hasValidUser = Boolean(userId && SupabaseService.UUID_REGEX.test(userId) && accessToken);
 
     try {
+      // Use GET with limit(1) + exact count rather than HEAD so PostgREST preserves JSON error payloads cleanly
       const countQuery = db
         .from('anime_likes')
-        .select('*', { count: 'exact', head: true })
-        .eq('anime_id', animeId);
+        .select('id', { count: 'exact' })
+        .eq('anime_id', animeId)
+        .limit(1);
 
       const userQuery = hasValidUser
         ? db
@@ -776,12 +821,12 @@ export class SupabaseService {
             .eq('anime_id', animeId)
             .eq('user_id', userId!)
             .maybeSingle()
-        : Promise.resolve({ data: null, error: null });
+        : Promise.resolve({ data: null, error: null, status: 200 });
 
       const [countRes, userRes] = await Promise.all([countQuery, userQuery]);
 
       if (countRes.error) {
-        const classified = this.classifyLikesError(countRes.error);
+        const classified = this.classifyLikesError(countRes.error, countRes.status);
         return {
           ...fallback,
           available: false,
@@ -791,7 +836,7 @@ export class SupabaseService {
       }
 
       if (userRes.error) {
-        const classified = this.classifyLikesError(userRes.error);
+        const classified = this.classifyLikesError(userRes.error, userRes.status);
         return {
           animeId,
           likeCount: typeof countRes.count === 'number' ? countRes.count : 0,
@@ -820,7 +865,7 @@ export class SupabaseService {
   }
 
   /**
-   * Inserts a unique `(user_id, anime_id)` like row and returns the updated aggregate count.
+   * Inserts a unique `(user_id, anime_id)` like row and returns the updated aggregate state.
    * Duplicate likes are prevented at the database level via `uq_anime_likes_user_anime`.
    */
   public async likeAnime(
@@ -843,7 +888,17 @@ export class SupabaseService {
       };
     }
 
-    const db = this.getUserScopedClient(accessToken);
+    const cleanToken = typeof accessToken === 'string' ? accessToken.trim() : '';
+    if (!cleanToken) {
+      return {
+        success: false,
+        error: 'Your session has expired. Please sign in again.',
+        errorCode: 'AUTH_SESSION_INVALID',
+        statusCode: 401,
+      };
+    }
+
+    const db = this.getUserScopedClient(cleanToken);
     if (!db) {
       return {
         success: false,
@@ -854,13 +909,13 @@ export class SupabaseService {
     }
 
     try {
-      const { error } = await db
+      const { error, status } = await db
         .from('anime_likes')
         .insert({ user_id: userId, anime_id: animeId });
 
       // Unique violation 23505 -> user already liked this anime; treat cleanly as idempotent state
       if (error && error.code !== '23505') {
-        const classified = this.classifyLikesError(error);
+        const classified = this.classifyLikesError(error, status);
         return {
           success: false,
           error: classified.message,
@@ -869,13 +924,22 @@ export class SupabaseService {
         };
       }
 
-      const state = await this.getAnimeLikesState(animeId, userId, accessToken);
+      const state = await this.getAnimeLikesState(animeId, userId, cleanToken);
       if (state.available === false) {
         return {
           success: false,
           error: state.unavailableReason || 'Unable to verify updated like count.',
           errorCode: state.errorCode || 'DATABASE_ERROR',
-          statusCode: state.errorCode === 'LIKES_TABLE_NOT_MIGRATED' || state.errorCode === 'DATABASE_CONNECTION_FAILED' ? 503 : 500,
+          statusCode:
+            state.errorCode === 'LIKES_TABLE_NOT_MIGRATED' ||
+            state.errorCode === 'DATABASE_CONNECTION_FAILED' ||
+            state.errorCode === 'SUPABASE_NOT_CONFIGURED'
+              ? 503
+              : state.errorCode === 'AUTH_SESSION_INVALID'
+                ? 401
+                : state.errorCode === 'LIKES_PERMISSION_DENIED'
+                  ? 403
+                  : 500,
         };
       }
 
@@ -922,7 +986,17 @@ export class SupabaseService {
       };
     }
 
-    const db = this.getUserScopedClient(accessToken);
+    const cleanToken = typeof accessToken === 'string' ? accessToken.trim() : '';
+    if (!cleanToken) {
+      return {
+        success: false,
+        error: 'Your session has expired. Please sign in again.',
+        errorCode: 'AUTH_SESSION_INVALID',
+        statusCode: 401,
+      };
+    }
+
+    const db = this.getUserScopedClient(cleanToken);
     if (!db) {
       return {
         success: false,
@@ -933,14 +1007,14 @@ export class SupabaseService {
     }
 
     try {
-      const { error } = await db
+      const { error, status } = await db
         .from('anime_likes')
         .delete()
         .eq('anime_id', animeId)
         .eq('user_id', userId);
 
       if (error) {
-        const classified = this.classifyLikesError(error);
+        const classified = this.classifyLikesError(error, status);
         return {
           success: false,
           error: classified.message,
@@ -949,13 +1023,22 @@ export class SupabaseService {
         };
       }
 
-      const state = await this.getAnimeLikesState(animeId, userId, accessToken);
+      const state = await this.getAnimeLikesState(animeId, userId, cleanToken);
       if (state.available === false) {
         return {
           success: false,
           error: state.unavailableReason || 'Unable to verify updated like count.',
           errorCode: state.errorCode || 'DATABASE_ERROR',
-          statusCode: state.errorCode === 'LIKES_TABLE_NOT_MIGRATED' || state.errorCode === 'DATABASE_CONNECTION_FAILED' ? 503 : 500,
+          statusCode:
+            state.errorCode === 'LIKES_TABLE_NOT_MIGRATED' ||
+            state.errorCode === 'DATABASE_CONNECTION_FAILED' ||
+            state.errorCode === 'SUPABASE_NOT_CONFIGURED'
+              ? 503
+              : state.errorCode === 'AUTH_SESSION_INVALID'
+                ? 401
+                : state.errorCode === 'LIKES_PERMISSION_DENIED'
+                  ? 403
+                  : 500,
         };
       }
 

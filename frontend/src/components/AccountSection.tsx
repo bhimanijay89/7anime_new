@@ -5,6 +5,8 @@ import { useApp } from '@/src/context/AppContext';
 import { apiClient } from '@/src/services/apiClient';
 import { emailAuth } from '@/src/services/emailAuth';
 import { getSupabaseClient, signInWithDiscord } from '@/src/services/supabase';
+import { isTurnstileEnabled } from '@/src/services/turnstile';
+import { TurnstileWidget } from '@/src/components/auth/TurnstileWidget';
 import { AvatarBadge } from '@/src/components/BrandMark';
 import { BannerEffectRenderer } from '@/src/components/profile/BannerEffectRenderer';
 import { ProfileStyleModal } from '@/src/components/profile/ProfileStyleModal';
@@ -808,6 +810,9 @@ const PasswordCard: React.FC<{ user: UserProfile }> = ({ user }) => {
   const { showToast } = useApp();
   const [email, setEmail] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [captchaToken, setCaptchaToken] = useState<string | null>(null);
+  const [captchaResetSignal, setCaptchaResetSignal] = useState(0);
+  const captchaEnabled = isTurnstileEnabled();
 
   useEffect(() => {
     let alive = true;
@@ -822,19 +827,29 @@ const PasswordCard: React.FC<{ user: UserProfile }> = ({ user }) => {
 
   const sendReset = async () => {
     if (!email) return;
+    if (captchaEnabled && !captchaToken) {
+      showToast('Please complete the security verification first.', 'error');
+      return;
+    }
     setBusy(true);
     try {
       const redirectTo =
         typeof window !== 'undefined' && window.location.origin
-          ? `${window.location.origin}/`
+          ? `${window.location.origin}/reset-password`
           : undefined;
-      const res = await emailAuth.requestPasswordReset(email, redirectTo);
+      const res = await emailAuth.requestPasswordReset(
+        email,
+        redirectTo,
+        captchaToken || undefined
+      );
       if (!res.ok) throw new Error(res.error || 'Could not send reset email');
       showToast('Password reset email sent');
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Could not send reset email', 'error');
     } finally {
       setBusy(false);
+      setCaptchaToken(null);
+      setCaptchaResetSignal((n) => n + 1);
     }
   };
 
@@ -848,7 +863,22 @@ const PasswordCard: React.FC<{ user: UserProfile }> = ({ user }) => {
           ? `You sign in with ${user.provider === 'google' ? 'Google' : 'Discord'}. You can still set a password by email.`
           : 'We will email you a link to choose a new password.'}
       </p>
-      <button type="button" className="pf-pill" disabled={!email || busy} onClick={() => void sendReset()}>
+      {email && captchaEnabled && (
+        <div style={{ marginBottom: 12, maxWidth: 360 }}>
+          <TurnstileWidget
+            action="forgot_password"
+            resetSignal={captchaResetSignal}
+            disabled={busy}
+            onTokenChange={setCaptchaToken}
+          />
+        </div>
+      )}
+      <button
+        type="button"
+        className="pf-pill"
+        disabled={!email || busy || (captchaEnabled && !captchaToken)}
+        onClick={() => void sendReset()}
+      >
         {busy ? 'Sending…' : 'Send reset email'}
       </button>
       {!email && <p className="pf-muted pf-p pf-p--mt">No email is linked to this sign-in.</p>}

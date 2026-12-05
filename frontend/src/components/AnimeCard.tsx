@@ -5,6 +5,10 @@ import type { AnimeTitle } from '@/src/types/anime';
 import { useApp } from '@/src/context/AppContext';
 import { getDisplayTitle } from '@/src/data/catalogHelpers';
 import { LibraryStatusTrigger } from './LibraryStatusTrigger';
+import {
+  getOptimizedCoverProps,
+  handleOptimizedImageError,
+} from '@/src/utils/optimizeImage';
 
 import type { UpcomingBadgeInfo } from '@/src/utils/homeSchedule';
 
@@ -24,26 +28,20 @@ export const AnimeCard: React.FC<AnimeCardProps> = ({ anime, variant = 'rail', a
   const posterClass = variant === 'rail' ? 't10-poster' : 'ac-poster';
   const fadeClass = variant === 'rail' ? 't10-fade' : 'ac-fade';
 
+  const rawPoster = anime.poster || '';
+  const rawCover = anime.cover || '';
+  const optimizedCover = getOptimizedCoverProps(rawPoster, rawCover, POSTER_FALLBACK_SRC);
+  const hasAniListFallbackSet =
+    rawPoster.includes('s4.anilist.co') &&
+    rawCover.includes('s4.anilist.co') &&
+    !rawPoster.includes('/cover/large/');
+
   const posterSrcSet =
-    anime.poster &&
-    anime.cover &&
-    anime.cover !== anime.poster &&
-    anime.poster.includes('s4.anilist.co') &&
-    anime.cover.includes('s4.anilist.co') &&
-    !anime.poster.includes('/cover/large/')
-      ? `${anime.poster} 230w, ${anime.cover} 460w`
-      : undefined;
+    optimizedCover.srcSet ||
+    (hasAniListFallbackSet && rawCover !== rawPoster ? `${rawPoster} 230w, ${rawCover} 460w` : undefined);
 
   const handlePosterError = (e: React.SyntheticEvent<HTMLImageElement>) => {
-    const img = e.currentTarget;
-    if (img.srcset) {
-      img.removeAttribute('srcset');
-      img.removeAttribute('sizes');
-      return;
-    }
-    if (img.dataset.fallbackApplied === 'true') return;
-    img.dataset.fallbackApplied = 'true';
-    img.src = POSTER_FALLBACK_SRC;
+    handleOptimizedImageError(e, rawPoster || rawCover || undefined, POSTER_FALLBACK_SRC);
   };
 
   return (
@@ -51,9 +49,9 @@ export const AnimeCard: React.FC<AnimeCardProps> = ({ anime, variant = 'rail', a
       <div className={posterClass}>
         <Link to={`/anime/${anime.routeId}`} className="poster-clip" aria-label={title}>
           <img
-            src={anime.poster || POSTER_FALLBACK_SRC}
+            src={optimizedCover.src || POSTER_FALLBACK_SRC}
             srcSet={posterSrcSet}
-            sizes={posterSrcSet ? '(max-width: 767px) 169px, (max-width: 1200px) 185px, 223px' : undefined}
+            sizes={posterSrcSet ? optimizedCover.sizes : undefined}
             alt={title}
             width={230}
             height={345}

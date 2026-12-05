@@ -306,4 +306,34 @@ test('SupabaseService.classifyLikesError maps missing table, auth, RLS, validati
     supabaseService.classifyLikesError({ code: 'XX000', message: 'internal error' }).statusCode,
     500
   );
+  assert.equal(
+    supabaseService.classifyLikesError({ message: '' }, 401).errorCode,
+    'AUTH_SESSION_INVALID'
+  );
+  assert.equal(
+    supabaseService.classifyLikesError({ message: '' }, 403).errorCode,
+    'LIKES_PERMISSION_DENIED'
+  );
+  assert.equal(
+    supabaseService.classifyLikesError({ message: 'Invalid API key' }, 401).errorCode,
+    'SUPABASE_NOT_CONFIGURED'
+  );
+});
+
+test('SupabaseService enforces authenticated JWT scope on likes and rejects missing token writes safely', async () => {
+  const missingTokenLike = await supabaseService.likeAnime(
+    154587,
+    '11111111-1111-4111-8111-111111111111'
+  );
+  assert.equal(missingTokenLike.success, false);
+  assert.equal(missingTokenLike.statusCode, 401);
+  assert.equal(missingTokenLike.errorCode, 'AUTH_SESSION_INVALID');
+
+  const missingTokenUnlike = await supabaseService.unlikeAnime(
+    154587,
+    '11111111-1111-4111-8111-111111111111'
+  );
+  assert.equal(missingTokenUnlike.success, false);
+  assert.equal(missingTokenUnlike.statusCode, 401);
+  assert.equal(missingTokenUnlike.errorCode, 'AUTH_SESSION_INVALID');
 });

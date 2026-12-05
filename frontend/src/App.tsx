@@ -22,6 +22,7 @@ const AnimeDetailPage = lazy(() => import('@/src/pages/AnimeDetailPage').then((m
 const WatchPage = lazy(() => import('@/src/pages/WatchPage').then((m) => ({ default: m.WatchPage })));
 const SettingsPage = lazy(() => import('@/src/pages/SettingsPage').then((m) => ({ default: m.SettingsPage })));
 const ProfilePage = lazy(() => import('@/src/pages/ProfilePage').then((m) => ({ default: m.ProfilePage })));
+const ResetPasswordPage = lazy(() => import('@/src/pages/ResetPasswordPage').then((m) => ({ default: m.ResetPasswordPage })));
 const AboutPage = lazy(() => import('@/src/pages/DocsPages').then((m) => ({ default: m.AboutPage })));
 const DevelopersPage = lazy(() => import('@/src/pages/DocsPages').then((m) => ({ default: m.DevelopersPage })));
 const NotFoundPage = lazy(() => import('@/src/pages/DocsPages').then((m) => ({ default: m.NotFoundPage })));
@@ -156,6 +157,8 @@ const AppLayout: React.FC = () => {
             <Route path="/sync" element={<Navigate to="/settings" replace />} />
             <Route path="/profile" element={<ProfilePage />} />
             <Route path="/user/:username" element={<ProfilePage />} />
+            <Route path="/reset-password" element={<ResetPasswordPage />} />
+            <Route path="/update-password" element={<ResetPasswordPage />} />
             <Route path="/about" element={<AboutPage />} />
             <Route path="/terms" element={<TermsPage />} />
             <Route path="/privacy" element={<PrivacyPage />} />
