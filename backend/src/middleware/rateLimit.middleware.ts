@@ -11,14 +11,22 @@ export interface RateLimitOptions {
   maxRequests: number;
   keyPrefix: string;
   maxBuckets?: number;
+  ipBackstopMax?: number;
 }
 
 /**
- * Bounded sliding-window rate limiter keyed by authenticated user ID or client IP.
- * Prevents unbounded memory growth by evicting expired/oldest buckets past maxBuckets.
+ * Bounded sliding-window layered rate limiter:
+ * - Keys authenticated callers by verified user ID (with IP backstop)
+ * - Keys anonymous callers by client IP
  */
 export function createRateLimitMiddleware(options: RateLimitOptions): RequestHandler {
-  const { windowMs, maxRequests, keyPrefix, maxBuckets = 5000 } = options;
+  const {
+    windowMs,
+    maxRequests,
+    keyPrefix,
+    maxBuckets = 5000,
+    ipBackstopMax = Math.max(maxRequests * 10, 600),
+  } = options;
   const buckets = new Map<string, WindowBucket>();
 
   const pruneTimer = setInterval(() => {
@@ -31,16 +39,10 @@ export function createRateLimitMiddleware(options: RateLimitOptions): RequestHan
   }, Math.max(30_000, windowMs));
   pruneTimer.unref?.();
 
-  return (req: Request, res: Response, next: NextFunction) => {
-    const now = Date.now();
-    const authUser = (req as AuthenticatedRequest).user?.id;
-    const ip = req.ip || req.socket.remoteAddress || 'unknown';
-    const key = `${keyPrefix}:${authUser ? `u:${authUser}` : `ip:${ip}`}`;
-
+  const consumeBucket = (key: string, limit: number, now: number): { allowed: boolean; remaining: number; resetAt: number } => {
     let bucket = buckets.get(key);
     if (!bucket || now >= bucket.resetAt) {
       if (buckets.size >= maxBuckets) {
-        // Evict oldest insertion entry (Map preserves insertion order)
         const oldestKey = buckets.keys().next().value;
         if (oldestKey !== undefined) {
           buckets.delete(oldestKey);
@@ -50,16 +52,45 @@ export function createRateLimitMiddleware(options: RateLimitOptions): RequestHan
     }
 
     bucket.count += 1;
-    // Refresh LRU position cleanly
     buckets.delete(key);
     buckets.set(key, bucket);
 
-    const remaining = Math.max(0, maxRequests - bucket.count);
-    res.setHeader('X-RateLimit-Limit', String(maxRequests));
-    res.setHeader('X-RateLimit-Remaining', String(remaining));
+    return {
+      allowed: bucket.count <= limit,
+      remaining: Math.max(0, limit - bucket.count),
+      resetAt: bucket.resetAt,
+    };
+  };
 
-    if (bucket.count > maxRequests) {
-      const retryAfterSec = Math.max(1, Math.ceil((bucket.resetAt - now) / 1000));
+  return (req: Request, res: Response, next: NextFunction) => {
+    const now = Date.now();
+    const authUser = (req as AuthenticatedRequest).user?.id;
+    const rawIp = (req.ip || req.socket?.remoteAddress || 'unknown').trim();
+    const ip = rawIp.startsWith('::ffff:') ? rawIp.slice(7) : rawIp;
+
+    const primaryKey = `${keyPrefix}:${authUser ? `u:${authUser}` : `ip:${ip}`}`;
+    const primary = consumeBucket(primaryKey, maxRequests, now);
+
+    let effectiveAllowed = primary.allowed;
+    let effectiveRemaining = primary.remaining;
+    let effectiveResetAt = primary.resetAt;
+    let effectiveLimit = maxRequests;
+
+    if (authUser) {
+      const backstop = consumeBucket(`${keyPrefix}:ip_backstop:${ip}`, ipBackstopMax, now);
+      if (!backstop.allowed) {
+        effectiveAllowed = false;
+        effectiveRemaining = 0;
+        effectiveResetAt = backstop.resetAt;
+        effectiveLimit = ipBackstopMax;
+      }
+    }
+
+    res.setHeader('X-RateLimit-Limit', String(effectiveLimit));
+    res.setHeader('X-RateLimit-Remaining', String(effectiveRemaining));
+
+    if (!effectiveAllowed) {
+      const retryAfterSec = Math.max(1, Math.ceil((effectiveResetAt - now) / 1000));
       res.setHeader('Retry-After', String(retryAfterSec));
       res.status(429).json({
         success: false,
