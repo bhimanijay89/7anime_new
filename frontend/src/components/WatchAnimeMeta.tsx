@@ -146,6 +146,7 @@ export const WatchAnimeMeta: React.FC<WatchAnimeMetaProps> = ({ anime, watchOrde
             <div className="ytw-ab-actions">
               <LibraryStatusTrigger
                 routeId={anime.routeId}
+                anime={anime}
                 variant="inline"
                 label="Add to library"
                 className="ytw-ab-lib-pill"

@@ -494,7 +494,7 @@ export const HomePage: React.FC = () => {
                   <Play size={18} fill="currentColor" />
                   <span>{t('home.play')}</span>
                 </Link>
-                <LibraryStatusTrigger routeId={activeSlide.routeId} variant="hero" />
+                <LibraryStatusTrigger routeId={activeSlide.routeId} anime={activeSlide} variant="hero" />
                 <Link
                   to={`/anime/${activeSlide.routeId}`}
                   className="btn btn-ghost"

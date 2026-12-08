@@ -2,8 +2,9 @@ import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Check, FolderPlus, Plus, Trash2 } from 'lucide-react';
 import { useApp } from '@/src/context/AppContext';
-import { apiClient } from '@/src/services/apiClient';
+import type { AnimeTitle } from '@/src/types/anime';
 import type { WatchStatus } from '@/src/types/user';
+import { extractNumericAnimeId, findLibraryEntry } from '@/src/utils/libraryStore';
 
 const STATUS_OPTIONS: { value: WatchStatus; label: string }[] = [
   { value: 'watching', label: 'Watching' },
@@ -15,6 +16,7 @@ const STATUS_OPTIONS: { value: WatchStatus; label: string }[] = [
 
 interface LibraryStatusTriggerProps {
   routeId: string;
+  anime?: AnimeTitle;
   variant?: 'card' | 'hero' | 'inline';
   label?: string;
   className?: string;
@@ -22,6 +24,7 @@ interface LibraryStatusTriggerProps {
 
 export const LibraryStatusTrigger: React.FC<LibraryStatusTriggerProps> = ({
   routeId,
+  anime,
   variant = 'card',
   label,
   className = '',
@@ -43,8 +46,9 @@ export const LibraryStatusTrigger: React.FC<LibraryStatusTriggerProps> = ({
   const btnRef = useRef<HTMLButtonElement | null>(null);
   const panelRef = useRef<HTMLDivElement | null>(null);
 
-  const isAuthenticated = Boolean(user && apiClient.isAuthenticated());
-  const entry = isAuthenticated ? library.entries[routeId] : undefined;
+  const isAuthenticated = Boolean(user);
+  const animeIdHint = anime ? extractNumericAnimeId(anime.anilistId ?? anime.id ?? anime.routeId) : null;
+  const entry = isAuthenticated ? findLibraryEntry(library.entries, routeId, animeIdHint) : undefined;
   const inLibrary = Boolean(entry);
 
   const updatePosition = () => {
@@ -163,7 +167,7 @@ export const LibraryStatusTrigger: React.FC<LibraryStatusTriggerProps> = ({
                     type="button"
                     className={`library-status-option ${selected ? 'selected' : ''}`}
                     onClick={() => {
-                      setAnimeStatus(routeId, opt.value);
+                      setAnimeStatus(routeId, opt.value, anime);
                       setOpen(false);
                     }}
                   >
@@ -175,7 +179,9 @@ export const LibraryStatusTrigger: React.FC<LibraryStatusTriggerProps> = ({
 
               {library.folders.length > 0 && <span className="library-status-divider" />}
               {library.folders.map((folder) => {
-                const inFolder = folder.itemIds.includes(routeId);
+                const inFolder =
+                  folder.itemIds.includes(routeId) ||
+                  (entry ? folder.itemIds.includes(entry.routeId) : false);
                 return (
                   <button
                     key={folder.id}
@@ -222,7 +228,7 @@ export const LibraryStatusTrigger: React.FC<LibraryStatusTriggerProps> = ({
                     type="button"
                     className="library-status-option remove"
                     onClick={() => {
-                      removeAnimeFromLibrary(routeId);
+                      removeAnimeFromLibrary(routeId, anime);
                       setOpen(false);
                     }}
                   >

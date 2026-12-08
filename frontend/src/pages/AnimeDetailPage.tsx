@@ -782,7 +782,7 @@ export const AnimeDetailPage: React.FC = () => {
                 <span>{t('detail.watchNow')}</span>
               </Link>
 
-              <LibraryStatusTrigger routeId={anime.routeId} variant="hero" className="detail-action-circle" />
+              <LibraryStatusTrigger routeId={anime.routeId} anime={anime} variant="hero" className="detail-action-circle" />
 
               <button
                 type="button"

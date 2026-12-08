@@ -9,6 +9,7 @@ import {
   WEEKLY_AIRING_SCHEDULE_QUERY,
 } from './queries';
 import { normalizeAniListMedia, slugifyTitle } from './normalizers';
+import { registerLiveAnimeTitles } from '@/src/data/catalogService';
 import type {
   AniListMedia,
   AniListMediaSeason,
@@ -83,7 +84,7 @@ export class AniListService {
       { ttlMs: 30 * 60 * 1000 } // 30 minutes cache
     );
 
-    return {
+    const feed: HomepageFeedData = {
       spotlight: (data.spotlight?.media || []).map(normalizeAniListMedia),
       trending: (data.trending?.media || []).map(normalizeAniListMedia),
       popular: (data.popular?.media || []).map(normalizeAniListMedia),
@@ -95,6 +96,17 @@ export class AniListService {
       currentSeason: season,
       currentYear: year,
     };
+    registerLiveAnimeTitles([
+      ...feed.spotlight,
+      ...feed.trending,
+      ...feed.popular,
+      ...feed.airing,
+      ...feed.topRated,
+      ...feed.seasonal,
+      ...feed.movies,
+      ...feed.upcoming,
+    ]);
+    return feed;
   }
 
   /**
@@ -120,6 +132,8 @@ export class AniListService {
     const recommendations: AnimeTitle[] = (data.Media.recommendations?.nodes || [])
       .filter((rec) => rec.mediaRecommendation && rec.mediaRecommendation.id)
       .map((rec) => normalizeAniListMedia(rec.mediaRecommendation as unknown as AniListMedia));
+
+    registerLiveAnimeTitles([anime, ...related, ...recommendations]);
 
     return {
       anime,
@@ -312,6 +326,7 @@ export class AniListService {
     }>(BROWSE_ANIME_QUERY, variables, { ttlMs: 10 * 60 * 1000 });
 
     let items = (data.Page?.media || []).map(normalizeAniListMedia);
+    registerLiveAnimeTitles(items);
 
     // 9. Language Filter Post-processing
     if (filters.language === 'sub') {
@@ -424,6 +439,8 @@ export class AniListService {
       { ttlMs: 5 * 60 * 1000 }
     );
 
-    return (data.Page?.media || []).map(normalizeAniListMedia);
+    const items = (data.Page?.media || []).map(normalizeAniListMedia);
+    registerLiveAnimeTitles(items);
+    return items;
   }
 }

@@ -17,6 +17,10 @@ export type AuthProvider =
 
 export interface LibraryEntry {
   routeId: string;
+  animeId?: number;
+  animeTitle?: string;
+  posterUrl?: string;
+  format?: string;
   status: WatchStatus;
   progress: number;
   rating?: number | null;

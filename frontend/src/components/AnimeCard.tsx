@@ -101,7 +101,7 @@ export const AnimeCard: React.FC<AnimeCardProps> = ({ anime, variant = 'rail', a
             </div>
           </div>
         </Link>
-        <LibraryStatusTrigger routeId={anime.routeId} variant="card" />
+        <LibraryStatusTrigger routeId={anime.routeId} anime={anime} variant="card" />
       </div>
     </article>
   );

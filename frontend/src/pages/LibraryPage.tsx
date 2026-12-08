@@ -1,6 +1,7 @@
 import React, { useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import {
+  AlertTriangle,
   Bookmark,
   CheckCircle2,
   Clock,
@@ -12,12 +13,14 @@ import {
   PauseCircle,
   Play,
   PlayCircle,
+  RefreshCw,
   Trash2,
   Upload,
   XCircle,
 } from 'lucide-react';
 import { useApp } from '@/src/context/AppContext';
 import { findAnimeByParam } from '@/src/data/catalogService';
+import { buildFallbackAnimeTitle, resolveLibraryStatusView } from '@/src/utils/libraryStore';
 import type { WatchStatus } from '@/src/types/user';
 import { AnimeCard } from '@/src/components/AnimeCard';
 import { formatTimeSec } from '@/src/components/BrandMark';
@@ -98,9 +101,12 @@ export const LibraryPage: React.FC = () => {
   const {
     t,
     user,
+    authInitializing,
     setAuthOpen,
     library,
     libraryLoading,
+    libraryError,
+    refreshLibrary,
     setAnimeStatus,
     removeAnimeFromLibrary,
     addLibraryFolder,
@@ -125,27 +131,10 @@ export const LibraryPage: React.FC = () => {
     setSearchParams(next, { replace: true });
   };
 
-  const entriesList = useMemo(
-    () =>
-      Object.values(library.entries).sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0)),
+  const { itemsByStatus, statusCounts, totalCount: totalSavedCount } = useMemo(
+    () => resolveLibraryStatusView(library.entries, (routeId, animeId) => findAnimeByParam(routeId, animeId)),
     [library.entries]
   );
-
-  const statusCounts = useMemo(() => {
-    const counts: Record<WatchStatus, number> = {
-      watching: 0,
-      plan: 0,
-      completed: 0,
-      on_hold: 0,
-      dropped: 0,
-    };
-    for (const entry of entriesList) {
-      if (counts[entry.status] !== undefined) {
-        counts[entry.status] += 1;
-      }
-    }
-    return counts;
-  }, [entriesList]);
 
   // Derived strictly from actual episode/watch-history activity, deduplicated per anime and sorted newest first
   const recentlyWatchedItems = useMemo(() => {
@@ -159,9 +148,9 @@ export const LibraryPage: React.FC = () => {
     return Array.from(dedup.values())
       .map((entry) => ({
         history: entry,
-        anime: findAnimeByParam(entry.routeId),
+        anime: findAnimeByParam(entry.routeId) ?? buildFallbackAnimeTitle({ routeId: entry.routeId }),
       }))
-      .filter((pair): pair is { history: (typeof library.history)[number]; anime: NonNullable<ReturnType<typeof findAnimeByParam>> } =>
+      .filter((pair): pair is { history: (typeof library.history)[number]; anime: NonNullable<typeof pair.anime> } =>
         Boolean(pair.anime)
       );
   }, [library.history]);
@@ -169,25 +158,17 @@ export const LibraryPage: React.FC = () => {
   const likedAnimes = useMemo(
     () =>
       library.likedIds
-        .map((id) => findAnimeByParam(id))
+        .map((id) => findAnimeByParam(id) ?? buildFallbackAnimeTitle({ routeId: id }))
         .filter((a): a is NonNullable<typeof a> => Boolean(a)),
     [library.likedIds]
   );
 
   const activeStatusMeta = STATUS_CATALOGS.find((s) => s.status === activeTab) ?? null;
 
-  const activeStatusItems = useMemo(() => {
-    if (!activeStatusMeta) return [];
-    return entriesList
-      .filter((e) => e.status === activeStatusMeta.status)
-      .map((e) => ({
-        entry: e,
-        anime: findAnimeByParam(e.routeId),
-      }))
-      .filter((pair): pair is { entry: (typeof entriesList)[number]; anime: NonNullable<ReturnType<typeof findAnimeByParam>> } =>
-        Boolean(pair.anime)
-      );
-  }, [activeStatusMeta, entriesList]);
+  const activeStatusItems = useMemo(
+    () => (activeStatusMeta ? itemsByStatus[activeStatusMeta.status] : []),
+    [activeStatusMeta, itemsByStatus]
+  );
 
   const handleCreateFolder = (e: React.FormEvent) => {
     e.preventDefault();
@@ -261,7 +242,7 @@ export const LibraryPage: React.FC = () => {
         return {
           title: 'Import / Backup',
           sub: 'Restore or export your 7Anime watchlist JSON.',
-          countLabel: `${entriesList.length} saved`,
+          countLabel: `${totalSavedCount} saved`,
         };
     }
   })();
@@ -385,7 +366,13 @@ export const LibraryPage: React.FC = () => {
             </div>
           </div>
 
-          {!user ? (
+          {authInitializing || (Boolean(user) && libraryLoading) ? (
+            <div className="browse-grid" aria-label="Loading library items">
+              {Array.from({ length: 6 }).map((_, idx) => (
+                <div key={idx} className="library-skeleton-card" />
+              ))}
+            </div>
+          ) : !user ? (
             <div className="library-empty-card">
               <Bookmark size={30} style={{ opacity: 0.45, marginBottom: 14 }} />
               <h3 style={{ margin: '0 0 8px', fontSize: 16, fontWeight: 700 }}>
@@ -434,11 +421,44 @@ export const LibraryPage: React.FC = () => {
                 </Link>
               </div>
             </div>
-          ) : libraryLoading ? (
-            <div className="browse-grid" aria-label="Loading library items">
-              {Array.from({ length: 6 }).map((_, idx) => (
-                <div key={idx} className="library-skeleton-card" />
-              ))}
+          ) : libraryError && (activeStatusMeta || activeTab === 'watch_time') ? (
+            <div className="library-empty-card" role="alert">
+              <AlertTriangle size={30} style={{ color: '#f87171', marginBottom: 14 }} />
+              <h3 style={{ margin: '0 0 8px', fontSize: 16, fontWeight: 700 }}>
+                Unable to load {headerMeta.title}
+              </h3>
+              <p
+                style={{
+                  margin: '0 auto 22px',
+                  maxWidth: 440,
+                  fontSize: 13.5,
+                  color: 'rgb(var(--c-text2))',
+                  lineHeight: 1.5,
+                }}
+              >
+                {libraryError}
+              </p>
+              <button
+                type="button"
+                onClick={() => void refreshLibrary()}
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 8,
+                  height: 40,
+                  padding: '0 22px',
+                  borderRadius: 999,
+                  border: 0,
+                  background: '#ffffff',
+                  color: '#09090b',
+                  fontWeight: 700,
+                  fontSize: 13.5,
+                  cursor: 'pointer',
+                }}
+              >
+                <RefreshCw size={14} />
+                <span>Try again</span>
+              </button>
             </div>
           ) : (
             <>
@@ -491,9 +511,9 @@ export const LibraryPage: React.FC = () => {
                             onChange={(e) => {
                               const nextVal = e.target.value;
                               if (nextVal === '__remove__') {
-                                removeAnimeFromLibrary(anime.routeId);
+                                removeAnimeFromLibrary(anime.routeId, anime);
                               } else {
-                                setAnimeStatus(anime.routeId, nextVal as WatchStatus);
+                                setAnimeStatus(anime.routeId, nextVal as WatchStatus, anime);
                               }
                             }}
                           >
@@ -624,7 +644,7 @@ export const LibraryPage: React.FC = () => {
 
                   {library.folders.map((folder) => {
                     const folderAnimes = folder.itemIds
-                      .map((id) => findAnimeByParam(id))
+                      .map((id) => findAnimeByParam(id) ?? buildFallbackAnimeTitle({ routeId: id }))
                       .filter((a): a is NonNullable<typeof a> => Boolean(a));
                     return (
                       <div key={folder.id} className="settings-card">
@@ -683,7 +703,7 @@ export const LibraryPage: React.FC = () => {
                 ) : (
                   <div className="latest-grid-4">
                     {library.history.map((h) => {
-                      const anime = findAnimeByParam(h.routeId);
+                      const anime = findAnimeByParam(h.routeId) ?? buildFallbackAnimeTitle({ routeId: h.routeId });
                       if (!anime) return null;
                       const rawLibSrc = anime.banner ?? anime.poster;
                       return (
@@ -757,7 +777,7 @@ export const LibraryPage: React.FC = () => {
                   </div>
                   <div>
                     <div className="detail-sidebar-row__label">Titles tracked</div>
-                    <div style={{ fontSize: 28, fontWeight: 800 }}>{entriesList.length}</div>
+                    <div style={{ fontSize: 28, fontWeight: 800 }}>{totalSavedCount}</div>
                   </div>
                   <div>
                     <div className="detail-sidebar-row__label">Completed titles</div>

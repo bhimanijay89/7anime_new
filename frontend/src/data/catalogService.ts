@@ -12,6 +12,7 @@ import type {
   LatestEpisode,
   MangaTitle,
 } from '@/src/types/anime';
+import { extractNumericAnimeId } from '@/src/utils/libraryStore';
 import type {
   ForumThread,
   LeaderboardEntry,
@@ -209,9 +210,42 @@ export const STILLS_POOL: string[] = Array.from(
   ])
 );
 
-export function findAnimeByParam(idOrSlug: string | undefined): AnimeTitle | undefined {
-  if (!idOrSlug) return undefined;
-  const norm = decodeURIComponent(idOrSlug).trim().toLowerCase();
+const LIVE_ANIME_BY_ROUTE = new Map<string, AnimeTitle>();
+const LIVE_ANIME_BY_ANILIST = new Map<number, AnimeTitle>();
+
+/**
+ * Registers runtime AniList / backend-resolved titles so Library, Profile, and Detail views
+ * resolve live catalog items consistently alongside bundled static JSON.
+ */
+export function registerLiveAnimeTitles(items: AnimeTitle | AnimeTitle[]): void {
+  const list = Array.isArray(items) ? items : [items];
+  for (const item of list) {
+    if (!item) continue;
+    if (item.routeId) {
+      LIVE_ANIME_BY_ROUTE.set(item.routeId.toLowerCase(), item);
+    }
+    const aniId = extractNumericAnimeId(item.anilistId ?? item.id ?? item.routeId);
+    if (aniId) {
+      LIVE_ANIME_BY_ANILIST.set(aniId, item);
+    }
+  }
+}
+
+export function findAnimeByParam(idOrSlug: string | undefined, animeIdHint?: number): AnimeTitle | undefined {
+  if (!idOrSlug && !animeIdHint) return undefined;
+  const norm = idOrSlug ? decodeURIComponent(idOrSlug).trim().toLowerCase() : '';
+  const targetId =
+    animeIdHint && Number.isSafeInteger(animeIdHint) && animeIdHint > 0
+      ? animeIdHint
+      : extractNumericAnimeId(norm);
+
+  if (norm && LIVE_ANIME_BY_ROUTE.has(norm)) {
+    return LIVE_ANIME_BY_ROUTE.get(norm);
+  }
+  if (targetId && LIVE_ANIME_BY_ANILIST.has(targetId)) {
+    return LIVE_ANIME_BY_ANILIST.get(targetId);
+  }
+
   const pool: AnimeTitle[] = [
     ...CATALOG,
     ...SPOTLIGHT_ITEMS,
@@ -220,12 +254,13 @@ export function findAnimeByParam(idOrSlug: string | undefined): AnimeTitle | und
     ...HOME_FEED.top,
   ];
   return (
-    pool.find((a) => a.routeId.toLowerCase() === norm) ??
-    pool.find((a) => a.slug.toLowerCase() === norm) ??
-    pool.find((a) => String(a.id) === norm) ??
-    pool.find((a) => String(a.anilistId ?? '') === norm) ??
-    pool.find((a) => String(a.malId ?? '') === norm) ??
-    pool.find((a) => a.routeId.toLowerCase().includes(norm))
+    (norm ? pool.find((a) => a.routeId.toLowerCase() === norm) : undefined) ??
+    (norm ? pool.find((a) => a.slug.toLowerCase() === norm) : undefined) ??
+    (targetId ? pool.find((a) => Number(a.anilistId ?? 0) === targetId || a.id === targetId) : undefined) ??
+    (norm ? pool.find((a) => String(a.id) === norm) : undefined) ??
+    (norm ? pool.find((a) => String(a.anilistId ?? '') === norm) : undefined) ??
+    (norm ? pool.find((a) => String(a.malId ?? '') === norm) : undefined) ??
+    (norm ? pool.find((a) => a.routeId.toLowerCase().includes(norm)) : undefined)
   );
 }
 

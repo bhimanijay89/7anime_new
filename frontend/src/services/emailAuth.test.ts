@@ -1077,7 +1077,94 @@ test('14. Persistent browser session restores across browser restart for Google/
   // 3. Static check: apiClient never writes duplicate refresh tokens to sessionStorage & Google OAuth hydrates sb.auth.setSession
   const apiClientSrc = await fs.readFile(path.resolve(__dirname, './apiClient.ts'), 'utf8');
   const appCtxSrc = await fs.readFile(path.resolve(__dirname, '../context/AppContext.tsx'), 'utf8');
+  const libraryPageSrc = await fs.readFile(path.resolve(__dirname, '../pages/LibraryPage.tsx'), 'utf8');
   assert.doesNotMatch(apiClientSrc, /sessionStorage\.setItem/);
   assert.match(apiClientSrc, /sb\.auth\.setSession\(/);
   assert.match(appCtxSrc, /sb\.auth\.setSession\(/);
+  assert.match(appCtxSrc, /extractNumericAnimeId\(/);
+  assert.match(appCtxSrc, /libraryError/);
+  assert.match(libraryPageSrc, /resolveLibraryStatusView\(/);
+  assert.match(libraryPageSrc, /libraryError/);
+  assert.match(libraryPageSrc, /authInitializing/);
+});
+
+test('15. Restores near-expiry session proactively and retries once on cold-start 503 before hydrating library', async () => {
+  let refreshCalls = 0;
+  let verifyAttempts = 0;
+  let lastVerifyStatus: number | null = 503;
+
+  const nearExpirySession: AuthSessionLike = {
+    access_token: 'expiring-soon-jwt',
+    refresh_token: 'rt-long-lived',
+    expires_at: Math.floor(Date.now() / 1000) + 5, // Within 30s expiry window -> triggers proactive refresh
+    user: {
+      id: 'u-coldstart-1',
+      email: 'coldstart@7anime.example',
+      email_confirmed_at: '2026-01-01T00:00:00Z',
+      app_metadata: { provider: 'email' },
+    },
+  };
+
+  const mgr = new EmailAuthManager({
+    async signInWithPassword() {
+      return { data: { session: null, user: null }, error: null };
+    },
+    async signUp() {
+      return { data: { session: null, user: null }, error: null };
+    },
+    async verifyOtp() {
+      return { data: { session: null, user: null }, error: null };
+    },
+    async checkUsernameAvailability() {
+      return { available: true };
+    },
+    async resetPasswordForEmail() {
+      return { error: null };
+    },
+    async resendVerificationEmail() {
+      return { error: null };
+    },
+    async updateUserPassword() {
+      return { error: null };
+    },
+    hasStoredSupabaseSession: () => true,
+    async getSupabaseSession() {
+      return nearExpirySession;
+    },
+    async refreshSupabaseSession() {
+      refreshCalls += 1;
+      return {
+        ...nearExpirySession,
+        access_token: 'fresh-jwt-after-proactive-refresh',
+        expires_at: Math.floor(Date.now() / 1000) + 3600,
+      };
+    },
+    async signOutSupabase() {},
+    saveSession() {},
+    clearSession() {},
+    getLastVerifyStatus: () => lastVerifyStatus,
+    async verifyBackendSession() {
+      verifyAttempts += 1;
+      if (verifyAttempts === 1) {
+        lastVerifyStatus = 503;
+        return null;
+      }
+      lastVerifyStatus = 200;
+      return {
+        user: nearExpirySession.user,
+        profile: { id: 'u-coldstart-1', email: 'coldstart@7anime.example', username: 'ColdStartUser' },
+      };
+    },
+    async restoreBackendSession() {
+      return null;
+    },
+  });
+
+  const res = await mgr.restoreVerifiedSession();
+  assert.equal(refreshCalls, 1, 'Near-expiry token must refresh proactively before backend verification');
+  assert.equal(verifyAttempts, 2, 'Transient 503 cold-start must retry verification cleanly');
+  assert.equal(res.status, 'authenticated');
+  if (res.status === 'authenticated') {
+    assert.equal(res.meData.user.id, 'u-coldstart-1');
+  }
 });

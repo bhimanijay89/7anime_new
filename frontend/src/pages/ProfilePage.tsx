@@ -4,6 +4,7 @@ import { Link, useParams } from 'react-router-dom';
 import { Award, Camera, Clock, Edit3, Share2, Sparkles } from 'lucide-react';
 import { useApp } from '@/src/context/AppContext';
 import { findAnimeByParam } from '@/src/data/catalogService';
+import { buildFallbackAnimeTitle } from '@/src/utils/libraryStore';
 import { AvatarBadge } from '@/src/components/BrandMark';
 import { AnimeCard } from '@/src/components/AnimeCard';
 import { RichText } from '@/src/components/RichText';
@@ -71,7 +72,7 @@ export const ProfilePage: React.FC = () => {
   const canShowLibrary = isOwn || profile.visibility?.showLibrary !== false;
 
   const savedAnimes = Object.values(library.entries)
-    .map((e) => findAnimeByParam(e.routeId))
+    .map((e) => findAnimeByParam(e.routeId, e.animeId) ?? buildFallbackAnimeTitle(e))
     .filter((a): a is NonNullable<typeof a> => Boolean(a));
 
   const handleCopyLink = () => {

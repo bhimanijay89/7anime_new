@@ -34,11 +34,15 @@ import {
   normalizeAmbientSettings,
 } from '@/src/services/player/ambientSettings';
 import { discordPresenceService } from '@/src/services/discordPresenceService';
+import type { AnimeTitle } from '@/src/types/anime';
 import type { AuthProvider, CustomFolder, LibraryEntry, UserProfile, WatchHistoryEntry, WatchStatus } from '@/src/types/user';
 import type { ForumCategory, ForumThread, WatchRoom } from '@/src/types/community';
 import {
   computeWatchTimeMinutes,
   createFolder,
+  extractNumericAnimeId,
+  findLibraryEntryKey,
+  humanizeRouteIdTitle,
   INITIAL_LIBRARY_STATE,
   LibraryState,
   parseImportedLibraryBackup,
@@ -53,7 +57,7 @@ import {
   INITIAL_COMMUNITY_THREADS,
   INITIAL_WATCH_ROOMS,
 } from '@/src/data/catalogHelpers';
-import { findAnimeByParam } from '@/src/data/catalogService';
+import { findAnimeByParam, registerLiveAnimeTitles } from '@/src/data/catalogService';
 import { ApiRequestError, apiClient, UserProfileResponse } from '@/src/services/apiClient';
 import { emailAuth, isAuthUserEmailVerified } from '@/src/services/emailAuth';
 import { pushNotifications } from '@/src/services/pushNotifications';
@@ -85,21 +89,32 @@ function dbStatusToWatchStatus(raw: string): WatchStatus {
   return 'plan';
 }
 
-function resolveCatalogIdentity(routeIdOrId: string): {
+function resolveCatalogIdentity(
+  routeIdOrId: string,
+  animeHint?: AnimeTitle | null
+): {
   routeId: string;
   animeId: number;
   animeTitle: string;
   posterUrl?: string;
   format?: string;
 } {
-  const anime = findAnimeByParam(routeIdOrId);
+  const hintId = animeHint
+    ? extractNumericAnimeId(animeHint.anilistId ?? animeHint.id ?? animeHint.routeId)
+    : null;
+  const anime = animeHint ?? findAnimeByParam(routeIdOrId, hintId ?? undefined);
+  if (animeHint) {
+    registerLiveAnimeTitles(animeHint);
+  }
   const routeId = anime?.routeId ?? routeIdOrId;
-  const candidateId = Number(anime?.anilistId ?? anime?.id ?? routeIdOrId);
-  const animeId = Number.isSafeInteger(candidateId) && candidateId > 0 ? candidateId : 0;
+  const animeId =
+    extractNumericAnimeId(anime?.anilistId ?? anime?.id ?? anime?.routeId) ??
+    extractNumericAnimeId(routeIdOrId) ??
+    0;
   return {
     routeId,
     animeId,
-    animeTitle: anime?.title ?? routeIdOrId,
+    animeTitle: anime?.title?.trim() || humanizeRouteIdTitle(routeId),
     posterUrl: anime?.poster,
     format: anime?.type,
   };
@@ -392,8 +407,10 @@ interface AppContextValue {
   // Library
   library: LibraryState;
   libraryLoading: boolean;
-  setAnimeStatus: (routeId: string, status: WatchStatus) => void;
-  removeAnimeFromLibrary: (routeId: string) => void;
+  libraryError: string | null;
+  refreshLibrary: () => Promise<void>;
+  setAnimeStatus: (routeId: string, status: WatchStatus, anime?: AnimeTitle) => void;
+  removeAnimeFromLibrary: (routeId: string, anime?: AnimeTitle) => void;
   toggleAnimeInFolder: (folderId: string, routeId: string) => void;
   addLibraryFolder: (name: string, initialRouteId?: string) => void;
   deleteLibraryFolder: (folderId: string) => void;
@@ -551,6 +568,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const [library, setLibraryState] = useState<LibraryState>(INITIAL_LIBRARY_STATE);
   const [libraryLoading, setLibraryLoading] = useState<boolean>(false);
+  const [libraryError, setLibraryError] = useState<string | null>(null);
   const libraryRef = useRef<LibraryState>(INITIAL_LIBRARY_STATE);
 
   const updateLibraryState = useCallback(
@@ -788,8 +806,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const hydrateUserLibrary = useCallback(
     async (userId: string) => {
-      if (!userId || !apiClient.isAuthenticated()) return;
+      if (!userId) return;
       setLibraryLoading(true);
+      setLibraryError(null);
       try {
         const [wlRes, likesRes, historyRes, foldersRes] = await Promise.allSettled([
           apiClient.getWatchlist(),
@@ -800,14 +819,31 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
         if (currentUserIdRef.current !== userId) return;
 
-        const nextEntries: Record<string, LibraryEntry> = {};
+        const watchlistFailed = wlRes.status === 'rejected';
+        if (watchlistFailed) {
+          const msg =
+            wlRes.reason instanceof Error && wlRes.reason.message
+              ? wlRes.reason.message
+              : 'Unable to load your watchlist right now. Please try again.';
+          setLibraryError(msg);
+        }
+
+        const nextEntries: Record<string, LibraryEntry> = watchlistFailed
+          ? { ...libraryRef.current.entries }
+          : {};
+
         if (wlRes.status === 'fulfilled' && Array.isArray(wlRes.value.data)) {
           for (const row of wlRes.value.data) {
-            const matched = findAnimeByParam(String(row.animeId));
-            const routeId = matched?.routeId ?? String(row.animeId);
+            const matched = findAnimeByParam(String(row.animeId), row.animeId);
+            const prevKey = findLibraryEntryKey(libraryRef.current.entries, String(row.animeId), row.animeId);
+            const routeId = matched?.routeId ?? prevKey ?? String(row.animeId);
             const updatedMs = row.updatedAt ? Date.parse(row.updatedAt) : Date.now();
             nextEntries[routeId] = {
               routeId,
+              animeId: row.animeId,
+              animeTitle: row.animeTitle || matched?.title,
+              posterUrl: row.posterUrl || matched?.poster,
+              format: row.format || matched?.type,
               status: dbStatusToWatchStatus(row.status),
               progress: nextEntries[routeId]?.progress ?? 0,
               rating: nextEntries[routeId]?.rating ?? null,
@@ -821,20 +857,23 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         if (likesRes.status === 'fulfilled' && Array.isArray(likesRes.value)) {
           const seenLiked = new Set<string>();
           for (const animeId of likesRes.value) {
-            const matched = findAnimeByParam(String(animeId));
+            const matched = findAnimeByParam(String(animeId), animeId);
             const routeId = matched?.routeId ?? String(animeId);
             if (!seenLiked.has(routeId)) {
               seenLiked.add(routeId);
               nextLikedIds.push(routeId);
             }
           }
+        } else if (watchlistFailed) {
+          nextLikedIds.push(...libraryRef.current.likedIds);
         }
 
         const historyByAnime = new Map<string, WatchHistoryEntry>();
         if (historyRes.status === 'fulfilled' && Array.isArray(historyRes.value)) {
           for (const item of historyRes.value) {
-            const matched = findAnimeByParam(String(item.animeId));
-            const routeId = matched?.routeId ?? String(item.animeId);
+            const matched = findAnimeByParam(String(item.animeId), item.animeId);
+            const existingKey = findLibraryEntryKey(nextEntries, String(item.animeId), item.animeId);
+            const routeId = matched?.routeId ?? existingKey ?? String(item.animeId);
             const updatedMs = item.updatedAt ? Date.parse(item.updatedAt) : Date.now();
             const existing = historyByAnime.get(routeId);
             if (!existing || updatedMs > existing.updatedAt) {
@@ -881,7 +920,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           ...INITIAL_LIBRARY_STATE,
           entries: nextEntries,
           folders: nextFolders,
-          history: Array.from(historyByAnime.values()).sort((a, b) => b.updatedAt - a.updatedAt),
+          history:
+            historyRes.status === 'fulfilled'
+              ? Array.from(historyByAnime.values()).sort((a, b) => b.updatedAt - a.updatedAt)
+              : libraryRef.current.history,
           likedIds: nextLikedIds,
         });
       } finally {
@@ -896,6 +938,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     },
     [updateLibraryState]
   );
+
+  const refreshLibrary = useCallback(async () => {
+    const uid = currentUserIdRef.current;
+    if (!uid) return;
+    await hydrateUserLibrary(uid);
+  }, [hydrateUserLibrary]);
 
   const clearPasswordRecovery = useCallback(() => {
     setPasswordRecoveryActive(false);
@@ -1018,6 +1066,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           clearPendingAuthAction();
           currentUserIdRef.current = null;
           setPasswordRecoveryActive(false);
+          setLibraryError(null);
+          setLibraryLoading(false);
           updateLibraryState(INITIAL_LIBRARY_STATE);
           void pushNotifications.syncAuthTransition(null, tokenBeforeClear);
           setUser(null);
@@ -1198,6 +1248,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     clearPendingAuthAction();
     currentUserIdRef.current = null;
     setPasswordRecoveryActive(false);
+    setLibraryError(null);
     setLibraryLoading(false);
     updateLibraryState(INITIAL_LIBRARY_STATE);
     setUser(null);
@@ -1265,15 +1316,26 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   }, []);
 
   const executeSetAnimeStatus = useCallback(
-    async (rawRouteId: string, status: WatchStatus) => {
-      const resolved = resolveCatalogIdentity(rawRouteId);
-      const prevEntry = libraryRef.current.entries[resolved.routeId];
-      updateLibraryState((prev) => setWatchStatus(prev, resolved.routeId, status));
-      showToast(`Saved to ${STATUS_LABELS[status] ?? status}`);
-
+    async (rawRouteId: string, status: WatchStatus, animeHint?: AnimeTitle | null) => {
+      const resolved = resolveCatalogIdentity(rawRouteId, animeHint);
       if (resolved.animeId <= 0) {
+        showToast('Unable to save this title: missing valid anime ID.', 'error');
         return;
       }
+
+      const existingKey = findLibraryEntryKey(libraryRef.current.entries, resolved.routeId, resolved.animeId);
+      const targetKey = existingKey ?? resolved.routeId;
+      const prevEntry = libraryRef.current.entries[targetKey];
+
+      updateLibraryState((prev) =>
+        setWatchStatus(prev, targetKey, status, Date.now(), {
+          animeId: resolved.animeId,
+          animeTitle: resolved.animeTitle,
+          posterUrl: resolved.posterUrl,
+          format: resolved.format,
+        })
+      );
+      showToast(`Saved to ${STATUS_LABELS[status] ?? status}`);
 
       try {
         await apiClient.updateWatchlist({
@@ -1287,9 +1349,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         updateLibraryState((prev) => {
           const nextEntries = { ...prev.entries };
           if (prevEntry) {
-            nextEntries[resolved.routeId] = prevEntry;
+            nextEntries[targetKey] = prevEntry;
           } else {
-            delete nextEntries[resolved.routeId];
+            delete nextEntries[targetKey];
           }
           return { ...prev, entries: nextEntries };
         });
@@ -1303,43 +1365,51 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   );
 
   const setAnimeStatus = useCallback(
-    (routeId: string, status: WatchStatus) => {
-      if (!currentUserIdRef.current || !apiClient.isAuthenticated()) {
+    (routeId: string, status: WatchStatus, anime?: AnimeTitle) => {
+      if (anime) {
+        registerLiveAnimeTitles(anime);
+      }
+      if (!currentUserIdRef.current) {
         queueAuthAction(
           { type: 'set_status', routeId, status },
           'Please sign in to save anime to your list.'
         );
         return;
       }
-      void executeSetAnimeStatus(routeId, status);
+      void executeSetAnimeStatus(routeId, status, anime);
     },
     [executeSetAnimeStatus, queueAuthAction]
   );
 
   const executeRemoveFromLibrary = useCallback(
-    async (rawRouteId: string) => {
-      const resolved = resolveCatalogIdentity(rawRouteId);
-      const prevEntry = libraryRef.current.entries[resolved.routeId];
-      const prevFolders = libraryRef.current.folders;
-      updateLibraryState((prev) => removeFromLibrary(prev, resolved.routeId));
-      showToast('Removed from library');
+    async (rawRouteId: string, animeHint?: AnimeTitle | null) => {
+      const resolved = resolveCatalogIdentity(rawRouteId, animeHint);
+      if (resolved.animeId <= 0) {
+        showToast('Unable to remove this title: missing valid anime ID.', 'error');
+        return;
+      }
 
-      if (resolved.animeId <= 0) return;
+      const existingKey = findLibraryEntryKey(libraryRef.current.entries, resolved.routeId, resolved.animeId);
+      const targetKey = existingKey ?? resolved.routeId;
+      const prevEntry = libraryRef.current.entries[targetKey];
+      const prevFolders = libraryRef.current.folders;
+      updateLibraryState((prev) => removeFromLibrary(prev, targetKey, resolved.animeId));
+      showToast('Removed from library');
 
       try {
         await apiClient.removeFromWatchlist(resolved.animeId);
         const uid = currentUserIdRef.current;
         if (uid) {
-          const affected = prevFolders.filter((f) => f.itemIds.includes(resolved.routeId));
+          const affected = prevFolders.filter((f) => f.itemIds.includes(targetKey));
           for (const folder of affected) {
-            const updatedIds = folder.itemIds.filter((id) => id !== resolved.routeId);
+            const updatedIds = folder.itemIds.filter((id) => id !== targetKey && id !== resolved.routeId);
             void apiClient.upsertLibraryFolder({ folderId: folder.id, name: folder.name, itemIds: updatedIds }).catch(() => {});
           }
         }
       } catch (err) {
         updateLibraryState((prev) => ({
           ...prev,
-          entries: prevEntry ? { ...prev.entries, [resolved.routeId]: prevEntry } : prev.entries,
+          entries: prevEntry ? { ...prev.entries, [targetKey]: prevEntry } : prev.entries,
           folders: prevFolders,
         }));
         if (err instanceof ApiRequestError && err.status === 401) {
@@ -1352,15 +1422,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   );
 
   const removeAnimeFromLibrary = useCallback(
-    (routeId: string) => {
-      if (!currentUserIdRef.current || !apiClient.isAuthenticated()) {
+    (routeId: string, anime?: AnimeTitle) => {
+      if (!currentUserIdRef.current) {
         queueAuthAction(
           { type: 'remove_library', routeId },
           'Please sign in to manage your library.'
         );
         return;
       }
-      void executeRemoveFromLibrary(routeId);
+      void executeRemoveFromLibrary(routeId, anime);
     },
     [executeRemoveFromLibrary, queueAuthAction]
   );
@@ -1398,7 +1468,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const toggleAnimeInFolder = useCallback(
     (folderId: string, routeId: string) => {
-      if (!currentUserIdRef.current || !apiClient.isAuthenticated()) {
+      if (!currentUserIdRef.current) {
         queueAuthAction(
           { type: 'toggle_folder', folderId, routeId },
           'Please sign in to organize folders and favorites.'
@@ -1445,7 +1515,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     (name: string, initialRouteId?: string) => {
       const cleanName = name.trim();
       if (!cleanName) return;
-      if (!currentUserIdRef.current || !apiClient.isAuthenticated()) {
+      if (!currentUserIdRef.current) {
         queueAuthAction(
           { type: 'create_folder', name: cleanName, initialRouteId },
           'Please sign in to create folders.'
@@ -1485,7 +1555,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const deleteLibraryFolder = useCallback(
     (folderId: string) => {
-      if (!currentUserIdRef.current || !apiClient.isAuthenticated()) {
+      if (!currentUserIdRef.current) {
         queueAuthAction({ type: 'delete_folder', folderId }, 'Please sign in to manage folders.');
         return;
       }
@@ -1503,7 +1573,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       audioMode: 'sub' | 'dub'
     ) => {
       // Anonymous playback does not write personal watch history; signed-in users persist to watch_history.
-      if (!currentUserIdRef.current || !apiClient.isAuthenticated()) {
+      if (!currentUserIdRef.current) {
         return;
       }
       const resolved = resolveCatalogIdentity(rawRouteId);
@@ -1547,7 +1617,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const toggleLikeAnime = useCallback(
     (rawRouteId: string) => {
       const resolved = resolveCatalogIdentity(rawRouteId);
-      if (!currentUserIdRef.current || !apiClient.isAuthenticated()) {
+      if (!currentUserIdRef.current) {
         queueAuthAction(
           { type: 'toggle_like', animeId: resolved.animeId, routeId: resolved.routeId },
           'Please sign in to like anime.'
@@ -1589,7 +1659,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const importBackupJson = useCallback(
     (raw: string) => {
-      if (!currentUserIdRef.current || !apiClient.isAuthenticated()) {
+      if (!currentUserIdRef.current) {
         setAuthOpenRaw(true);
         showToast('Please sign in to import a library backup.');
         return false;
@@ -1613,17 +1683,25 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       for (const [key, item] of Object.entries(parsed.entries ?? {})) {
         const resolved = resolveCatalogIdentity(item.routeId || key);
         const normStatus = dbStatusToWatchStatus(item.status);
+        const effId = resolved.animeId > 0 ? resolved.animeId : (item.animeId ?? 0);
+        const effTitle = item.animeTitle?.trim() || resolved.animeTitle;
+        const effPoster = item.posterUrl?.trim() || resolved.posterUrl;
+        const effFormat = item.format?.trim() || resolved.format;
         mergedEntries[resolved.routeId] = {
           ...item,
           routeId: resolved.routeId,
+          animeId: effId > 0 ? effId : undefined,
+          animeTitle: effTitle,
+          posterUrl: effPoster,
+          format: effFormat,
           status: normStatus,
         };
-        if (resolved.animeId > 0) {
+        if (effId > 0) {
           dbItems.push({
-            animeId: resolved.animeId,
-            animeTitle: resolved.animeTitle,
-            posterUrl: resolved.posterUrl,
-            format: resolved.format,
+            animeId: effId,
+            animeTitle: effTitle,
+            posterUrl: effPoster,
+            format: effFormat,
             status: watchStatusToDbStatus(normStatus),
           });
         }
@@ -1651,7 +1729,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   // Wire single-shot pending action execution right after verified sign-in / OAuth callback hydration
   executePendingActionRef.current = async (action: PendingAuthAction) => {
-    if (!currentUserIdRef.current || !apiClient.isAuthenticated()) return;
+    if (!currentUserIdRef.current) return;
     switch (action.type) {
       case 'set_status':
         await executeSetAnimeStatus(action.routeId, action.status);
@@ -1859,6 +1937,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       updateUserProfile,
       library,
       libraryLoading,
+      libraryError,
+      refreshLibrary,
       setAnimeStatus,
       removeAnimeFromLibrary,
       toggleAnimeInFolder,
@@ -1926,6 +2006,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       updateUserProfile,
       library,
       libraryLoading,
+      libraryError,
+      refreshLibrary,
       setAnimeStatus,
       removeAnimeFromLibrary,
       toggleAnimeInFolder,
