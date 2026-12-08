@@ -20,8 +20,6 @@ import { useApp } from '@/src/context/AppContext';
 import { apiClient } from '@/src/services/apiClient';
 import { emailAuth, maskEmailAddress, OTP_LENGTH } from '@/src/services/emailAuth';
 import { signInWithDiscord } from '@/src/services/supabase';
-import { isTurnstileEnabled } from '@/src/services/turnstile';
-import { TurnstileWidget } from './auth/TurnstileWidget';
 import { Logo } from './common/Logo';
 
 type AuthViewMode =
@@ -60,14 +58,6 @@ export const AuthModal: React.FC = () => {
 
   // Resend cooldown timer for email verification
   const [resendCooldown, setResendCooldown] = useState(0);
-  const [captchaToken, setCaptchaToken] = useState<string | null>(null);
-  const [captchaResetSignal, setCaptchaResetSignal] = useState(0);
-  const captchaEnabled = isTurnstileEnabled();
-
-  const resetCaptchaChallenge = () => {
-    setCaptchaToken(null);
-    setCaptchaResetSignal((n) => n + 1);
-  };
 
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout>;
@@ -99,8 +89,6 @@ export const AuthModal: React.FC = () => {
       setInfoMessage(null);
       setShowUnconfirmedAction(false);
       setOtpDigits(Array(OTP_LENGTH).fill(''));
-      setCaptchaToken(null);
-      setCaptchaResetSignal((n) => n + 1);
       setLoading(false);
       if (passwordRecoveryActive) {
         clearPasswordRecovery();
@@ -111,7 +99,6 @@ export const AuthModal: React.FC = () => {
   const switchMode = (nextMode: AuthViewMode) => {
     setErrorMessage(null);
     setInfoMessage(null);
-    resetCaptchaChallenge();
     setMode(nextMode);
   };
 
@@ -171,18 +158,9 @@ export const AuthModal: React.FC = () => {
     setInfoMessage(null);
     setShowUnconfirmedAction(false);
 
-    if (captchaEnabled && !captchaToken) {
-      setErrorMessage('Please complete the security verification before signing in.');
-      return;
-    }
-
     setLoading(true);
     try {
-      const result = await emailAuth.loginWithEmailPassword(
-        email,
-        password,
-        captchaToken || undefined
-      );
+      const result = await emailAuth.loginWithEmailPassword(email, password);
       if (!result.ok) {
         setErrorMessage(result.error);
         if (result.code === 'email_not_confirmed') {
@@ -204,7 +182,6 @@ export const AuthModal: React.FC = () => {
       });
     } finally {
       setLoading(false);
-      resetCaptchaChallenge();
     }
   };
 
@@ -214,11 +191,6 @@ export const AuthModal: React.FC = () => {
     setErrorMessage(null);
     setInfoMessage(null);
     setShowUnconfirmedAction(false);
-
-    if (captchaEnabled && !captchaToken) {
-      setErrorMessage('Please complete the security verification before creating your account.');
-      return;
-    }
 
     setLoading(true);
     try {
@@ -232,7 +204,6 @@ export const AuthModal: React.FC = () => {
         password,
         confirmPassword,
         emailRedirectTo: redirectTo,
-        captchaToken: captchaToken || undefined,
       });
 
       if (!result.ok) {
@@ -262,7 +233,6 @@ export const AuthModal: React.FC = () => {
       showToast('Verification code sent! Check your inbox.');
     } finally {
       setLoading(false);
-      resetCaptchaChallenge();
     }
   };
 
@@ -377,22 +347,13 @@ export const AuthModal: React.FC = () => {
     setErrorMessage(null);
     setInfoMessage(null);
 
-    if (captchaEnabled && !captchaToken) {
-      setErrorMessage('Please complete the security verification before requesting a password reset.');
-      return;
-    }
-
     setLoading(true);
     try {
       const redirectTo =
         typeof window !== 'undefined' && window.location.origin
           ? `${window.location.origin}/reset-password`
           : undefined;
-      const result = await emailAuth.requestPasswordReset(
-        email,
-        redirectTo,
-        captchaToken || undefined
-      );
+      const result = await emailAuth.requestPasswordReset(email, redirectTo);
       if (!result.ok) {
         setErrorMessage(result.error);
         return;
@@ -400,7 +361,6 @@ export const AuthModal: React.FC = () => {
       setInfoMessage(result.message);
     } finally {
       setLoading(false);
-      resetCaptchaChallenge();
     }
   };
 
@@ -428,10 +388,6 @@ export const AuthModal: React.FC = () => {
     if (resendCooldown > 0 || !registeredEmail || loading) return;
     setErrorMessage(null);
     setInfoMessage(null);
-    if (captchaEnabled && !captchaToken) {
-      setErrorMessage('Complete the security verification below before resending a code.');
-      return;
-    }
     setLoading(true);
     try {
       const redirectTo =
@@ -440,8 +396,7 @@ export const AuthModal: React.FC = () => {
           : undefined;
       const result = await emailAuth.resendSignupVerification(
         registeredEmail,
-        redirectTo,
-        captchaToken || undefined
+        redirectTo
       );
       if (!result.ok) {
         setErrorMessage(result.error);
@@ -454,7 +409,6 @@ export const AuthModal: React.FC = () => {
       otpInputRefs.current[0]?.focus();
     } finally {
       setLoading(false);
-      resetCaptchaChallenge();
     }
   };
 
@@ -738,16 +692,9 @@ export const AuthModal: React.FC = () => {
                 </div>
               </div>
 
-              <TurnstileWidget
-                action="login"
-                resetSignal={captchaResetSignal}
-                disabled={loading}
-                onTokenChange={setCaptchaToken}
-              />
-
               <button
                 type="submit"
-                disabled={loading || (captchaEnabled && !captchaToken)}
+                disabled={loading}
                 style={{
                   height: 42,
                   marginTop: 4,
@@ -757,12 +704,12 @@ export const AuthModal: React.FC = () => {
                   color: '#09090b',
                   fontSize: 13.5,
                   fontWeight: 700,
-                  cursor: loading || (captchaEnabled && !captchaToken) ? 'not-allowed' : 'pointer',
+                  cursor: loading ? 'not-allowed' : 'pointer',
                   display: 'inline-flex',
                   alignItems: 'center',
                   justifyContent: 'center',
                   gap: 8,
-                  opacity: loading || (captchaEnabled && !captchaToken) ? 0.65 : 1,
+                  opacity: loading ? 0.65 : 1,
                   transition: 'opacity 0.2s ease',
                 }}
               >
@@ -907,16 +854,9 @@ export const AuthModal: React.FC = () => {
               </div>
             </div>
 
-            <TurnstileWidget
-              action="signup"
-              resetSignal={captchaResetSignal}
-              disabled={loading}
-              onTokenChange={setCaptchaToken}
-            />
-
             <button
               type="submit"
-              disabled={loading || (captchaEnabled && !captchaToken)}
+              disabled={loading}
               style={{
                 height: 42,
                 marginTop: 6,
@@ -926,8 +866,8 @@ export const AuthModal: React.FC = () => {
                 color: '#09090b',
                 fontSize: 13.5,
                 fontWeight: 700,
-                cursor: loading || (captchaEnabled && !captchaToken) ? 'not-allowed' : 'pointer',
-                opacity: loading || (captchaEnabled && !captchaToken) ? 0.65 : 1,
+                cursor: loading ? 'not-allowed' : 'pointer',
+                opacity: loading ? 0.65 : 1,
                 display: 'inline-flex',
                 alignItems: 'center',
                 justifyContent: 'center',
@@ -984,16 +924,9 @@ export const AuthModal: React.FC = () => {
               </div>
             </div>
 
-            <TurnstileWidget
-              action="forgot_password"
-              resetSignal={captchaResetSignal}
-              disabled={loading}
-              onTokenChange={setCaptchaToken}
-            />
-
             <button
               type="submit"
-              disabled={loading || (captchaEnabled && !captchaToken)}
+              disabled={loading}
               style={{
                 height: 42,
                 marginTop: 4,
@@ -1003,8 +936,8 @@ export const AuthModal: React.FC = () => {
                 color: '#09090b',
                 fontSize: 13.5,
                 fontWeight: 700,
-                cursor: loading || (captchaEnabled && !captchaToken) ? 'not-allowed' : 'pointer',
-                opacity: loading || (captchaEnabled && !captchaToken) ? 0.65 : 1,
+                cursor: loading ? 'not-allowed' : 'pointer',
+                opacity: loading ? 0.65 : 1,
                 display: 'inline-flex',
                 alignItems: 'center',
                 justifyContent: 'center',
@@ -1142,34 +1075,23 @@ export const AuthModal: React.FC = () => {
                 <span>{loading ? 'Verifying code...' : 'Verify & Activate Account'}</span>
               </button>
 
-              {captchaEnabled && (
-                <div style={{ textAlign: 'left', marginTop: 4 }}>
-                  <TurnstileWidget
-                    action="resend_verification"
-                    resetSignal={captchaResetSignal}
-                    disabled={loading}
-                    onTokenChange={setCaptchaToken}
-                  />
-                </div>
-              )}
-
               <button
                 type="button"
                 onClick={handleResendVerification}
-                disabled={loading || resendCooldown > 0 || (captchaEnabled && !captchaToken)}
+                disabled={loading || resendCooldown > 0}
                 style={{
                   height: 40,
                   borderRadius: 999,
                   border: '1px solid rgba(255, 255, 255, 0.15)',
                   background: 'rgba(255, 255, 255, 0.06)',
                   color:
-                    resendCooldown > 0 || loading || (captchaEnabled && !captchaToken)
+                    resendCooldown > 0 || loading
                       ? 'rgba(255, 255, 255, 0.42)'
                       : '#ffffff',
                   fontSize: 13,
                   fontWeight: 600,
                   cursor:
-                    resendCooldown > 0 || loading || (captchaEnabled && !captchaToken)
+                    resendCooldown > 0 || loading
                       ? 'not-allowed'
                       : 'pointer',
                   display: 'inline-flex',

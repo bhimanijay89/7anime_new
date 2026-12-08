@@ -14,8 +14,6 @@ import {
 import { useApp } from '@/src/context/AppContext';
 import { emailAuth } from '@/src/services/emailAuth';
 import { getSupabaseSession } from '@/src/services/supabase';
-import { isTurnstileEnabled } from '@/src/services/turnstile';
-import { TurnstileWidget } from '@/src/components/auth/TurnstileWidget';
 import { Logo } from '@/src/components/common/Logo';
 
 type PageStage = 'checking' | 'ready' | 'invalid' | 'request_sent' | 'updated';
@@ -43,14 +41,10 @@ export const ResetPasswordPage: React.FC = () => {
 
   // Request new reset link state (when arriving invalid/expired or unauthenticated)
   const [requestEmail, setRequestEmail] = useState('');
-  const [captchaToken, setCaptchaToken] = useState<string | null>(null);
-  const [captchaResetSignal, setCaptchaResetSignal] = useState(0);
 
   const [busy, setBusy] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [infoMessage, setInfoMessage] = useState<string | null>(null);
-
-  const captchaEnabled = isTurnstileEnabled();
 
   useEffect(() => {
     let alive = true;
@@ -125,22 +119,13 @@ export const ResetPasswordPage: React.FC = () => {
     setErrorMessage(null);
     setInfoMessage(null);
 
-    if (captchaEnabled && !captchaToken) {
-      setErrorMessage('Please complete the security verification before requesting a reset link.');
-      return;
-    }
-
     setBusy(true);
     try {
       const redirectTo =
         typeof window !== 'undefined' && window.location.origin
           ? `${window.location.origin}/reset-password`
           : undefined;
-      const result = await emailAuth.requestPasswordReset(
-        requestEmail,
-        redirectTo,
-        captchaToken || undefined
-      );
+      const result = await emailAuth.requestPasswordReset(requestEmail, redirectTo);
       if (!result.ok) {
         setErrorMessage(result.error);
         return;
@@ -150,8 +135,6 @@ export const ResetPasswordPage: React.FC = () => {
       setStage('request_sent');
     } finally {
       setBusy(false);
-      setCaptchaToken(null);
-      setCaptchaResetSignal((n) => n + 1);
     }
   };
 
@@ -401,16 +384,9 @@ export const ResetPasswordPage: React.FC = () => {
               </div>
             </div>
 
-            <TurnstileWidget
-              action="forgot_password"
-              resetSignal={captchaResetSignal}
-              disabled={busy}
-              onTokenChange={setCaptchaToken}
-            />
-
             <button
               type="submit"
-              disabled={busy || (captchaEnabled && !captchaToken)}
+              disabled={busy}
               style={{
                 height: 44,
                 borderRadius: 999,
@@ -419,8 +395,8 @@ export const ResetPasswordPage: React.FC = () => {
                 color: '#09090b',
                 fontSize: 13.5,
                 fontWeight: 700,
-                cursor: busy || (captchaEnabled && !captchaToken) ? 'not-allowed' : 'pointer',
-                opacity: busy || (captchaEnabled && !captchaToken) ? 0.65 : 1,
+                cursor: busy ? 'not-allowed' : 'pointer',
+                opacity: busy ? 0.65 : 1,
                 display: 'inline-flex',
                 alignItems: 'center',
                 justifyContent: 'center',

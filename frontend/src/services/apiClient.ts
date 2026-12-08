@@ -246,17 +246,6 @@ class ApiClient {
         headers,
         signal: controller.signal,
       });
-      if (res.status === 403 && !cleanPath.startsWith('/security/clearance/')) {
-        void res
-          .clone()
-          .json()
-          .then((body: { errorCode?: string } | null) => {
-            if (body?.errorCode === 'CLEARANCE_REQUIRED' && typeof window !== 'undefined') {
-              window.dispatchEvent(new CustomEvent('7anime:clearance-required'));
-            }
-          })
-          .catch(() => {});
-      }
       return res;
     } catch (primaryErr) {
       // If direct backend request fails (e.g. port/origin network block during local development),
@@ -533,90 +522,6 @@ class ApiClient {
     return null;
   }
 
-  async getClearanceStatus(): Promise<{
-    verified: boolean;
-    expiresAt?: number;
-    expired?: boolean;
-    unavailable?: boolean;
-    error?: string;
-  }> {
-    try {
-      const res = await fetch(`${this.baseUrl}/security/clearance/status`, {
-        headers: this.getHeaders(),
-        credentials: 'include',
-        cache: 'no-store',
-      });
-      const json = (await res.json().catch(() => null)) as {
-        verified?: boolean;
-        expiresAt?: number;
-        reason?: string;
-        error?: string;
-      } | null;
-      if (res.status === 503) {
-        return {
-          verified: false,
-          unavailable: true,
-          error: json?.error || 'Security verification service is temporarily unavailable.',
-        };
-      }
-      return {
-        verified: Boolean(res.ok && json?.verified),
-        expiresAt: typeof json?.expiresAt === 'number' ? json.expiresAt : undefined,
-        expired: json?.reason === 'expired',
-      };
-    } catch {
-      return {
-        verified: false,
-        unavailable: true,
-        error: 'Unable to reach security verification server. Please retry.',
-      };
-    }
-  }
-
-  async verifyEntryClearance(token: string): Promise<{
-    ok: boolean;
-    verified: boolean;
-    expiresAt?: number;
-    errorCode?: string;
-    error?: string;
-  }> {
-    try {
-      const res = await fetch(`${this.baseUrl}/security/clearance/verify`, {
-        method: 'POST',
-        headers: this.getHeaders({ 'Content-Type': 'application/json' }),
-        credentials: 'include',
-        cache: 'no-store',
-        body: JSON.stringify({ token }),
-      });
-      const json = (await res.json().catch(() => null)) as {
-        verified?: boolean;
-        expiresAt?: number;
-        errorCode?: string;
-        error?: string;
-      } | null;
-      if (!res.ok || !json?.verified) {
-        return {
-          ok: false,
-          verified: false,
-          errorCode: json?.errorCode,
-          error: json?.error || 'Security verification failed. Please complete the check again.',
-        };
-      }
-      return {
-        ok: true,
-        verified: true,
-        expiresAt: typeof json.expiresAt === 'number' ? json.expiresAt : undefined,
-      };
-    } catch {
-      return {
-        ok: false,
-        verified: false,
-        errorCode: 'CLEARANCE_NETWORK_ERROR',
-        error: 'Unable to verify your session right now. Please try again.',
-      };
-    }
-  }
-
   private async postEmailAuthGateway<T = Record<string, unknown>>(
     endpoint: string,
     payload: Record<string, unknown>
@@ -634,9 +539,6 @@ class ApiClient {
         body: JSON.stringify(payload),
       });
       const json = (await res.json().catch(() => null)) as Record<string, unknown> | null;
-      if (res.status === 403 && json?.errorCode === 'CLEARANCE_REQUIRED' && typeof window !== 'undefined') {
-        window.dispatchEvent(new CustomEvent('7anime:clearance-required'));
-      }
       if (!res.ok || json?.success === false) {
         return {
           ok: false,
