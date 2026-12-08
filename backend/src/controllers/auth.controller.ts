@@ -10,6 +10,7 @@ import {
   extractCookie,
   isUserEmailVerified,
 } from '../middleware/auth.middleware.js';
+import type { ClearanceRequest } from '../middleware/clearance.middleware.js';
 import {
   authStore,
   type OAuthStateRecord,
@@ -504,6 +505,8 @@ export async function handleGoogleOAuthCallback(req: Request, res: Response) {
           id: supaUser.id,
           email: supaUser.email,
           createdAt: supaUser.created_at,
+          email_confirmed_at: supaUser.email_confirmed_at ?? null,
+          app_metadata: supaUser.app_metadata,
           user_metadata: supaUser.user_metadata,
         },
       },
@@ -512,12 +515,12 @@ export async function handleGoogleOAuthCallback(req: Request, res: Response) {
 
     await authStore.saveAuthTicket(authTicket, ticketRecord, TICKET_TTL_SECONDS);
 
-    // 8. Set HTTP-only cookie as defense-in-depth for direct/same-domain clients
+    // 8. Set HTTP-only access cookie as defense-in-depth (short-lived access token only; refresh lives in Supabase browser persistence)
     res.cookie('sevenanime_token', supaSession.access_token, {
       httpOnly: true,
       secure: isProd,
       sameSite: isProd ? 'none' : 'lax',
-      maxAge: 7 * 24 * 60 * 60 * 1000, // 7 days
+      maxAge: (supaSession.expires_in && supaSession.expires_in > 0 ? supaSession.expires_in : 3600) * 1000,
       path: '/',
     });
 
@@ -582,7 +585,7 @@ export async function exchangeAuthTicket(req: Request, res: Response) {
     res.cookie('sevenanime_token', entry.session.access_token, {
       httpOnly: true,
       secure: config.nodeEnv === 'production',
-      sameSite: config.nodeEnv === 'production' ? 'none' : 'lax',
+      sameSite: 'lax',
       maxAge: (entry.session.expires_in || 3600) * 1000,
       path: '/',
     });
@@ -603,12 +606,13 @@ export async function refreshSession(req: Request, res: Response) {
     return res.status(400).json({ success: false, error: 'Refresh token is required.' });
   }
 
-  if (!supabaseService.isReady()) {
+  const sb = getGatewaySupabaseClient();
+  if (!supabaseService.isReady() || !sb) {
     return res.status(503).json({ success: false, error: 'Supabase client is not initialized.' });
   }
 
   try {
-    const { data, error } = await supabaseService.getClient()!.auth.refreshSession({
+    const { data, error } = await sb.auth.refreshSession({
       refresh_token: refresh_token.trim(),
     });
 
@@ -619,8 +623,9 @@ export async function refreshSession(req: Request, res: Response) {
     res.cookie('sevenanime_token', data.session.access_token, {
       httpOnly: true,
       secure: config.nodeEnv === 'production',
-      sameSite: config.nodeEnv === 'production' ? 'none' : 'lax',
-      maxAge: 7 * 24 * 60 * 60 * 1000,
+      sameSite: 'lax',
+      path: '/',
+      maxAge: (data.session.expires_in && data.session.expires_in > 0 ? data.session.expires_in : 3600) * 1000,
     });
 
     return res.json({
@@ -648,7 +653,8 @@ export async function logout(req: Request, res: Response) {
   const cookieOptions = {
     httpOnly: true,
     secure: config.nodeEnv === 'production',
-    sameSite: config.nodeEnv === 'production' ? ('none' as const) : ('lax' as const),
+    sameSite: 'lax' as const,
+    path: '/',
   };
 
   res.clearCookie('sevenanime_token', cookieOptions);
@@ -957,22 +963,31 @@ const VALID_WATCHLIST_STATUSES = new Set([
   'on_hold',
 ]);
 
+function normalizeWatchlistStatus(
+  raw: unknown
+): 'watching' | 'completed' | 'plan_to_watch' | 'dropped' | 'on_hold' | null {
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim().toLowerCase();
+  if (trimmed === 'plan') return 'plan_to_watch';
+  if (VALID_WATCHLIST_STATUSES.has(trimmed)) {
+    return trimmed as 'watching' | 'completed' | 'plan_to_watch' | 'dropped' | 'on_hold';
+  }
+  return null;
+}
+
 /**
  * Adds or updates an item in user watchlist.
  */
 export async function updateWatchlist(req: AuthenticatedRequest, res: Response) {
-  if (!req.user) {
+  if (!req.user || !req.accessToken) {
     return res.status(401).json({ success: false, error: 'Unauthorized' });
   }
 
-  const { animeId, animeTitle, posterUrl, format, status } = req.body;
+  const { animeId, animeTitle, posterUrl, format, status } = req.body ?? {};
   const parsedAnimeId = Number(animeId);
-  if (!Number.isSafeInteger(parsedAnimeId) || parsedAnimeId <= 0 || !animeTitle || typeof status !== 'string') {
+  const normalizedStatus = normalizeWatchlistStatus(status);
+  if (!Number.isSafeInteger(parsedAnimeId) || parsedAnimeId <= 0 || !animeTitle || !normalizedStatus) {
     return res.status(400).json({ success: false, error: 'Valid animeId, animeTitle and status are required' });
-  }
-
-  if (!VALID_WATCHLIST_STATUSES.has(status)) {
-    return res.status(400).json({ success: false, error: 'Invalid watchlist status' });
   }
 
   const result = await supabaseService.upsertWatchlistItem(
@@ -982,16 +997,233 @@ export async function updateWatchlist(req: AuthenticatedRequest, res: Response) 
       animeTitle: String(animeTitle),
       posterUrl: posterUrl ? String(posterUrl) : undefined,
       format: format ? String(format) : undefined,
-      status: status as 'watching' | 'completed' | 'plan_to_watch' | 'dropped' | 'on_hold',
+      status: normalizedStatus,
     },
     req.accessToken
   );
 
   if (!result.success) {
-    return res.status(500).json({ success: false, error: result.error });
+    return res.status(result.statusCode || 500).json({ success: false, error: result.error });
   }
 
   return res.json({ success: true, message: 'Watchlist updated' });
+}
+
+/**
+ * Removes an anime entry from the authenticated user's watchlist.
+ */
+export async function removeFromWatchlist(req: AuthenticatedRequest, res: Response) {
+  if (!req.user || !req.accessToken) {
+    return res.status(401).json({ success: false, error: 'Unauthorized' });
+  }
+
+  const parsedAnimeId = Number(req.params.animeId);
+  if (!Number.isSafeInteger(parsedAnimeId) || parsedAnimeId <= 0) {
+    return res.status(400).json({ success: false, error: 'Valid positive animeId parameter is required' });
+  }
+
+  const result = await supabaseService.deleteWatchlistItem(req.user.id, parsedAnimeId, req.accessToken);
+  if (!result.success) {
+    return res.status(result.statusCode || 500).json({ success: false, error: result.error });
+  }
+
+  return res.json({ success: true, message: 'Removed from watchlist' });
+}
+
+/**
+ * Bulk imports deduplicated watchlist entries for the authenticated user.
+ */
+export async function importWatchlist(req: AuthenticatedRequest, res: Response) {
+  if (!req.user || !req.accessToken) {
+    return res.status(401).json({ success: false, error: 'Unauthorized' });
+  }
+
+  const rawItems = Array.isArray(req.body?.items) ? req.body.items : [];
+  if (rawItems.length === 0) {
+    return res.status(400).json({ success: false, error: 'items array is required' });
+  }
+
+  const validItems = [];
+  for (const raw of rawItems.slice(0, 1000)) {
+    const parsedAnimeId = Number(raw?.animeId);
+    const normalizedStatus = normalizeWatchlistStatus(raw?.status);
+    if (!Number.isSafeInteger(parsedAnimeId) || parsedAnimeId <= 0 || !raw?.animeTitle || !normalizedStatus) {
+      continue;
+    }
+    validItems.push({
+      userId: req.user.id,
+      animeId: parsedAnimeId,
+      animeTitle: String(raw.animeTitle),
+      posterUrl: raw.posterUrl ? String(raw.posterUrl) : undefined,
+      format: raw.format ? String(raw.format) : undefined,
+      status: normalizedStatus,
+    });
+  }
+
+  if (validItems.length === 0) {
+    return res.status(400).json({ success: false, error: 'No valid watchlist entries provided' });
+  }
+
+  const result = await supabaseService.bulkUpsertWatchlistItems(req.user.id, validItems, req.accessToken);
+  if (!result.success) {
+    return res.status(result.statusCode || 500).json({ success: false, error: result.error });
+  }
+
+  return res.json({ success: true, data: { importedCount: result.importedCount } });
+}
+
+/**
+ * Lists all anime IDs liked by the authenticated user.
+ */
+export async function getLikedAnimes(req: AuthenticatedRequest, res: Response) {
+  if (!req.user || !req.accessToken) {
+    return res.status(401).json({ success: false, error: 'Unauthorized' });
+  }
+
+  const animeIds = await supabaseService.getUserLikedAnimeIds(req.user.id, req.accessToken);
+  return res.json({ success: true, data: animeIds });
+}
+
+/**
+ * Lists the authenticated user's episode watch history.
+ */
+export async function getWatchHistory(req: AuthenticatedRequest, res: Response) {
+  if (!req.user || !req.accessToken) {
+    return res.status(401).json({ success: false, error: 'Unauthorized' });
+  }
+
+  const history = await supabaseService.getWatchHistory(req.user.id, req.accessToken);
+  return res.json({ success: true, data: history });
+}
+
+/**
+ * Records episode watch progress for an authenticated user.
+ */
+export async function recordWatchHistory(req: AuthenticatedRequest, res: Response) {
+  if (!req.user || !req.accessToken) {
+    return res.status(401).json({ success: false, error: 'Unauthorized' });
+  }
+
+  const { animeId, animeTitle, episodeNumber, progressSeconds, durationSeconds } = req.body ?? {};
+  const parsedAnimeId = Number(animeId);
+  const parsedEp = Number(episodeNumber);
+  if (!Number.isSafeInteger(parsedAnimeId) || parsedAnimeId <= 0 || !Number.isInteger(parsedEp) || parsedEp <= 0 || !animeTitle) {
+    return res.status(400).json({ success: false, error: 'Valid animeId, animeTitle, and episodeNumber are required' });
+  }
+
+  const result = await supabaseService.upsertWatchHistoryItem(
+    {
+      userId: req.user.id,
+      animeId: parsedAnimeId,
+      animeTitle: String(animeTitle),
+      episodeNumber: parsedEp,
+      progressSeconds: Math.max(0, Number(progressSeconds) || 0),
+      durationSeconds: Math.max(0, Number(durationSeconds) || 0),
+    },
+    req.accessToken
+  );
+
+  if (!result.success) {
+    return res.status(result.statusCode || 500).json({ success: false, error: result.error });
+  }
+
+  return res.json({ success: true, message: 'Watch progress recorded' });
+}
+
+/**
+ * Clears all watch history entries for the authenticated user.
+ */
+export async function clearWatchHistory(req: AuthenticatedRequest, res: Response) {
+  if (!req.user || !req.accessToken) {
+    return res.status(401).json({ success: false, error: 'Unauthorized' });
+  }
+
+  const result = await supabaseService.clearWatchHistory(req.user.id, req.accessToken);
+  if (!result.success) {
+    return res.status(result.statusCode || 500).json({ success: false, error: result.error });
+  }
+
+  return res.json({ success: true, message: 'Watch history cleared' });
+}
+
+/**
+ * Retrieves the authenticated user's custom library folders.
+ */
+export async function getLibraryFolders(req: AuthenticatedRequest, res: Response) {
+  if (!req.user || !req.accessToken) {
+    return res.status(401).json({ success: false, error: 'Unauthorized' });
+  }
+
+  const result = await supabaseService.getLibraryFolders(req.user.id, req.accessToken);
+  return res.json({
+    success: true,
+    data: result.folders,
+    tableMissing: Boolean(result.tableMissing),
+  });
+}
+
+/**
+ * Creates or updates an authenticated user's custom folder and its item list.
+ */
+export async function upsertLibraryFolder(req: AuthenticatedRequest, res: Response) {
+  if (!req.user || !req.accessToken) {
+    return res.status(401).json({ success: false, error: 'Unauthorized' });
+  }
+
+  const folderId = String(req.params.folderId || req.body?.folderId || '').trim();
+  const name = String(req.body?.name || '').trim();
+  const itemIds = Array.isArray(req.body?.itemIds)
+    ? req.body.itemIds.map((x: unknown) => String(x).trim()).filter(Boolean)
+    : [];
+
+  if (!folderId || folderId.length > 80 || !name || name.length > 80) {
+    return res.status(400).json({ success: false, error: 'Valid folderId and folder name are required' });
+  }
+
+  const result = await supabaseService.upsertLibraryFolder(
+    {
+      folderId,
+      userId: req.user.id,
+      name,
+      itemIds,
+    },
+    req.accessToken
+  );
+
+  if (!result.success) {
+    return res.status(result.statusCode || 500).json({
+      success: false,
+      errorCode: result.errorCode,
+      error: result.error,
+    });
+  }
+
+  return res.json({ success: true, message: 'Folder saved' });
+}
+
+/**
+ * Deletes an authenticated user's custom folder.
+ */
+export async function deleteLibraryFolder(req: AuthenticatedRequest, res: Response) {
+  if (!req.user || !req.accessToken) {
+    return res.status(401).json({ success: false, error: 'Unauthorized' });
+  }
+
+  const folderId = String(req.params.folderId || '').trim();
+  if (!folderId || folderId.length > 80) {
+    return res.status(400).json({ success: false, error: 'Valid folderId parameter is required' });
+  }
+
+  const result = await supabaseService.deleteLibraryFolder(req.user.id, folderId, req.accessToken);
+  if (!result.success) {
+    return res.status(result.statusCode || 500).json({
+      success: false,
+      errorCode: result.errorCode,
+      error: result.error,
+    });
+  }
+
+  return res.json({ success: true, message: 'Folder deleted' });
 }
 
 function formatCooldownDuration(seconds: number): string {
@@ -1012,7 +1244,7 @@ function setHttpOnlySessionCookie(res: Response, accessToken: string, expiresInS
   res.cookie('sevenanime_token', accessToken, {
     httpOnly: true,
     secure: isProd,
-    sameSite: isProd ? 'none' : 'lax',
+    sameSite: 'lax',
     maxAge: (expiresInSec && expiresInSec > 0 ? expiresInSec : 3600) * 1000,
     path: '/',
   });
@@ -1041,7 +1273,8 @@ async function enforceGatewayRateLimit(
   normalizedEmail?: string
 ): Promise<boolean> {
   const ip = getTrustedClientIp(req);
-  const result = await authRateLimiter.checkAuthAction(action, ip, normalizedEmail);
+  const clearanceId = (req as ClearanceRequest).clearanceId;
+  const result = await authRateLimiter.checkAuthAction(action, ip, normalizedEmail, clearanceId);
   applyRateLimitResponseHeaders(res, result);
 
   if (result.degradedUnavailable) {
@@ -1083,11 +1316,9 @@ async function enforceGatewayRateLimit(
 export async function emailPasswordLogin(req: Request, res: Response) {
   const rawEmail = req.body?.email;
   const rawPassword = req.body?.password;
-  const rawCaptcha = req.body?.captchaToken;
 
   const cleanEmail = typeof rawEmail === 'string' ? rawEmail.trim().toLowerCase() : '';
   const password = typeof rawPassword === 'string' ? rawPassword : '';
-  const captchaToken = typeof rawCaptcha === 'string' && rawCaptcha.trim() ? rawCaptcha.trim() : undefined;
 
   if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail) || !password) {
     return res.status(400).json({ success: false, errorCode: 'invalid_input', error: 'Valid email and password are required.' });
@@ -1102,19 +1333,19 @@ export async function emailPasswordLogin(req: Request, res: Response) {
   }
 
   const ip = getTrustedClientIp(req);
+  const clearanceId = (req as ClearanceRequest).clearanceId;
   try {
     const { data, error } = await sb.auth.signInWithPassword({
       email: cleanEmail,
       password,
-      ...(captchaToken ? { options: { captchaToken } } : {}),
     });
 
     if (error) {
       if (isSupabaseCaptchaError(error)) {
-        return res.status(400).json({
+        return res.status(503).json({
           success: false,
-          errorCode: 'captcha_failed',
-          error: error.message || 'Security verification failed. Please complete the Cloudflare challenge.',
+          errorCode: 'supabase_captcha_enabled',
+          error: 'Password login failed because CAPTCHA is still enabled in Supabase Auth settings.',
         });
       }
 
@@ -1135,7 +1366,7 @@ export async function emailPasswordLogin(req: Request, res: Response) {
         });
       }
 
-      const failRes = await authRateLimiter.recordLoginOutcome('failure', ip, cleanEmail);
+      const failRes = await authRateLimiter.recordLoginOutcome('failure', ip, cleanEmail, clearanceId);
       applyRateLimitResponseHeaders(res, failRes);
       if (failRes.degradedUnavailable) {
         res.setHeader('Retry-After', String(failRes.retryAfterSec));
@@ -1172,7 +1403,7 @@ export async function emailPasswordLogin(req: Request, res: Response) {
       });
     }
 
-    await authRateLimiter.recordLoginOutcome('success', ip, cleanEmail).catch(() => {});
+    await authRateLimiter.recordLoginOutcome('success', ip, cleanEmail, clearanceId).catch(() => {});
     await supabaseService.ensureProfileForVerifiedUser(data.user, data.session.access_token).catch((err) => {
       console.warn('[EmailLogin] Non-blocking profile ensure warning:', (err as Error)?.message || err);
     });
@@ -1201,10 +1432,6 @@ export async function emailSignup(req: Request, res: Response) {
   const cleanEmail = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
   const password = typeof req.body?.password === 'string' ? req.body.password : '';
   const cleanUsername = typeof req.body?.username === 'string' ? req.body.username.trim() : '';
-  const captchaToken =
-    typeof req.body?.captchaToken === 'string' && req.body.captchaToken.trim()
-      ? req.body.captchaToken.trim()
-      : undefined;
 
   if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
     return res.status(400).json({ success: false, errorCode: 'invalid_input', error: 'Please enter a valid email address.' });
@@ -1245,16 +1472,15 @@ export async function emailSignup(req: Request, res: Response) {
       options: {
         emailRedirectTo: `${redirectOrigin}/`,
         data: { username: cleanUsername },
-        ...(captchaToken ? { captchaToken } : {}),
       },
     });
 
     if (error) {
       if (isSupabaseCaptchaError(error)) {
-        return res.status(400).json({
+        return res.status(503).json({
           success: false,
-          errorCode: 'captcha_failed',
-          error: error.message || 'Security verification failed.',
+          errorCode: 'supabase_captcha_enabled',
+          error: 'Registration failed because CAPTCHA is still enabled in Supabase Auth settings.',
         });
       }
       const status = error.status === 429 || error.code === 'over_request_rate_limit' ? 429 : 400;
@@ -1324,7 +1550,7 @@ export async function emailVerifyOtp(req: Request, res: Response) {
       });
     }
 
-    await authRateLimiter.recordLoginOutcome('success', ip, cleanEmail).catch(() => {});
+    await authRateLimiter.recordLoginOutcome('success', ip, cleanEmail, (req as ClearanceRequest).clearanceId).catch(() => {});
     await supabaseService.ensureProfileForVerifiedUser(data.user, data.session.access_token).catch(() => {});
     setHttpOnlySessionCookie(res, data.session.access_token, data.session.expires_in);
 
@@ -1345,14 +1571,10 @@ export async function emailVerifyOtp(req: Request, res: Response) {
 }
 
 /**
- * Server-enforced OTP resend gateway with Turnstile token forwarding.
+ * Server-enforced OTP resend gateway (protected by website entry clearance + Redis rate limits).
  */
 export async function emailResendOtp(req: Request, res: Response) {
   const cleanEmail = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
-  const captchaToken =
-    typeof req.body?.captchaToken === 'string' && req.body.captchaToken.trim()
-      ? req.body.captchaToken.trim()
-      : undefined;
 
   if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
     return res.status(400).json({ success: false, errorCode: 'invalid_email', error: 'Valid email address is required.' });
@@ -1373,16 +1595,15 @@ export async function emailResendOtp(req: Request, res: Response) {
       email: cleanEmail,
       options: {
         emailRedirectTo: `${redirectOrigin}/`,
-        ...(captchaToken ? { captchaToken } : {}),
       },
     });
 
     if (error) {
       if (isSupabaseCaptchaError(error)) {
-        return res.status(400).json({
+        return res.status(503).json({
           success: false,
-          errorCode: 'captcha_failed',
-          error: error.message || 'Security verification failed.',
+          errorCode: 'supabase_captcha_enabled',
+          error: 'Resend failed because CAPTCHA is still enabled in Supabase Auth settings.',
         });
       }
       const status = error.status === 429 || error.code === 'over_request_rate_limit' ? 429 : 400;
@@ -1406,10 +1627,6 @@ export async function emailResendOtp(req: Request, res: Response) {
 export async function sendPasswordReset(req: Request, res: Response) {
   const rawEmail = req.body?.email;
   const cleanEmail = typeof rawEmail === 'string' ? rawEmail.trim().toLowerCase() : '';
-  const captchaToken =
-    typeof req.body?.captchaToken === 'string' && req.body.captchaToken.trim()
-      ? req.body.captchaToken.trim()
-      : undefined;
 
   if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
     return res.status(400).json({ success: false, error: 'Valid email address is required' });
@@ -1427,14 +1644,13 @@ export async function sendPasswordReset(req: Request, res: Response) {
     const redirectOrigin = resolveClientRedirectOrigin(req);
     const { error } = await sb.auth.resetPasswordForEmail(cleanEmail, {
       redirectTo: `${redirectOrigin}/reset-password`,
-      ...(captchaToken ? { captchaToken } : {}),
     });
 
     if (error && isSupabaseCaptchaError(error)) {
-      return res.status(400).json({
+      return res.status(503).json({
         success: false,
-        errorCode: 'captcha_failed',
-        error: error.message || 'Security verification failed. Please complete the Cloudflare challenge.',
+        errorCode: 'supabase_captcha_enabled',
+        error: 'Password reset failed because CAPTCHA is still enabled in Supabase Auth settings.',
       });
     }
 

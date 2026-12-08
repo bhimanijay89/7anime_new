@@ -104,39 +104,43 @@ export class ApiRequestError extends Error {
 
 class ApiClient {
   private baseUrl: string;
+  private directGoogleOAuthUrl: string;
   private authToken: string | null = null;
   private refreshPromise: Promise<boolean> | null = null;
-
-  private readonly SESSION_STORAGE_KEY = '7anime_auth_session';
+  private lastVerifyStatus: number | null = null;
 
   constructor() {
     const env = (typeof import.meta !== 'undefined' && (import.meta as any).env) || {};
     const isDev = Boolean(env.DEV);
 
     if (isDev) {
-      // Local development MUST communicate ONLY with the local backend by default.
-      // An explicit development override can be provided via VITE_DEV_API_BASE_URL.
-      // Standard production environment variables (VITE_API_BASE_URL / VITE_API_URL) NEVER route dev traffic to Render.
+      // Local development communicates with the local backend (or explicit dev override)
       const devOverride = (env.VITE_DEV_API_BASE_URL as string | undefined)?.trim();
       const raw = devOverride || 'http://localhost:3001/api';
       const clean = raw.replace(/\/+$/, '');
       this.baseUrl = clean.endsWith('/api') ? clean : `${clean}/api`;
+      this.directGoogleOAuthUrl = `${this.baseUrl}/auth/google`;
     } else {
-      // Production mode: communicate with Render backend via Vercel env variable, or fallback to /api
-      const prodUrl = String(env.VITE_API_BASE_URL || env.VITE_API_URL || '').trim();
-      if (!prodUrl) {
-        this.baseUrl = '/api';
-      } else {
-        const clean = prodUrl.replace(/\/+$/, '');
-        this.baseUrl = clean.endsWith('/api') ? clean : `${clean}/api`;
-      }
+      // Production browser API requests MUST use same-origin `/api` (Vercel rewrite proxy to Render)
+      // so HttpOnly cookies remain strictly first-party.
+      this.baseUrl = '/api';
+      // Direct Google OAuth initiation/callback remains anchored on Render (`GOOGLE_AUTH_REDIRECT_URI`).
+      const explicitOrigin = String(
+        env.VITE_GOOGLE_AUTH_ORIGIN ||
+          env.VITE_API_BASE_URL ||
+          env.VITE_API_URL ||
+          'https://sevenanime-new.onrender.com'
+      )
+        .trim()
+        .replace(/\/+$/, '')
+        .replace(/\/api$/, '');
+      this.directGoogleOAuthUrl = `${explicitOrigin}/api/auth/google`;
     }
 
-    // Restore active session token from tab-scoped sessionStorage if present
-    const stored = this.getStoredSession();
-    if (stored?.access_token) {
-      this.authToken = stored.access_token;
-    }
+    // Purge any legacy duplicate refresh-token sessionStorage entries; Supabase owns browser persistence.
+    try {
+      sessionStorage.removeItem('7anime_auth_session');
+    } catch { }
   }
 
   /**
@@ -147,37 +151,33 @@ class ApiClient {
   }
 
   /**
-   * Persists active session into tab-scoped sessionStorage and memory.
+   * Synchronizes active short-lived access token into memory (Supabase owns persistent session storage).
    */
   public saveSession(session: any) {
     if (session?.access_token) {
       this.authToken = session.access_token;
-      try {
-        sessionStorage.setItem(this.SESSION_STORAGE_KEY, JSON.stringify(session));
-      } catch { }
     }
   }
 
   /**
-   * Retrieves tab-scoped session from sessionStorage.
+   * Legacy helper kept returning null; persistent session storage lives solely in Supabase browser storage.
    */
   public getStoredSession(): any | null {
-    try {
-      const raw = sessionStorage.getItem(this.SESSION_STORAGE_KEY);
-      return raw ? JSON.parse(raw) : null;
-    } catch {
-      return null;
-    }
+    return null;
   }
 
   /**
-   * Purges active session from memory and sessionStorage.
+   * Purges active in-memory token and any legacy sessionStorage token copy.
    */
   public clearSession() {
     this.authToken = null;
     try {
-      sessionStorage.removeItem(this.SESSION_STORAGE_KEY);
+      sessionStorage.removeItem('7anime_auth_session');
     } catch { }
+  }
+
+  public getLastVerifyStatus(): number | null {
+    return this.lastVerifyStatus;
   }
 
   /**
@@ -242,9 +242,21 @@ class ApiClient {
     try {
       const res = await fetch(primaryUrl, {
         ...fetchOptions,
+        credentials: fetchOptions.credentials ?? 'include',
         headers,
         signal: controller.signal,
       });
+      if (res.status === 403 && !cleanPath.startsWith('/security/clearance/')) {
+        void res
+          .clone()
+          .json()
+          .then((body: { errorCode?: string } | null) => {
+            if (body?.errorCode === 'CLEARANCE_REQUIRED' && typeof window !== 'undefined') {
+              window.dispatchEvent(new CustomEvent('7anime:clearance-required'));
+            }
+          })
+          .catch(() => {});
+      }
       return res;
     } catch (primaryErr) {
       // If direct backend request fails (e.g. port/origin network block during local development),
@@ -258,6 +270,7 @@ class ApiClient {
         try {
           return await fetch(proxyUrl, {
             ...fetchOptions,
+            credentials: fetchOptions.credentials ?? 'include',
             headers,
             signal: controller.signal,
           });
@@ -308,7 +321,7 @@ class ApiClient {
    * in a first-party context, preventing third-party cookie blocks across all browsers.
    */
   getGoogleLoginUrl(): string {
-    return `${this.baseUrl}/auth/google`;
+    return this.directGoogleOAuthUrl;
   }
 
   /**
@@ -374,6 +387,18 @@ class ApiClient {
       }
 
       this.saveSession(json.session);
+      if (json.session.access_token && json.session.refresh_token) {
+        try {
+          const { getSupabaseClient } = await import('./supabase');
+          const sb = await getSupabaseClient();
+          await sb.auth.setSession({
+            access_token: json.session.access_token,
+            refresh_token: json.session.refresh_token,
+          });
+        } catch {
+          // Non-blocking fallback
+        }
+      }
       return { success: true, session: json.session };
     } catch (err: unknown) {
       return { success: false, error: err instanceof Error ? err.message : String(err) };
@@ -402,9 +427,8 @@ class ApiClient {
   }
 
   /**
-   * Refreshes an expired Supabase session.
-   * Coordinates with browser Supabase SDK storage first (avoiding Refresh Token Rotation double-spend races)
-   * and falls back to `/api/auth/session/refresh` for Google OAuth backend-issued sessions.
+   * Refreshes an expired Supabase session exclusively through the browser Supabase client
+   * (`autoRefreshToken` + `navigator.locks`) so refresh-token rotation never races with duplicate stores.
    */
   async refreshSession(): Promise<boolean> {
     if (this.refreshPromise) {
@@ -413,54 +437,28 @@ class ApiClient {
 
     this.refreshPromise = (async (): Promise<boolean> => {
       try {
-        // 1. If browser Supabase client owns the active session (Email / Discord PKCE), let it rotate cleanly
-        try {
-          const { getSupabaseClient } = await import('./supabase');
-          const sb = await getSupabaseClient();
-          const { data: currentData } = await sb.auth.getSession();
-          if (currentData?.session?.refresh_token) {
-            if (currentData.session.access_token && !isJwtExpiredOrExpiring(currentData.session.access_token)) {
-              this.saveSession(currentData.session);
-              return true;
-            }
-            const { data: refreshedData, error: refreshErr } = await sb.auth.refreshSession();
-            if (!refreshErr && refreshedData?.session?.access_token) {
-              this.saveSession(refreshedData.session);
-              return true;
-            }
-          }
-        } catch {
-          // Fall through to backend refresh path
-        }
-
-        // 2. Fallback for Google OAuth sessions stored via exchangeAuthTicket / HttpOnly cookies
-        const stored = this.getStoredSession();
-        if (!stored?.refresh_token) {
+        const { getSupabaseClient, hasStoredSupabaseSession } = await import('./supabase');
+        if (!hasStoredSupabaseSession() && !this.authToken) {
           return false;
         }
-
-        const res = await fetch(`${this.baseUrl}/auth/session/refresh`, {
-          method: 'POST',
-          headers: this.getHeaders({ 'Content-Type': 'application/json' }),
-          credentials: 'include',
-          body: JSON.stringify({ refresh_token: stored.refresh_token }),
-        });
-
-        if (!res.ok) {
-          this.clearSession();
-          return false;
-        }
-
-        const json = await res.json();
-        if (json.success && json.session) {
-          this.saveSession(json.session);
+        const sb = await getSupabaseClient();
+        const { data: currentData } = await sb.auth.getSession();
+        if (currentData?.session?.access_token && !isJwtExpiredOrExpiring(currentData.session.access_token)) {
+          this.saveSession(currentData.session);
           return true;
         }
-
-        this.clearSession();
+        if (currentData?.session?.refresh_token) {
+          const { data: refreshedData, error: refreshErr } = await sb.auth.refreshSession();
+          if (!refreshErr && refreshedData?.session?.access_token) {
+            this.saveSession(refreshedData.session);
+            return true;
+          }
+          if (refreshErr && (refreshErr.status === 400 || refreshErr.status === 401 || refreshErr.code === 'refresh_token_not_found')) {
+            this.clearSession();
+          }
+        }
         return false;
       } catch {
-        this.clearSession();
         return false;
       } finally {
         this.refreshPromise = null;
@@ -511,39 +509,112 @@ class ApiClient {
   }
 
   /**
-   * Restores authenticated session on page load without producing spurious 401 errors for guests.
+   * Restores authenticated session on page load via Supabase persisted browser storage.
    */
   async restoreSession(): Promise<UserProfileResponse | null> {
-    if (!this.authToken) {
-      const stored = this.getStoredSession();
-      if (stored?.access_token) {
-        this.authToken = stored.access_token;
+    try {
+      const { hasStoredSupabaseSession, getSupabaseSession } = await import('./supabase');
+      if (hasStoredSupabaseSession()) {
+        const sbSession = await getSupabaseSession();
+        if (sbSession?.access_token) {
+          this.saveSession(sbSession);
+          if (isJwtExpiredOrExpiring(sbSession.access_token)) {
+            await this.refreshSession().catch(() => false);
+          }
+          const profile = await this.getMe();
+          if (profile) return profile;
+        }
       }
-    }
+    } catch { }
 
-    if (!this.authToken) {
-      const cookieSession = await this.getOptionalSession();
-      if (cookieSession?.user) return cookieSession;
-      return null;
+    if (this.authToken) {
+      return this.getMe();
     }
+    return null;
+  }
 
-    if (isJwtExpiredOrExpiring(this.authToken)) {
-      await this.refreshSession().catch(() => false);
-    }
-
-    let profile = this.authToken ? await this.getMe() : null;
-    if (!profile) {
-      const refreshed = await this.refreshSession();
-      if (refreshed) {
-        profile = await this.getMe();
+  async getClearanceStatus(): Promise<{
+    verified: boolean;
+    expiresAt?: number;
+    expired?: boolean;
+    unavailable?: boolean;
+    error?: string;
+  }> {
+    try {
+      const res = await fetch(`${this.baseUrl}/security/clearance/status`, {
+        headers: this.getHeaders(),
+        credentials: 'include',
+        cache: 'no-store',
+      });
+      const json = (await res.json().catch(() => null)) as {
+        verified?: boolean;
+        expiresAt?: number;
+        reason?: string;
+        error?: string;
+      } | null;
+      if (res.status === 503) {
+        return {
+          verified: false,
+          unavailable: true,
+          error: json?.error || 'Security verification service is temporarily unavailable.',
+        };
       }
+      return {
+        verified: Boolean(res.ok && json?.verified),
+        expiresAt: typeof json?.expiresAt === 'number' ? json.expiresAt : undefined,
+        expired: json?.reason === 'expired',
+      };
+    } catch {
+      return {
+        verified: false,
+        unavailable: true,
+        error: 'Unable to reach security verification server. Please retry.',
+      };
     }
+  }
 
-    if (!profile) {
-      this.clearSession();
+  async verifyEntryClearance(token: string): Promise<{
+    ok: boolean;
+    verified: boolean;
+    expiresAt?: number;
+    errorCode?: string;
+    error?: string;
+  }> {
+    try {
+      const res = await fetch(`${this.baseUrl}/security/clearance/verify`, {
+        method: 'POST',
+        headers: this.getHeaders({ 'Content-Type': 'application/json' }),
+        credentials: 'include',
+        cache: 'no-store',
+        body: JSON.stringify({ token }),
+      });
+      const json = (await res.json().catch(() => null)) as {
+        verified?: boolean;
+        expiresAt?: number;
+        errorCode?: string;
+        error?: string;
+      } | null;
+      if (!res.ok || !json?.verified) {
+        return {
+          ok: false,
+          verified: false,
+          errorCode: json?.errorCode,
+          error: json?.error || 'Security verification failed. Please complete the check again.',
+        };
+      }
+      return {
+        ok: true,
+        verified: true,
+        expiresAt: typeof json.expiresAt === 'number' ? json.expiresAt : undefined,
+      };
+    } catch {
+      return {
+        ok: false,
+        verified: false,
+        errorCode: 'CLEARANCE_NETWORK_ERROR',
+        error: 'Unable to verify your session right now. Please try again.',
+      };
     }
-
-    return profile;
   }
 
   private async postEmailAuthGateway<T = Record<string, unknown>>(
@@ -563,6 +634,9 @@ class ApiClient {
         body: JSON.stringify(payload),
       });
       const json = (await res.json().catch(() => null)) as Record<string, unknown> | null;
+      if (res.status === 403 && json?.errorCode === 'CLEARANCE_REQUIRED' && typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('7anime:clearance-required'));
+      }
       if (!res.ok || json?.success === false) {
         return {
           ok: false,
@@ -603,24 +677,14 @@ class ApiClient {
     }
   }
 
-  async emailGatewayLogin(input: {
-    email: string;
-    password: string;
-    captchaToken?: string;
-  }) {
+  async emailGatewayLogin(input: { email: string; password: string }) {
     return this.postEmailAuthGateway<{ session?: Record<string, unknown> }>('/auth/email/login', {
       email: input.email,
       password: input.password,
-      ...(input.captchaToken ? { captchaToken: input.captchaToken } : {}),
     });
   }
 
-  async emailGatewaySignup(input: {
-    email: string;
-    password: string;
-    username: string;
-    captchaToken?: string;
-  }) {
+  async emailGatewaySignup(input: { email: string; password: string; username: string }) {
     return this.postEmailAuthGateway<{
       session?: Record<string, unknown> | null;
       user?: Record<string, unknown> | null;
@@ -628,7 +692,6 @@ class ApiClient {
       email: input.email,
       password: input.password,
       username: input.username,
-      ...(input.captchaToken ? { captchaToken: input.captchaToken } : {}),
     });
   }
 
@@ -639,17 +702,15 @@ class ApiClient {
     });
   }
 
-  async emailGatewayResendOtp(input: { email: string; captchaToken?: string }) {
+  async emailGatewayResendOtp(input: { email: string }) {
     return this.postEmailAuthGateway('/auth/email/resend', {
       email: input.email,
-      ...(input.captchaToken ? { captchaToken: input.captchaToken } : {}),
     });
   }
 
-  async emailGatewayRecovery(input: { email: string; captchaToken?: string }) {
+  async emailGatewayRecovery(input: { email: string }) {
     return this.postEmailAuthGateway('/auth/email/recovery', {
       email: input.email,
-      ...(input.captchaToken ? { captchaToken: input.captchaToken } : {}),
     });
   }
 
@@ -695,14 +756,16 @@ class ApiClient {
    */
   async getMe(): Promise<UserProfileResponse | null> {
     try {
-      const res = await fetch(`${this.baseUrl}/auth/me`, {
-        headers: this.getHeaders(),
+      const res = await this.safeAuthenticatedFetch('/auth/me', {
         credentials: 'include',
+        timeoutMs: 8000,
       });
+      this.lastVerifyStatus = res.status;
       if (!res.ok) return null;
       const json = await res.json();
       return json.success ? (json.data as UserProfileResponse) : null;
     } catch {
+      this.lastVerifyStatus = 0;
       return null;
     }
   }
@@ -733,26 +796,257 @@ class ApiClient {
   }
 
   /**
-   * Fetches user watchlist.
+   * Fetches user watchlist from PostgreSQL (`public.watchlist`).
    */
-  async getWatchlist() {
+  async getWatchlist(): Promise<{
+    success: boolean;
+    data: Array<{
+      id?: string;
+      animeId: number;
+      animeTitle: string;
+      posterUrl?: string;
+      format?: string;
+      status: string;
+      updatedAt?: string;
+    }>;
+  }> {
     const res = await this.safeAuthenticatedFetch('/auth/watchlist', {
       credentials: 'include',
+      cache: 'no-store',
     });
-    return res.json();
+    const json = await res.json().catch(() => null);
+    if (!res.ok || !json?.success) {
+      throw new ApiRequestError(
+        json?.error || `Failed to load watchlist (HTTP ${res.status})`,
+        res.status,
+        json?.errorCode
+      );
+    }
+    return {
+      success: true,
+      data: Array.isArray(json.data) ? json.data : [],
+    };
   }
 
   /**
-   * Adds or updates anime in watchlist.
+   * Adds or updates anime in watchlist (persisted in PostgreSQL `public.watchlist`).
    */
-  async updateWatchlist(item: { animeId: number; animeTitle: string; posterUrl?: string; format?: string; status: string }) {
+  async updateWatchlist(item: {
+    animeId: number;
+    animeTitle: string;
+    posterUrl?: string;
+    format?: string;
+    status: string;
+  }) {
     const res = await this.safeAuthenticatedFetch('/auth/watchlist', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       credentials: 'include',
       body: JSON.stringify(item),
     });
-    return res.json();
+    const json = await res.json().catch(() => null);
+    if (!res.ok || !json?.success) {
+      throw new ApiRequestError(
+        json?.error || `Failed to update watchlist (HTTP ${res.status})`,
+        res.status,
+        json?.errorCode
+      );
+    }
+    return json;
+  }
+
+  /**
+   * Removes an anime entry from the user's PostgreSQL watchlist.
+   */
+  async removeFromWatchlist(animeId: number) {
+    const res = await this.safeAuthenticatedFetch(`/auth/watchlist/${animeId}`, {
+      method: 'DELETE',
+      credentials: 'include',
+    });
+    const json = await res.json().catch(() => null);
+    if (!res.ok || !json?.success) {
+      throw new ApiRequestError(
+        json?.error || `Failed to remove watchlist item (HTTP ${res.status})`,
+        res.status,
+        json?.errorCode
+      );
+    }
+    return json;
+  }
+
+  /**
+   * Bulk imports deduplicated watchlist entries for an authenticated user.
+   */
+  async importWatchlist(
+    items: Array<{
+      animeId: number;
+      animeTitle: string;
+      posterUrl?: string;
+      format?: string;
+      status: string;
+    }>
+  ): Promise<{ importedCount: number }> {
+    const res = await this.safeAuthenticatedFetch('/auth/watchlist/import', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'include',
+      body: JSON.stringify({ items }),
+    });
+    const json = await res.json().catch(() => null);
+    if (!res.ok || !json?.success) {
+      throw new ApiRequestError(
+        json?.error || `Failed to import watchlist (HTTP ${res.status})`,
+        res.status,
+        json?.errorCode
+      );
+    }
+    return { importedCount: Number(json.data?.importedCount ?? 0) };
+  }
+
+  /**
+   * Lists all anime IDs liked by the authenticated user.
+   */
+  async getLikedAnimes(): Promise<number[]> {
+    const res = await this.safeAuthenticatedFetch('/auth/likes', {
+      credentials: 'include',
+      cache: 'no-store',
+    });
+    const json = await res.json().catch(() => null);
+    if (!res.ok || !json?.success || !Array.isArray(json.data)) {
+      return [];
+    }
+    return json.data.map(Number).filter((n: number) => Number.isSafeInteger(n) && n > 0);
+  }
+
+  /**
+   * Fetches user watch history ordered by latest watch activity.
+   */
+  async getWatchHistory(): Promise<
+    Array<{
+      animeId: number;
+      animeTitle: string;
+      episodeNumber: number;
+      progressSeconds: number;
+      durationSeconds: number;
+      updatedAt?: string;
+    }>
+  > {
+    const res = await this.safeAuthenticatedFetch('/auth/history', {
+      credentials: 'include',
+      cache: 'no-store',
+    });
+    const json = await res.json().catch(() => null);
+    if (!res.ok || !json?.success || !Array.isArray(json.data)) {
+      return [];
+    }
+    return json.data;
+  }
+
+  /**
+   * Persists episode watch activity for the authenticated user.
+   */
+  async recordWatchHistory(item: {
+    animeId: number;
+    animeTitle: string;
+    episodeNumber: number;
+    progressSeconds: number;
+    durationSeconds: number;
+  }) {
+    const res = await this.safeAuthenticatedFetch('/auth/history', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'include',
+      body: JSON.stringify(item),
+    });
+    const json = await res.json().catch(() => null);
+    if (!res.ok || !json?.success) {
+      throw new ApiRequestError(
+        json?.error || `Failed to record watch history (HTTP ${res.status})`,
+        res.status,
+        json?.errorCode
+      );
+    }
+    return json;
+  }
+
+  /**
+   * Clears all persisted watch history for the authenticated user.
+   */
+  async clearWatchHistory() {
+    const res = await this.safeAuthenticatedFetch('/auth/history', {
+      method: 'DELETE',
+      credentials: 'include',
+    });
+    const json = await res.json().catch(() => null);
+    if (!res.ok || !json?.success) {
+      throw new ApiRequestError(
+        json?.error || `Failed to clear watch history (HTTP ${res.status})`,
+        res.status,
+        json?.errorCode
+      );
+    }
+    return json;
+  }
+
+  /**
+   * Fetches the authenticated user's custom library folders.
+   */
+  async getLibraryFolders(): Promise<{
+    folders: Array<{ folderId: string; name: string; itemIds: string[]; createdAt?: string }>;
+    tableMissing?: boolean;
+  }> {
+    const res = await this.safeAuthenticatedFetch('/auth/folders', {
+      credentials: 'include',
+      cache: 'no-store',
+    });
+    const json = await res.json().catch(() => null);
+    if (!res.ok || !json?.success) {
+      return { folders: [], tableMissing: Boolean(json?.tableMissing) };
+    }
+    return {
+      folders: Array.isArray(json.data) ? json.data : [],
+      tableMissing: Boolean(json.tableMissing),
+    };
+  }
+
+  /**
+   * Persists a custom folder and its item list for the authenticated user.
+   */
+  async upsertLibraryFolder(folder: { folderId: string; name: string; itemIds: string[] }) {
+    const res = await this.safeAuthenticatedFetch(`/auth/folders/${encodeURIComponent(folder.folderId)}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'include',
+      body: JSON.stringify(folder),
+    });
+    const json = await res.json().catch(() => null);
+    if (!res.ok || !json?.success) {
+      throw new ApiRequestError(
+        json?.error || `Failed to save folder (HTTP ${res.status})`,
+        res.status,
+        json?.errorCode
+      );
+    }
+    return json;
+  }
+
+  /**
+   * Deletes an authenticated user's custom folder.
+   */
+  async deleteLibraryFolder(folderId: string) {
+    const res = await this.safeAuthenticatedFetch(`/auth/folders/${encodeURIComponent(folderId)}`, {
+      method: 'DELETE',
+      credentials: 'include',
+    });
+    const json = await res.json().catch(() => null);
+    if (!res.ok || !json?.success) {
+      throw new ApiRequestError(
+        json?.error || `Failed to delete folder (HTTP ${res.status})`,
+        res.status,
+        json?.errorCode
+      );
+    }
+    return json;
   }
 
   /**
@@ -1112,9 +1406,9 @@ class ApiClient {
     return cacheManager.getOrFetch<WeeklyScheduleResponse>(
       key,
       async () => {
-        const res = await fetch(
-          `${this.baseUrl}/anime/schedule?start=${start}&end=${end}&page=${page}&limit=${limit}`,
-          { headers: this.getHeaders() }
+        const res = await this.safeFetch(
+          `/anime/schedule?start=${start}&end=${end}&page=${page}&limit=${limit}`,
+          { credentials: 'include' }
         );
         if (!res.ok) {
           throw new Error(`Schedule fetch failed with status: ${res.status}`);

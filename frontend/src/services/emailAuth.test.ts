@@ -810,11 +810,11 @@ test('12. Signup database error handling: 23505 username collision maps cleanly 
   }
 });
 
-test('13. Cloudflare Turnstile CAPTCHA enforcement: missing/invalid tokens blocked, valid token passes through, and password recovery + login reset work end-to-end', async () => {
+test('13. Form-CAPTCHA-free email login, signup, password recovery & updatePassword work while surfacing Supabase CAPTCHA mismatch cleanly', async () => {
   let activePassword = 'OldPassword123!';
-  let captchaRequired = true;
   let lastRedirectTo: string | undefined;
   let resetCalls = 0;
+  let simulateSupabaseCaptchaLeftEnabled = false;
 
   const mockSession = (email: string) => ({
     access_token: `jwt_${email}`,
@@ -830,12 +830,15 @@ test('13. Cloudflare Turnstile CAPTCHA enforcement: missing/invalid tokens block
   });
 
   const mgr = new EmailAuthManager({
-    isCaptchaEnabled: () => captchaRequired,
-    async signInWithPassword(email, password, captchaToken) {
-      if (captchaRequired && captchaToken !== 'valid-turnstile-token') {
+    async signInWithPassword(email, password) {
+      if (simulateSupabaseCaptchaLeftEnabled) {
         return {
           data: { session: null, user: null },
-          error: { message: 'captcha verification process failed', code: 'captcha_failed', status: 400 },
+          error: {
+            message: 'Supabase Dashboard CAPTCHA protection is still enabled.',
+            code: 'supabase_captcha_enabled',
+            status: 503,
+          },
         };
       }
       if (email === 'hero@7anime.example' && password === activePassword) {
@@ -849,13 +852,7 @@ test('13. Cloudflare Turnstile CAPTCHA enforcement: missing/invalid tokens block
         error: { message: 'Invalid login credentials', code: 'invalid_credentials', status: 400 },
       };
     },
-    async signUp({ email, captchaToken }) {
-      if (captchaRequired && captchaToken !== 'valid-turnstile-token') {
-        return {
-          data: { session: null, user: null },
-          error: { message: 'captcha verification process failed', code: 'captcha_failed', status: 400 },
-        };
-      }
+    async signUp({ email }) {
       return {
         data: { session: null, user: { id: 'u-turnstile-new', email, email_confirmed_at: null } },
         error: null,
@@ -867,18 +864,12 @@ test('13. Cloudflare Turnstile CAPTCHA enforcement: missing/invalid tokens block
     async checkUsernameAvailability() {
       return { available: true };
     },
-    async resetPasswordForEmail(_email, redirectTo, captchaToken) {
+    async resetPasswordForEmail(_email, redirectTo) {
       resetCalls += 1;
       lastRedirectTo = redirectTo;
-      if (captchaRequired && captchaToken !== 'valid-turnstile-token') {
-        return { error: { message: 'captcha verification process failed', code: 'captcha_failed', status: 400 } };
-      }
       return { error: null };
     },
-    async resendVerificationEmail(_email, _redirectTo, captchaToken) {
-      if (captchaRequired && captchaToken !== 'valid-turnstile-token') {
-        return { error: { message: 'captcha verification process failed', code: 'captcha_failed', status: 400 } };
-      }
+    async resendVerificationEmail() {
       return { error: null };
     },
     async updateUserPassword(newPassword) {
@@ -905,38 +896,30 @@ test('13. Cloudflare Turnstile CAPTCHA enforcement: missing/invalid tokens block
     },
   });
 
-  // Missing Turnstile token blocked before calling Supabase
-  const missingCaptchaLogin = await mgr.loginWithEmailPassword('hero@7anime.example', activePassword);
-  assert.equal(missingCaptchaLogin.ok, false);
-  if (!missingCaptchaLogin.ok) assert.equal(missingCaptchaLogin.code, 'captcha_required');
+  // Login succeeds without per-form captchaToken once website entry clearance is satisfied
+  const validLogin = await mgr.loginWithEmailPassword('hero@7anime.example', activePassword);
+  assert.equal(validLogin.ok, true);
 
-  // Invalid/expired Turnstile token returns clear captcha error for retry
-  const invalidCaptchaLogin = await mgr.loginWithEmailPassword(
-    'hero@7anime.example',
-    activePassword,
-    'expired-or-bad-token'
-  );
-  assert.equal(invalidCaptchaLogin.ok, false);
-  if (!invalidCaptchaLogin.ok) assert.equal(invalidCaptchaLogin.code, 'captcha_required');
+  // If Supabase Dashboard CAPTCHA was mistakenly left enabled, explicit auth_unavailable error is surfaced
+  simulateSupabaseCaptchaLeftEnabled = true;
+  const misconfiguredLogin = await mgr.loginWithEmailPassword('hero@7anime.example', activePassword);
+  assert.equal(misconfiguredLogin.ok, false);
+  if (!misconfiguredLogin.ok) {
+    assert.equal(misconfiguredLogin.code, 'auth_unavailable');
+    assert.match(misconfiguredLogin.error, /CAPTCHA/i);
+  }
+  simulateSupabaseCaptchaLeftEnabled = false;
 
-  // Valid Turnstile token allows Forgot Password + preserves non-enumeration across known & unknown emails
-  const missingCaptchaReset = await mgr.requestPasswordReset(
+  // Forgot Password works cleanly without form CAPTCHA and preserves non-enumeration
+  const resetKnown = await mgr.requestPasswordReset(
     'hero@7anime.example',
     'https://7anime-new.vercel.app/reset-password'
   );
-  assert.equal(missingCaptchaReset.ok, false);
-  assert.equal(resetCalls, 0);
-
-  const resetKnown = await mgr.requestPasswordReset(
-    'hero@7anime.example',
-    'https://7anime-new.vercel.app/reset-password',
-    'valid-turnstile-token'
-  );
   const resetUnknown = await mgr.requestPasswordReset(
     'nobody@7anime.example',
-    'https://7anime-new.vercel.app/reset-password',
-    'valid-turnstile-token'
+    'https://7anime-new.vercel.app/reset-password'
   );
+  assert.equal(resetCalls, 2);
   assert.equal(resetKnown.ok, true);
   assert.equal(resetUnknown.ok, true);
   assert.equal(lastRedirectTo, 'https://7anime-new.vercel.app/reset-password');
@@ -950,15 +933,151 @@ test('13. Cloudflare Turnstile CAPTCHA enforcement: missing/invalid tokens block
 
   const oldPwAttempt = await mgr.loginWithEmailPassword(
     'hero@7anime.example',
-    'OldPassword123!',
-    'valid-turnstile-token'
+    'OldPassword123!'
   );
   assert.equal(oldPwAttempt.ok, false);
 
   const newPwLogin = await mgr.loginWithEmailPassword(
     'hero@7anime.example',
-    'NewStrongPass99!',
-    'valid-turnstile-token'
+    'NewStrongPass99!'
   );
   assert.equal(newPwLogin.ok, true);
+});
+
+test('14. Persistent browser session restores across browser restart for Google/Discord/Email and preserves refresh token on transient backend outage', async () => {
+  let signOutCalls = 0;
+  let lastVerifyStatus: number | null = 200;
+  let activeAccessToken = 'expired-jwt-after-restart';
+  const makeSession = (provider: 'google' | 'discord' | 'email', token: string): AuthSessionLike => ({
+    access_token: token,
+    refresh_token: `rt-${provider}-persistent`,
+    expires_at: Math.floor(Date.now() / 1000) + 3600,
+    user: {
+      id: `u-${provider}-1`,
+      email: `${provider}@7anime.example`,
+      email_confirmed_at: '2026-01-01T00:00:00Z',
+      app_metadata: { provider },
+      user_metadata: { username: `${provider}User`, email_verified: true },
+    },
+  });
+
+  // 1. Google OAuth persisted session with expired JWT refreshes cleanly on reopen without logging out
+  const googleMgr = new EmailAuthManager({
+    async signInWithPassword() {
+      return { data: { session: null, user: null }, error: null };
+    },
+    async signUp() {
+      return { data: { session: null, user: null }, error: null };
+    },
+    async verifyOtp() {
+      return { data: { session: null, user: null }, error: null };
+    },
+    async checkUsernameAvailability() {
+      return { available: true };
+    },
+    async resetPasswordForEmail() {
+      return { error: null };
+    },
+    async resendVerificationEmail() {
+      return { error: null };
+    },
+    async updateUserPassword() {
+      return { error: null };
+    },
+    hasStoredSupabaseSession: () => true,
+    async getSupabaseSession() {
+      return makeSession('google', activeAccessToken);
+    },
+    async refreshSupabaseSession() {
+      activeAccessToken = 'fresh-rotated-google-jwt';
+      return makeSession('google', activeAccessToken);
+    },
+    async signOutSupabase() {
+      signOutCalls += 1;
+    },
+    saveSession(s) {
+      activeAccessToken = s.access_token;
+    },
+    clearSession() {},
+    getLastVerifyStatus: () => lastVerifyStatus,
+    async verifyBackendSession() {
+      if (activeAccessToken !== 'fresh-rotated-google-jwt') {
+        lastVerifyStatus = 401;
+        return null;
+      }
+      lastVerifyStatus = 200;
+      return {
+        user: makeSession('google', activeAccessToken).user,
+        profile: { id: 'u-google-1', email: 'google@7anime.example', username: 'googleUser' },
+      };
+    },
+    async restoreBackendSession() {
+      return null;
+    },
+  });
+
+  const restoredGoogle = await googleMgr.restoreVerifiedSession();
+  assert.equal(restoredGoogle.status, 'authenticated');
+  if (restoredGoogle.status === 'authenticated') {
+    assert.equal(restoredGoogle.fallbackProvider, 'google');
+    assert.equal(restoredGoogle.meData.user.id, 'u-google-1');
+  }
+  assert.equal(signOutCalls, 0);
+
+  // 2. Transient 503 backend outage must NOT call signOutSupabase() or wipe valid refresh token
+  lastVerifyStatus = 503;
+  activeAccessToken = 'stale-token-during-outage';
+  const outageMgr = new EmailAuthManager({
+    async signInWithPassword() {
+      return { data: { session: null, user: null }, error: null };
+    },
+    async signUp() {
+      return { data: { session: null, user: null }, error: null };
+    },
+    async verifyOtp() {
+      return { data: { session: null, user: null }, error: null };
+    },
+    async checkUsernameAvailability() {
+      return { available: true };
+    },
+    async resetPasswordForEmail() {
+      return { error: null };
+    },
+    async resendVerificationEmail() {
+      return { error: null };
+    },
+    async updateUserPassword() {
+      return { error: null };
+    },
+    hasStoredSupabaseSession: () => true,
+    async getSupabaseSession() {
+      return makeSession('discord', activeAccessToken);
+    },
+    async refreshSupabaseSession() {
+      return null;
+    },
+    async signOutSupabase() {
+      signOutCalls += 1;
+    },
+    saveSession() {},
+    clearSession() {},
+    getLastVerifyStatus: () => lastVerifyStatus,
+    async verifyBackendSession() {
+      return null;
+    },
+    async restoreBackendSession() {
+      return null;
+    },
+  });
+
+  const outageRes = await outageMgr.restoreVerifiedSession();
+  assert.equal(outageRes.status, 'unauthenticated');
+  assert.equal(signOutCalls, 0, 'Transient 503 must not sign out or clear Supabase localStorage session');
+
+  // 3. Static check: apiClient never writes duplicate refresh tokens to sessionStorage & Google OAuth hydrates sb.auth.setSession
+  const apiClientSrc = await fs.readFile(path.resolve(__dirname, './apiClient.ts'), 'utf8');
+  const appCtxSrc = await fs.readFile(path.resolve(__dirname, '../context/AppContext.tsx'), 'utf8');
+  assert.doesNotMatch(apiClientSrc, /sessionStorage\.setItem/);
+  assert.match(apiClientSrc, /sb\.auth\.setSession\(/);
+  assert.match(appCtxSrc, /sb\.auth\.setSession\(/);
 });

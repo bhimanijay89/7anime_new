@@ -18,6 +18,8 @@ export interface AuthTicketRecord {
       id: string;
       email?: string;
       createdAt?: string;
+      email_confirmed_at?: string | null;
+      app_metadata?: Record<string, unknown>;
       user_metadata?: Record<string, unknown>;
     };
   };

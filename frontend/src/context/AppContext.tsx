@@ -34,7 +34,7 @@ import {
   normalizeAmbientSettings,
 } from '@/src/services/player/ambientSettings';
 import { discordPresenceService } from '@/src/services/discordPresenceService';
-import type { AuthProvider, UserProfile, WatchStatus } from '@/src/types/user';
+import type { AuthProvider, CustomFolder, LibraryEntry, UserProfile, WatchHistoryEntry, WatchStatus } from '@/src/types/user';
 import type { ForumCategory, ForumThread, WatchRoom } from '@/src/types/community';
 import {
   computeWatchTimeMinutes,
@@ -53,9 +53,78 @@ import {
   INITIAL_COMMUNITY_THREADS,
   INITIAL_WATCH_ROOMS,
 } from '@/src/data/catalogHelpers';
-import { apiClient, UserProfileResponse } from '@/src/services/apiClient';
+import { findAnimeByParam } from '@/src/data/catalogService';
+import { ApiRequestError, apiClient, UserProfileResponse } from '@/src/services/apiClient';
 import { emailAuth, isAuthUserEmailVerified } from '@/src/services/emailAuth';
 import { pushNotifications } from '@/src/services/pushNotifications';
+import {
+  clearPendingAuthAction,
+  consumePendingAuthAction,
+  savePendingAuthAction,
+  type PendingAuthAction,
+} from '@/src/utils/pendingAuthAction';
+
+const STATUS_LABELS: Record<WatchStatus, string> = {
+  watching: 'Watching',
+  plan: 'Plan to watch',
+  completed: 'Completed',
+  on_hold: 'On hold',
+  dropped: 'Dropped',
+};
+
+function watchStatusToDbStatus(status: WatchStatus): string {
+  return status === 'plan' ? 'plan_to_watch' : status;
+}
+
+function dbStatusToWatchStatus(raw: string): WatchStatus {
+  const norm = String(raw || '').trim().toLowerCase();
+  if (norm === 'plan_to_watch' || norm === 'plan') return 'plan';
+  if (norm === 'watching' || norm === 'completed' || norm === 'on_hold' || norm === 'dropped') {
+    return norm;
+  }
+  return 'plan';
+}
+
+function resolveCatalogIdentity(routeIdOrId: string): {
+  routeId: string;
+  animeId: number;
+  animeTitle: string;
+  posterUrl?: string;
+  format?: string;
+} {
+  const anime = findAnimeByParam(routeIdOrId);
+  const routeId = anime?.routeId ?? routeIdOrId;
+  const candidateId = Number(anime?.anilistId ?? anime?.id ?? routeIdOrId);
+  const animeId = Number.isSafeInteger(candidateId) && candidateId > 0 ? candidateId : 0;
+  return {
+    routeId,
+    animeId,
+    animeTitle: anime?.title ?? routeIdOrId,
+    posterUrl: anime?.poster,
+    format: anime?.type,
+  };
+}
+
+function getUserFoldersStorageKey(userId: string): string {
+  return `7anime:folders:${userId}:v1`;
+}
+
+function readCachedUserFolders(userId: string): CustomFolder[] | null {
+  try {
+    const raw = localStorage.getItem(getUserFoldersStorageKey(userId));
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as CustomFolder[]) : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeCachedUserFolders(userId: string, folders: CustomFolder[]): void {
+  try {
+    localStorage.setItem(getUserFoldersStorageKey(userId), JSON.stringify(folders));
+  } catch {}
+}
 
 function buildUserProfileFromMeData(
   meData: UserProfileResponse,
@@ -312,6 +381,7 @@ interface AppContextValue {
     fallbackProvider?: AuthProvider,
     options?: { toastMessage?: string; closeAuthModal?: boolean }
   ) => void;
+  queueAuthAction: (action: PendingAuthAction, promptMessage?: string) => void;
   passwordRecoveryActive: boolean;
   recoveryError: string | null;
   clearPasswordRecovery: () => void;
@@ -321,12 +391,15 @@ interface AppContextValue {
 
   // Library
   library: LibraryState;
+  libraryLoading: boolean;
   setAnimeStatus: (routeId: string, status: WatchStatus) => void;
   removeAnimeFromLibrary: (routeId: string) => void;
   toggleAnimeInFolder: (folderId: string, routeId: string) => void;
   addLibraryFolder: (name: string, initialRouteId?: string) => void;
+  deleteLibraryFolder: (folderId: string) => void;
   logWatchProgress: (routeId: string, episode: number, positionSec: number, durationSec: number, audioMode: 'sub' | 'dub') => void;
   toggleLikeAnime: (routeId: string) => void;
+  syncLikedState: (routeIdOrId: string, liked: boolean) => void;
   clearHistory: () => void;
   exportStorageJson: () => string;
   importBackupJson: (raw: string) => boolean;
@@ -476,8 +549,21 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     discordPresenceService.init(discordPrefs);
   }, []);
 
-  const [library, setLibrary] = useState<LibraryState>(() =>
-    readJson(STORAGE_KEYS.library, INITIAL_LIBRARY_STATE)
+  const [library, setLibraryState] = useState<LibraryState>(INITIAL_LIBRARY_STATE);
+  const [libraryLoading, setLibraryLoading] = useState<boolean>(false);
+  const libraryRef = useRef<LibraryState>(INITIAL_LIBRARY_STATE);
+
+  const updateLibraryState = useCallback(
+    (updater: LibraryState | ((prev: LibraryState) => LibraryState)) => {
+      const next =
+        typeof updater === 'function'
+          ? (updater as (prev: LibraryState) => LibraryState)(libraryRef.current)
+          : updater;
+      libraryRef.current = next;
+      setLibraryState(next);
+      return next;
+    },
+    []
   );
 
   // Never hydrate authenticated user from unverified localStorage before session verification completes
@@ -515,7 +601,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     };
   }, [locale]);
 
-  const [authOpen, setAuthOpen] = useState(false);
+  const [authOpen, setAuthOpenRaw] = useState(false);
   const [reportOpen, setReportOpen] = useState(false);
   const [requestAnimeOpen, setRequestAnimeOpen] = useState(false);
   const [backupBannerDismissed, setBackupBannerDismissed] = useState(false);
@@ -568,15 +654,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     } catch {}
   }, [privacyPrefs]);
 
-  // Debounced persistence for library state to avoid main-thread JSON serialization on rapid progress updates
+  // Persist authenticated user's custom folders locally only as per-user fallback if library_folders table is unmigrated
   useEffect(() => {
+    if (!user?.id) return;
     const timer = window.setTimeout(() => {
-      try {
-        localStorage.setItem(STORAGE_KEYS.library, JSON.stringify(library));
-      } catch {}
-    }, 400);
+      writeCachedUserFolders(user.id, library.folders);
+    }, 300);
     return () => window.clearTimeout(timer);
-  }, [library]);
+  }, [library.folders, user?.id]);
 
   useEffect(() => {
     try {
@@ -681,6 +766,136 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const currentUserIdRef = useRef<string | null>(null);
   const isSyncingRef = useRef<boolean>(false);
   const ensureAuthListenerRef = useRef<(() => Promise<void>) | null>(null);
+  const executePendingActionRef = useRef<((action: PendingAuthAction) => Promise<void>) | null>(null);
+
+  const setAuthOpen = useCallback((nextOpen: boolean) => {
+    if (!nextOpen && !currentUserIdRef.current) {
+      clearPendingAuthAction();
+    }
+    setAuthOpenRaw(nextOpen);
+  }, []);
+
+  const queueAuthAction = useCallback(
+    (action: PendingAuthAction, promptMessage?: string) => {
+      savePendingAuthAction(action);
+      setAuthOpenRaw(true);
+      if (promptMessage) {
+        showToast(promptMessage);
+      }
+    },
+    [showToast]
+  );
+
+  const hydrateUserLibrary = useCallback(
+    async (userId: string) => {
+      if (!userId || !apiClient.isAuthenticated()) return;
+      setLibraryLoading(true);
+      try {
+        const [wlRes, likesRes, historyRes, foldersRes] = await Promise.allSettled([
+          apiClient.getWatchlist(),
+          apiClient.getLikedAnimes(),
+          apiClient.getWatchHistory(),
+          apiClient.getLibraryFolders(),
+        ]);
+
+        if (currentUserIdRef.current !== userId) return;
+
+        const nextEntries: Record<string, LibraryEntry> = {};
+        if (wlRes.status === 'fulfilled' && Array.isArray(wlRes.value.data)) {
+          for (const row of wlRes.value.data) {
+            const matched = findAnimeByParam(String(row.animeId));
+            const routeId = matched?.routeId ?? String(row.animeId);
+            const updatedMs = row.updatedAt ? Date.parse(row.updatedAt) : Date.now();
+            nextEntries[routeId] = {
+              routeId,
+              status: dbStatusToWatchStatus(row.status),
+              progress: nextEntries[routeId]?.progress ?? 0,
+              rating: nextEntries[routeId]?.rating ?? null,
+              folderIds: nextEntries[routeId]?.folderIds ?? [],
+              updatedAt: Number.isFinite(updatedMs) ? updatedMs : Date.now(),
+            };
+          }
+        }
+
+        const nextLikedIds: string[] = [];
+        if (likesRes.status === 'fulfilled' && Array.isArray(likesRes.value)) {
+          const seenLiked = new Set<string>();
+          for (const animeId of likesRes.value) {
+            const matched = findAnimeByParam(String(animeId));
+            const routeId = matched?.routeId ?? String(animeId);
+            if (!seenLiked.has(routeId)) {
+              seenLiked.add(routeId);
+              nextLikedIds.push(routeId);
+            }
+          }
+        }
+
+        const historyByAnime = new Map<string, WatchHistoryEntry>();
+        if (historyRes.status === 'fulfilled' && Array.isArray(historyRes.value)) {
+          for (const item of historyRes.value) {
+            const matched = findAnimeByParam(String(item.animeId));
+            const routeId = matched?.routeId ?? String(item.animeId);
+            const updatedMs = item.updatedAt ? Date.parse(item.updatedAt) : Date.now();
+            const existing = historyByAnime.get(routeId);
+            if (!existing || updatedMs > existing.updatedAt) {
+              historyByAnime.set(routeId, {
+                routeId,
+                episode: item.episodeNumber,
+                positionSec: item.progressSeconds,
+                durationSec: item.durationSeconds,
+                audioMode: 'sub',
+                updatedAt: Number.isFinite(updatedMs) ? updatedMs : Date.now(),
+              });
+            }
+            if (nextEntries[routeId]) {
+              nextEntries[routeId] = {
+                ...nextEntries[routeId],
+                progress: Math.max(nextEntries[routeId].progress, item.episodeNumber),
+              };
+            }
+          }
+        }
+
+        const defaultFavFolder = INITIAL_LIBRARY_STATE.folders[0];
+        let nextFolders: CustomFolder[] = [defaultFavFolder];
+        if (foldersRes.status === 'fulfilled') {
+          if (foldersRes.value.tableMissing) {
+            nextFolders = readCachedUserFolders(userId) ?? [defaultFavFolder];
+          } else if (foldersRes.value.folders.length > 0) {
+            nextFolders = foldersRes.value.folders.map((f) => ({
+              id: f.folderId,
+              name: f.name,
+              itemIds: f.itemIds,
+              createdAt: f.createdAt ? Date.parse(f.createdAt) || Date.now() : Date.now(),
+            }));
+          }
+        } else {
+          nextFolders = readCachedUserFolders(userId) ?? [defaultFavFolder];
+        }
+
+        if (!nextFolders.some((f) => f.id === defaultFavFolder.id)) {
+          nextFolders = [defaultFavFolder, ...nextFolders];
+        }
+
+        updateLibraryState({
+          ...INITIAL_LIBRARY_STATE,
+          entries: nextEntries,
+          folders: nextFolders,
+          history: Array.from(historyByAnime.values()).sort((a, b) => b.updatedAt - a.updatedAt),
+          likedIds: nextLikedIds,
+        });
+      } finally {
+        if (currentUserIdRef.current === userId) {
+          setLibraryLoading(false);
+          const pending = consumePendingAuthAction();
+          if (pending && executePendingActionRef.current) {
+            void executePendingActionRef.current(pending);
+          }
+        }
+      }
+    },
+    [updateLibraryState]
+  );
 
   const clearPasswordRecovery = useCallback(() => {
     setPasswordRecoveryActive(false);
@@ -697,17 +912,26 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       options: { toastMessage?: string; closeAuthModal?: boolean } = {}
     ) => {
       const profile = buildUserProfileFromMeData(meData, fallbackProvider);
+      const changedUser = currentUserIdRef.current !== profile.id;
       currentUserIdRef.current = profile.id;
       void pushNotifications.syncAuthTransition(profile.id);
       setUser(profile);
       if (options.closeAuthModal !== false) {
-        setAuthOpen(false);
+        setAuthOpenRaw(false);
       }
       if (options.toastMessage) {
         showToast(options.toastMessage);
       }
+      if (changedUser) {
+        void hydrateUserLibrary(profile.id);
+      } else {
+        const pending = consumePendingAuthAction();
+        if (pending && executePendingActionRef.current) {
+          void executePendingActionRef.current(pending);
+        }
+      }
     },
-    [showToast]
+    [hydrateUserLibrary, showToast]
   );
 
   // Secure OAuth redirect callback handler and session restoration
@@ -791,8 +1015,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         } else if (event === 'SIGNED_OUT') {
           const tokenBeforeClear = apiClient.getAuthToken();
           apiClient.clearSession();
+          clearPendingAuthAction();
           currentUserIdRef.current = null;
           setPasswordRecoveryActive(false);
+          updateLibraryState(INITIAL_LIBRARY_STATE);
           void pushNotifications.syncAuthTransition(null, tokenBeforeClear);
           setUser(null);
         }
@@ -853,6 +1079,18 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           if (!exchangeResult.success || !exchangeResult.session) {
             showToast(exchangeResult.error || 'Authentication failed. Please try signing in again.', 'error');
             return;
+          }
+          try {
+            const sb = await getSupabaseClient();
+            attachSupabaseAuthListener(sb);
+            if (exchangeResult.session.access_token && exchangeResult.session.refresh_token) {
+              await sb.auth.setSession({
+                access_token: exchangeResult.session.access_token,
+                refresh_token: exchangeResult.session.refresh_token,
+              });
+            }
+          } catch {
+            // Non-blocking fallback
           }
           await syncUserProfile(exchangeResult.session, 'google');
           return;
@@ -957,8 +1195,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const signOut = useCallback(() => {
     const outgoingToken = apiClient.getAuthToken();
     apiClient.clearSession();
+    clearPendingAuthAction();
     currentUserIdRef.current = null;
     setPasswordRecoveryActive(false);
+    setLibraryLoading(false);
+    updateLibraryState(INITIAL_LIBRARY_STATE);
     setUser(null);
     showToast('Signed out');
     void pushNotifications
@@ -968,7 +1209,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         signOutSupabase().catch(() => {});
         apiClient.logout(outgoingToken).catch(() => {});
       });
-  }, [showToast]);
+  }, [showToast, updateLibraryState]);
 
   const updateUserProfile = useCallback((patch: Partial<UserProfile>) => {
     setUser((prev) => {
@@ -1023,92 +1264,446 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   }, []);
 
+  const executeSetAnimeStatus = useCallback(
+    async (rawRouteId: string, status: WatchStatus) => {
+      const resolved = resolveCatalogIdentity(rawRouteId);
+      const prevEntry = libraryRef.current.entries[resolved.routeId];
+      updateLibraryState((prev) => setWatchStatus(prev, resolved.routeId, status));
+      showToast(`Saved to ${STATUS_LABELS[status] ?? status}`);
+
+      if (resolved.animeId <= 0) {
+        return;
+      }
+
+      try {
+        await apiClient.updateWatchlist({
+          animeId: resolved.animeId,
+          animeTitle: resolved.animeTitle,
+          posterUrl: resolved.posterUrl,
+          format: resolved.format,
+          status: watchStatusToDbStatus(status),
+        });
+      } catch (err) {
+        updateLibraryState((prev) => {
+          const nextEntries = { ...prev.entries };
+          if (prevEntry) {
+            nextEntries[resolved.routeId] = prevEntry;
+          } else {
+            delete nextEntries[resolved.routeId];
+          }
+          return { ...prev, entries: nextEntries };
+        });
+        if (err instanceof ApiRequestError && err.status === 401) {
+          setAuthOpenRaw(true);
+        }
+        showToast(err instanceof Error ? err.message : 'Unable to save list status right now.', 'error');
+      }
+    },
+    [showToast, updateLibraryState]
+  );
+
   const setAnimeStatus = useCallback(
     (routeId: string, status: WatchStatus) => {
-      setLibrary((prev) => setWatchStatus(prev, routeId, status));
-      showToast(`Saved to ${status.replace('_', ' ')}`);
+      if (!currentUserIdRef.current || !apiClient.isAuthenticated()) {
+        queueAuthAction(
+          { type: 'set_status', routeId, status },
+          'Please sign in to save anime to your list.'
+        );
+        return;
+      }
+      void executeSetAnimeStatus(routeId, status);
     },
-    [showToast]
+    [executeSetAnimeStatus, queueAuthAction]
+  );
+
+  const executeRemoveFromLibrary = useCallback(
+    async (rawRouteId: string) => {
+      const resolved = resolveCatalogIdentity(rawRouteId);
+      const prevEntry = libraryRef.current.entries[resolved.routeId];
+      const prevFolders = libraryRef.current.folders;
+      updateLibraryState((prev) => removeFromLibrary(prev, resolved.routeId));
+      showToast('Removed from library');
+
+      if (resolved.animeId <= 0) return;
+
+      try {
+        await apiClient.removeFromWatchlist(resolved.animeId);
+        const uid = currentUserIdRef.current;
+        if (uid) {
+          const affected = prevFolders.filter((f) => f.itemIds.includes(resolved.routeId));
+          for (const folder of affected) {
+            const updatedIds = folder.itemIds.filter((id) => id !== resolved.routeId);
+            void apiClient.upsertLibraryFolder({ folderId: folder.id, name: folder.name, itemIds: updatedIds }).catch(() => {});
+          }
+        }
+      } catch (err) {
+        updateLibraryState((prev) => ({
+          ...prev,
+          entries: prevEntry ? { ...prev.entries, [resolved.routeId]: prevEntry } : prev.entries,
+          folders: prevFolders,
+        }));
+        if (err instanceof ApiRequestError && err.status === 401) {
+          setAuthOpenRaw(true);
+        }
+        showToast(err instanceof Error ? err.message : 'Unable to remove anime from your list.', 'error');
+      }
+    },
+    [showToast, updateLibraryState]
   );
 
   const removeAnimeFromLibrary = useCallback(
     (routeId: string) => {
-      setLibrary((prev) => removeFromLibrary(prev, routeId));
-      showToast('Removed from library');
+      if (!currentUserIdRef.current || !apiClient.isAuthenticated()) {
+        queueAuthAction(
+          { type: 'remove_library', routeId },
+          'Please sign in to manage your library.'
+        );
+        return;
+      }
+      void executeRemoveFromLibrary(routeId);
     },
-    [showToast]
+    [executeRemoveFromLibrary, queueAuthAction]
   );
 
-  const toggleAnimeInFolder = useCallback((folderId: string, routeId: string) => {
-    setLibrary((prev) => toggleFolderItem(prev, folderId, routeId));
-  }, []);
+  const executeToggleFolder = useCallback(
+    async (folderId: string, rawRouteId: string) => {
+      const resolved = resolveCatalogIdentity(rawRouteId);
+      const prevFolders = libraryRef.current.folders;
+      const nextState = updateLibraryState((prev) => toggleFolderItem(prev, folderId, resolved.routeId));
+      const updatedFolder = nextState.folders.find((f) => f.id === folderId);
+      if (!updatedFolder) return;
+
+      const added = updatedFolder.itemIds.includes(resolved.routeId);
+      showToast(added ? `Added to ${updatedFolder.name}` : `Removed from ${updatedFolder.name}`);
+
+      try {
+        await apiClient.upsertLibraryFolder({
+          folderId: updatedFolder.id,
+          name: updatedFolder.name,
+          itemIds: updatedFolder.itemIds,
+        });
+      } catch (err) {
+        if (err instanceof ApiRequestError && err.errorCode === 'FOLDERS_TABLE_NOT_MIGRATED') {
+          return;
+        }
+        updateLibraryState((prev) => ({ ...prev, folders: prevFolders }));
+        if (err instanceof ApiRequestError && err.status === 401) {
+          setAuthOpenRaw(true);
+        }
+        showToast(err instanceof Error ? err.message : 'Unable to update folder right now.', 'error');
+      }
+    },
+    [showToast, updateLibraryState]
+  );
+
+  const toggleAnimeInFolder = useCallback(
+    (folderId: string, routeId: string) => {
+      if (!currentUserIdRef.current || !apiClient.isAuthenticated()) {
+        queueAuthAction(
+          { type: 'toggle_folder', folderId, routeId },
+          'Please sign in to organize folders and favorites.'
+        );
+        return;
+      }
+      void executeToggleFolder(folderId, routeId);
+    },
+    [executeToggleFolder, queueAuthAction]
+  );
+
+  const executeAddFolder = useCallback(
+    async (name: string, initialRouteId?: string) => {
+      const cleanName = name.trim();
+      if (!cleanName) return;
+      const resolvedRouteId = initialRouteId ? resolveCatalogIdentity(initialRouteId).routeId : undefined;
+      const prevFolders = libraryRef.current.folders;
+      const nextState = updateLibraryState((prev) => createFolder(prev, cleanName, resolvedRouteId));
+      const created = nextState.folders[nextState.folders.length - 1];
+      showToast(`Folder "${cleanName}" created`);
+
+      if (!created) return;
+      try {
+        await apiClient.upsertLibraryFolder({
+          folderId: created.id,
+          name: created.name,
+          itemIds: created.itemIds,
+        });
+      } catch (err) {
+        if (err instanceof ApiRequestError && err.errorCode === 'FOLDERS_TABLE_NOT_MIGRATED') {
+          return;
+        }
+        updateLibraryState((prev) => ({ ...prev, folders: prevFolders }));
+        if (err instanceof ApiRequestError && err.status === 401) {
+          setAuthOpenRaw(true);
+        }
+        showToast(err instanceof Error ? err.message : 'Unable to create folder right now.', 'error');
+      }
+    },
+    [showToast, updateLibraryState]
+  );
 
   const addLibraryFolder = useCallback(
     (name: string, initialRouteId?: string) => {
-      setLibrary((prev) => createFolder(prev, name, initialRouteId));
-      showToast(`Folder "${name}" created`);
+      const cleanName = name.trim();
+      if (!cleanName) return;
+      if (!currentUserIdRef.current || !apiClient.isAuthenticated()) {
+        queueAuthAction(
+          { type: 'create_folder', name: cleanName, initialRouteId },
+          'Please sign in to create folders.'
+        );
+        return;
+      }
+      void executeAddFolder(cleanName, initialRouteId);
     },
-    [showToast]
+    [executeAddFolder, queueAuthAction]
+  );
+
+  const executeDeleteFolder = useCallback(
+    async (folderId: string) => {
+      if (folderId === 'favorites') {
+        showToast('Default Favorites folder cannot be deleted.', 'error');
+        return;
+      }
+      const prevFolders = libraryRef.current.folders;
+      updateLibraryState((prev) => ({
+        ...prev,
+        folders: prev.folders.filter((f) => f.id !== folderId),
+      }));
+      showToast('Folder removed');
+
+      try {
+        await apiClient.deleteLibraryFolder(folderId);
+      } catch (err) {
+        if (err instanceof ApiRequestError && err.errorCode === 'FOLDERS_TABLE_NOT_MIGRATED') {
+          return;
+        }
+        updateLibraryState((prev) => ({ ...prev, folders: prevFolders }));
+        showToast(err instanceof Error ? err.message : 'Unable to delete folder right now.', 'error');
+      }
+    },
+    [showToast, updateLibraryState]
+  );
+
+  const deleteLibraryFolder = useCallback(
+    (folderId: string) => {
+      if (!currentUserIdRef.current || !apiClient.isAuthenticated()) {
+        queueAuthAction({ type: 'delete_folder', folderId }, 'Please sign in to manage folders.');
+        return;
+      }
+      void executeDeleteFolder(folderId);
+    },
+    [executeDeleteFolder, queueAuthAction]
   );
 
   const logWatchProgress = useCallback(
     (
-      routeId: string,
+      rawRouteId: string,
       episode: number,
       positionSec: number,
       durationSec: number,
       audioMode: 'sub' | 'dub'
     ) => {
-      setLibrary((prev) =>
-        recordWatchProgress(prev, { routeId, episode, positionSec, durationSec, audioMode })
+      // Anonymous playback does not write personal watch history; signed-in users persist to watch_history.
+      if (!currentUserIdRef.current || !apiClient.isAuthenticated()) {
+        return;
+      }
+      const resolved = resolveCatalogIdentity(rawRouteId);
+      updateLibraryState((prev) =>
+        recordWatchProgress(prev, { routeId: resolved.routeId, episode, positionSec, durationSec, audioMode })
       );
+
+      if (resolved.animeId > 0) {
+        void apiClient
+          .recordWatchHistory({
+            animeId: resolved.animeId,
+            animeTitle: resolved.animeTitle,
+            episodeNumber: episode,
+            progressSeconds: positionSec,
+            durationSeconds: durationSec,
+          })
+          .catch(() => {});
+      }
     },
-    []
+    [updateLibraryState]
   );
 
-  const toggleLikeAnime = useCallback((routeId: string) => {
-    setLibrary((prev) => toggleTitleLike(prev, routeId));
-  }, []);
+  const syncLikedState = useCallback(
+    (routeIdOrId: string, liked: boolean) => {
+      const resolved = resolveCatalogIdentity(routeIdOrId);
+      updateLibraryState((prev) => {
+        const exists = prev.likedIds.includes(resolved.routeId);
+        if (liked && exists) return prev;
+        if (!liked && !exists) return prev;
+        return {
+          ...prev,
+          likedIds: liked
+            ? [resolved.routeId, ...prev.likedIds]
+            : prev.likedIds.filter((id) => id !== resolved.routeId),
+        };
+      });
+    },
+    [updateLibraryState]
+  );
+
+  const toggleLikeAnime = useCallback(
+    (rawRouteId: string) => {
+      const resolved = resolveCatalogIdentity(rawRouteId);
+      if (!currentUserIdRef.current || !apiClient.isAuthenticated()) {
+        queueAuthAction(
+          { type: 'toggle_like', animeId: resolved.animeId, routeId: resolved.routeId },
+          'Please sign in to like anime.'
+        );
+        return;
+      }
+      updateLibraryState((prev) => toggleTitleLike(prev, resolved.routeId));
+    },
+    [queueAuthAction, updateLibraryState]
+  );
 
   const clearHistory = useCallback(() => {
-    setLibrary((prev) => ({ ...prev, history: [] }));
+    if (!currentUserIdRef.current || !apiClient.isAuthenticated()) {
+      setAuthOpenRaw(true);
+      showToast('Please sign in to manage your watch history.');
+      return;
+    }
+    const prevHistory = libraryRef.current.history;
+    updateLibraryState((prev) => ({ ...prev, history: [] }));
     showToast('Watch history cleared');
-  }, [showToast]);
+
+    void apiClient.clearWatchHistory().catch((err) => {
+      updateLibraryState((prev) => ({ ...prev, history: prevHistory }));
+      showToast(err instanceof Error ? err.message : 'Unable to clear watch history right now.', 'error');
+    });
+  }, [showToast, updateLibraryState]);
 
   const exportStorageJson = useCallback(() => {
     return JSON.stringify(
       {
         version: 1,
         exportedAt: new Date().toISOString(),
-        ...library,
+        ...libraryRef.current,
       },
       null,
       2
     );
-  }, [library]);
+  }, []);
 
   const importBackupJson = useCallback(
     (raw: string) => {
+      if (!currentUserIdRef.current || !apiClient.isAuthenticated()) {
+        setAuthOpenRaw(true);
+        showToast('Please sign in to import a library backup.');
+        return false;
+      }
       const parsed = parseImportedLibraryBackup(raw);
       if (!parsed) {
         showToast('Invalid backup file', 'error');
         return false;
       }
-      setLibrary((prev) => ({
+
+      const prevState = libraryRef.current;
+      const mergedEntries: Record<string, LibraryEntry> = { ...prevState.entries };
+      const dbItems: Array<{
+        animeId: number;
+        animeTitle: string;
+        posterUrl?: string;
+        format?: string;
+        status: string;
+      }> = [];
+
+      for (const [key, item] of Object.entries(parsed.entries ?? {})) {
+        const resolved = resolveCatalogIdentity(item.routeId || key);
+        const normStatus = dbStatusToWatchStatus(item.status);
+        mergedEntries[resolved.routeId] = {
+          ...item,
+          routeId: resolved.routeId,
+          status: normStatus,
+        };
+        if (resolved.animeId > 0) {
+          dbItems.push({
+            animeId: resolved.animeId,
+            animeTitle: resolved.animeTitle,
+            posterUrl: resolved.posterUrl,
+            format: resolved.format,
+            status: watchStatusToDbStatus(normStatus),
+          });
+        }
+      }
+
+      updateLibraryState((prev) => ({
         ...prev,
-        entries: { ...prev.entries, ...(parsed.entries ?? {}) },
+        entries: mergedEntries,
         folders: parsed.folders ?? prev.folders,
         history: parsed.history ?? prev.history,
         likedIds: parsed.likedIds ?? prev.likedIds,
       }));
       showToast('Library imported');
+
+      if (dbItems.length > 0) {
+        void apiClient.importWatchlist(dbItems).catch((err) => {
+          updateLibraryState(prevState);
+          showToast(err instanceof Error ? err.message : 'Failed to sync imported backup to server.', 'error');
+        });
+      }
       return true;
     },
-    [showToast]
+    [showToast, updateLibraryState]
   );
 
+  // Wire single-shot pending action execution right after verified sign-in / OAuth callback hydration
+  executePendingActionRef.current = async (action: PendingAuthAction) => {
+    if (!currentUserIdRef.current || !apiClient.isAuthenticated()) return;
+    switch (action.type) {
+      case 'set_status':
+        await executeSetAnimeStatus(action.routeId, action.status);
+        break;
+      case 'remove_library':
+        await executeRemoveFromLibrary(action.routeId);
+        break;
+      case 'toggle_folder':
+        await executeToggleFolder(action.folderId, action.routeId);
+        break;
+      case 'create_folder':
+        await executeAddFolder(action.name, action.initialRouteId);
+        break;
+      case 'delete_folder':
+        await executeDeleteFolder(action.folderId);
+        break;
+      case 'toggle_like':
+        if (action.animeId > 0) {
+          try {
+            const serverLikes = await apiClient.likeAnime(action.animeId);
+            syncLikedState(action.routeId || String(action.animeId), serverLikes.userLiked);
+            if (typeof window !== 'undefined') {
+              window.dispatchEvent(new CustomEvent('7anime:like-synced', { detail: serverLikes }));
+            }
+            showToast('Added to Liked anime');
+          } catch (err) {
+            showToast(err instanceof Error ? err.message : 'Unable to save like right now.', 'error');
+          }
+        }
+        break;
+      case 'toggle_alert':
+        await apiClient.setAnimeAlertSubscribed({
+          anilistId: action.anilistId,
+          animeTitle: action.animeTitle,
+          routeId: action.routeId,
+          posterUrl: action.posterUrl,
+          enabled: action.enabled,
+        });
+        if (typeof window !== 'undefined') {
+          window.dispatchEvent(
+            new CustomEvent('7anime:alert-synced', {
+              detail: { anilistId: action.anilistId, enabled: action.enabled },
+            })
+          );
+        }
+        showToast(action.enabled ? 'Episode alerts enabled' : 'Episode alerts turned off');
+        break;
+    }
+  };
+
   const resetDeviceData = useCallback(() => {
-    setLibrary(INITIAL_LIBRARY_STATE);
+    updateLibraryState(INITIAL_LIBRARY_STATE);
     setThemePrefs(DEFAULT_THEME_PREFS);
     setContentPrefs(DEFAULT_CONTENT_PREFS);
     setPlayerPrefs(DEFAULT_PLAYER_PREFS);
@@ -1255,6 +1850,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       user,
       authInitializing,
       applyVerifiedAuthSession,
+      queueAuthAction,
       passwordRecoveryActive,
       recoveryError,
       clearPasswordRecovery,
@@ -1262,12 +1858,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       signOut,
       updateUserProfile,
       library,
+      libraryLoading,
       setAnimeStatus,
       removeAnimeFromLibrary,
       toggleAnimeInFolder,
       addLibraryFolder,
+      deleteLibraryFolder,
       logWatchProgress,
       toggleLikeAnime,
+      syncLikedState,
       clearHistory,
       exportStorageJson,
       importBackupJson,
@@ -1318,6 +1917,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       user,
       authInitializing,
       applyVerifiedAuthSession,
+      queueAuthAction,
       passwordRecoveryActive,
       recoveryError,
       clearPasswordRecovery,
@@ -1325,12 +1925,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       signOut,
       updateUserProfile,
       library,
+      libraryLoading,
       setAnimeStatus,
       removeAnimeFromLibrary,
       toggleAnimeInFolder,
       addLibraryFolder,
+      deleteLibraryFolder,
       logWatchProgress,
       toggleLikeAnime,
+      syncLikedState,
       clearHistory,
       exportStorageJson,
       importBackupJson,
