@@ -174,7 +174,7 @@ test('Rate limit middleware enforces window caps and returns HTTP 429', () => {
   assert.equal(lastStatus, 429);
 });
 
-test('Anime community & likes HTTP routes enforce auth, validate IDs, prevent duplicate likes, and persist across requests', async () => {
+test('Anime community & likes HTTP routes work without clearance cookie, enforce auth, validate IDs, prevent duplicate likes, and persist across requests', async () => {
   const likesDb = new Set<string>();
   const origVerify = supabaseService.verifyUserToken.bind(supabaseService);
   const origGetLikes = supabaseService.getAnimeLikesState.bind(supabaseService);
@@ -224,7 +224,7 @@ test('Anime community & likes HTTP routes enforce auth, validate IDs, prevent du
   const baseUrl = `http://127.0.0.1:${port}/api/anime`;
 
   try {
-    // 1. Invalid ID -> 400
+    // 1. Public likes count lookup works without any clearance cookie; invalid ID -> 400
     const badRes = await fetch(`${baseUrl}/abc/likes`);
     assert.equal(badRes.status, 400);
 

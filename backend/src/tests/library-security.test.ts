@@ -8,7 +8,6 @@ import type { AddressInfo } from 'node:net';
 import { fileURLToPath } from 'node:url';
 import type { User } from '@supabase/supabase-js';
 import { authRouter } from '../routes/auth.route.js';
-import { clearanceService } from '../services/security/clearance.service.js';
 import {
   supabaseService,
   type LibraryFolderRecord,
@@ -21,7 +20,6 @@ test('Library & watchlist HTTP APIs reject unauthenticated callers, enforce JWT 
   const historyDb = new Map<string, WatchHistoryItem>(); // key = `${userId}:${animeId}:${ep}`
   const folderDb = new Map<string, LibraryFolderRecord>(); // key = `${userId}:${folderId}`
 
-  const origValidateClearance = clearanceService.validateRequestClearance.bind(clearanceService);
   const origVerify = supabaseService.verifyUserToken.bind(supabaseService);
   const origGetWl = supabaseService.getWatchlist.bind(supabaseService);
   const origUpsertWl = supabaseService.upsertWatchlistItem.bind(supabaseService);
@@ -34,12 +32,6 @@ test('Library & watchlist HTTP APIs reject unauthenticated callers, enforce JWT 
   const origGetFolders = supabaseService.getLibraryFolders.bind(supabaseService);
   const origUpsertFolder = supabaseService.upsertLibraryFolder.bind(supabaseService);
   const origDelFolder = supabaseService.deleteLibraryFolder.bind(supabaseService);
-
-  clearanceService.validateRequestClearance = async () => ({
-    valid: true,
-    clearanceId: 'c'.repeat(64),
-    expiresAt: Date.now() + 60_000,
-  });
 
   supabaseService.verifyUserToken = async (token: string) => {
     if (token === 'valid-alice-jwt') {
@@ -199,7 +191,6 @@ test('Library & watchlist HTTP APIs reject unauthenticated callers, enforce JWT 
     });
     assert.equal(folderRes.status, 200);
   } finally {
-    clearanceService.validateRequestClearance = origValidateClearance;
     supabaseService.verifyUserToken = origVerify;
     supabaseService.getWatchlist = origGetWl;
     supabaseService.upsertWatchlistItem = origUpsertWl;

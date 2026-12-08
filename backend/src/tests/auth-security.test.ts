@@ -740,12 +740,12 @@ test('getSessionState returns HTTP 200 authenticated=false for guests with no-st
 
   const authRouteSrc = await fs.readFile(path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../routes/auth.route.ts'), 'utf8');
   assert.match(authRouteSrc, /authRouter\.get\('\/session',\s*optionalAuth,\s*getSessionState\)/);
-  assert.match(authRouteSrc, /authRouter\.get\('\/me',\s*requireClearance,\s*requireAuth,\s*getMe\)/);
-  assert.match(authRouteSrc, /authRouter\.post\('\/profile',\s*requireClearance,\s*requireAuth,\s*updateProfile\)/);
-  assert.match(authRouteSrc, /authRouter\.get\('\/watchlist',\s*requireClearance,\s*requireAuth,\s*getWatchlist\)/);
-  assert.match(authRouteSrc, /authRouter\.post\('\/watchlist',\s*requireClearance,\s*requireAuth,\s*updateWatchlist\)/);
-  assert.match(authRouteSrc, /authRouter\.get\('\/alerts',\s*requireClearance,\s*requireAuth,\s*getUserAlerts\)/);
-  assert.match(authRouteSrc, /authRouter\.post\('\/alerts',\s*requireClearance,\s*requireAuth,\s*setUserAlert\)/);
+  assert.match(authRouteSrc, /authRouter\.get\('\/me',\s*requireAuth,\s*getMe\)/);
+  assert.match(authRouteSrc, /authRouter\.post\('\/profile',\s*requireAuth,\s*updateProfile\)/);
+  assert.match(authRouteSrc, /authRouter\.get\('\/watchlist',\s*requireAuth,\s*getWatchlist\)/);
+  assert.match(authRouteSrc, /authRouter\.post\('\/watchlist',\s*requireAuth,\s*updateWatchlist\)/);
+  assert.match(authRouteSrc, /authRouter\.get\('\/alerts',\s*requireAuth,\s*getUserAlerts\)/);
+  assert.match(authRouteSrc, /authRouter\.post\('\/alerts',\s*requireAuth,\s*setUserAlert\)/);
 
   const origVerify = supabaseService.verifyUserToken.bind(supabaseService);
   const origProfile = supabaseService.getUserProfile;
@@ -913,18 +913,19 @@ test('DistributedAuthRateLimiter enforces atomic Redis limits, failed-login cool
   assert.ok(outageResult.retryAfterSec >= 1);
 });
 
-test('Server-enforced email auth gateway requires website clearance, observes GoTrue outcomes, enforces 429 + Retry-After, and removes client outcome tampering', async () => {
+test('Server-enforced email auth gateway observes GoTrue outcomes, enforces 429 + Retry-After, and removes client outcome tampering', async () => {
   const authRouteSrc = await fs.readFile(
     path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../routes/auth.route.ts'),
     'utf8'
   );
   assert.equal(authRouteSrc.includes('/rate-limit/outcome'), false, 'Client-spoofable outcome route must stay removed');
   assert.equal(authRouteSrc.includes('/rate-limit/check'), false, 'Voluntary check route must stay removed');
-  assert.match(authRouteSrc, /authRouter\.post\('\/email\/login',\s*requireClearance,\s*emailPasswordLogin\)/);
-  assert.match(authRouteSrc, /authRouter\.post\('\/email\/signup',\s*requireClearance,\s*emailSignup\)/);
-  assert.match(authRouteSrc, /authRouter\.post\('\/email\/verify-otp',\s*requireClearance,\s*emailVerifyOtp\)/);
-  assert.match(authRouteSrc, /authRouter\.post\('\/email\/resend',\s*requireClearance,\s*emailResendOtp\)/);
-  assert.match(authRouteSrc, /authRouter\.post\('\/email\/recovery',\s*requireClearance,\s*sendPasswordReset\)/);
+  assert.equal(authRouteSrc.includes('requireClearance'), false, 'Turnstile clearance middleware must stay removed');
+  assert.match(authRouteSrc, /authRouter\.post\('\/email\/login',\s*emailPasswordLogin\)/);
+  assert.match(authRouteSrc, /authRouter\.post\('\/email\/signup',\s*emailSignup\)/);
+  assert.match(authRouteSrc, /authRouter\.post\('\/email\/verify-otp',\s*emailVerifyOtp\)/);
+  assert.match(authRouteSrc, /authRouter\.post\('\/email\/resend',\s*emailResendOtp\)/);
+  assert.match(authRouteSrc, /authRouter\.post\('\/email\/recovery',\s*sendPasswordReset\)/);
 
   const origCreateEphemeral = supabaseService.createEphemeralAuthClient.bind(supabaseService);
   const origEnsure = supabaseService.ensureProfileForVerifiedUser;
@@ -970,15 +971,13 @@ test('Server-enforced email auth gateway requires website clearance, observes Go
   try {
     const email = `gw-brute-${Date.now()}@7anime.example`;
     const attackerIp = `198.51.100.${(Date.now() % 180) + 10}`;
-    const runHex = `${Date.now().toString(16)}${Math.floor(Math.random() * 0xffffffff).toString(16)}`.padStart(24, '0').slice(0, 24);
-    const attackerClr = `${'a'.repeat(40)}${runHex}`;
-    const victimClr = `${'b'.repeat(40)}${runHex}`;
+    const otherIp = `203.0.113.${(Date.now() % 180) + 10}`;
 
     // If Supabase Dashboard CAPTCHA is mistakenly left enabled, backend surfaces explicit 503 configuration error without burning credential attempts
     forceSupabaseCaptchaMisconfig = true;
     const misconfigRes = createMockRes();
     await emailPasswordLogin(
-      { ip: attackerIp, clearanceId: attackerClr, body: { email, password: 'Wrong!' } } as unknown as Request,
+      { ip: attackerIp, body: { email, password: 'Wrong!' } } as unknown as Request,
       misconfigRes.res
     );
     assert.equal(misconfigRes.getStatus(), 503);
@@ -991,7 +990,7 @@ test('Server-enforced email auth gateway requires website clearance, observes Go
     for (let i = 0; i < 6; i++) {
       const m = createMockRes();
       await emailPasswordLogin(
-        { ip: attackerIp, clearanceId: attackerClr, body: { email, password: 'WrongPassword!' } } as unknown as Request,
+        { ip: attackerIp, body: { email, password: 'WrongPassword!' } } as unknown as Request,
         m.res
       );
       attemptStatuses.push(m.getStatus());
@@ -1001,10 +1000,10 @@ test('Server-enforced email auth gateway requires website clearance, observes Go
     assert.deepEqual(attemptStatuses, [401, 401, 401, 401, 401, 429]);
     assert.ok(Number(finalHeaders['retry-after']) >= 1);
 
-    // Legitimate user with another clearanceId (even from another IP or shared IP) is NOT locked out and receives HttpOnly SameSite=Lax cookie + session
+    // Legitimate user from another IP is NOT locked out and receives HttpOnly SameSite=Lax cookie + session
     const validRes = createMockRes();
     await emailPasswordLogin(
-      { ip: '203.0.113.77', clearanceId: victimClr, body: { email, password: 'CorrectPass!123' } } as unknown as Request,
+      { ip: otherIp, body: { email, password: 'CorrectPass!123' } } as unknown as Request,
       validRes.res
     );
     assert.equal(validRes.getStatus(), 200);
@@ -1013,15 +1012,15 @@ test('Server-enforced email auth gateway requires website clearance, observes Go
 
     // Gateway signup/otp/resend reject malformed input cleanly without needing form CAPTCHA tokens
     const badSignup = createMockRes();
-    await emailSignup({ ip: attackerIp, clearanceId: attackerClr, body: { email: 'bad', username: 'a', password: '123' } } as unknown as Request, badSignup.res);
+    await emailSignup({ ip: attackerIp, body: { email: 'bad', username: 'a', password: '123' } } as unknown as Request, badSignup.res);
     assert.equal(badSignup.getStatus(), 400);
 
     const badOtp = createMockRes();
-    await emailVerifyOtp({ ip: attackerIp, clearanceId: attackerClr, body: { email, token: 'abc' } } as unknown as Request, badOtp.res);
+    await emailVerifyOtp({ ip: attackerIp, body: { email, token: 'abc' } } as unknown as Request, badOtp.res);
     assert.equal(badOtp.getStatus(), 400);
 
     const okResend = createMockRes();
-    await emailResendOtp({ ip: attackerIp, clearanceId: attackerClr, body: { email }, headers: {} } as unknown as Request, okResend.res);
+    await emailResendOtp({ ip: attackerIp, body: { email }, headers: {} } as unknown as Request, okResend.res);
     assert.equal(okResend.getStatus(), 200);
   } finally {
     supabaseService.createEphemeralAuthClient = origCreateEphemeral;
