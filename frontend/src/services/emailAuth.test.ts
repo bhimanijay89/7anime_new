@@ -821,7 +821,7 @@ test('13. Form-CAPTCHA-free email login, signup, password recovery & updatePassw
     refresh_token: `rt_${email}`,
     expires_at: Math.floor(Date.now() / 1000) + 3600,
     user: {
-      id: 'u-turnstile-1',
+      id: 'u-recovery-1',
       email,
       email_confirmed_at: '2026-01-01T00:00:00Z',
       app_metadata: { provider: 'email' },
@@ -854,7 +854,7 @@ test('13. Form-CAPTCHA-free email login, signup, password recovery & updatePassw
     },
     async signUp({ email }) {
       return {
-        data: { session: null, user: { id: 'u-turnstile-new', email, email_confirmed_at: null } },
+        data: { session: null, user: { id: 'u-signup-new', email, email_confirmed_at: null } },
         error: null,
       };
     },
@@ -888,7 +888,7 @@ test('13. Form-CAPTCHA-free email login, signup, password recovery & updatePassw
     async verifyBackendSession() {
       return {
         user: mockSession('hero@7anime.example').user,
-        profile: { id: 'u-turnstile-1', email: 'hero@7anime.example', username: 'RecoveryHero' },
+        profile: { id: 'u-recovery-1', email: 'hero@7anime.example', username: 'RecoveryHero' },
       };
     },
     async restoreBackendSession() {
@@ -896,7 +896,7 @@ test('13. Form-CAPTCHA-free email login, signup, password recovery & updatePassw
     },
   });
 
-  // Login succeeds without per-form captchaToken once website entry clearance is satisfied
+  // Login succeeds without per-form captchaToken
   const validLogin = await mgr.loginWithEmailPassword('hero@7anime.example', activePassword);
   assert.equal(validLogin.ok, true);
 

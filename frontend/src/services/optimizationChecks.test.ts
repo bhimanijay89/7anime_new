@@ -129,45 +129,24 @@ test('HomePage, MediaCarousel, AnimeCard, and Supabase enforce LCP, ARIA, wsrv.n
   assert.match(optimizeTs, /img\.src = rawOriginalUrl/);
 });
 
-test('Website entry Cloudflare Turnstile gate, Vercel API proxy, ResetPasswordPage route, and recovery handling are wired cleanly', async () => {
+test('Direct entry without Cloudflare Turnstile, Vercel API proxy, ResetPasswordPage route, and recovery handling are wired cleanly', async () => {
   const vercelRaw = await fs.readFile(path.join(REPO_ROOT, 'vercel.json'), 'utf8');
   const vercelCfg = JSON.parse(vercelRaw);
   const globalHeaders = vercelCfg.headers.find((h: any) => h.source === '/(.*)')?.headers ?? [];
   const csp = String(
     globalHeaders.find((h: any) => h.key === 'Content-Security-Policy-Report-Only')?.value ?? ''
   );
-  assert.match(csp, /https:\/\/challenges\.cloudflare\.com/);
+  assert.doesNotMatch(csp, /challenges\.cloudflare\.com/);
   const apiRewrite = vercelCfg.rewrites.find((r: any) => r.source === '/api/:path*');
   assert.equal(apiRewrite?.destination, 'https://sevenanime-new.onrender.com/api/:path*');
 
   const appTsx = await fs.readFile(path.join(FRONTEND_DIR, 'src/App.tsx'), 'utf8');
-  assert.match(appTsx, /<EntryVerificationGate>/);
+  assert.doesNotMatch(appTsx, /EntryVerificationGate/);
   assert.match(appTsx, /path="\/reset-password"/);
   assert.match(appTsx, /path="\/update-password"/);
 
-  const turnstileSvc = await fs.readFile(
-    path.join(FRONTEND_DIR, 'src/services/turnstile.ts'),
-    'utf8'
-  );
-  assert.match(turnstileSvc, /https:\/\/challenges\.cloudflare\.com\/turnstile\/v0\/api\.js/);
-
-  const turnstileTsx = await fs.readFile(
-    path.join(FRONTEND_DIR, 'src/components/auth/TurnstileWidget.tsx'),
-    'utf8'
-  );
-  assert.match(turnstileTsx, /TURNSTILE_SCRIPT_SRC/);
-  assert.match(turnstileTsx, /expired-callback/);
-  assert.match(turnstileTsx, /error-callback/);
-
-  const gateTsx = await fs.readFile(
-    path.join(FRONTEND_DIR, 'src/components/auth/EntryVerificationGate.tsx'),
-    'utf8'
-  );
-  assert.match(gateTsx, /<TurnstileWidget[\s\S]*action="site_entry"/);
-  assert.match(gateTsx, /7anime:clearance-required/);
-
   const dialogsTsx = await fs.readFile(path.join(FRONTEND_DIR, 'src/components/Dialogs.tsx'), 'utf8');
-  assert.doesNotMatch(dialogsTsx, /<TurnstileWidget/);
+  assert.doesNotMatch(dialogsTsx, /Turnstile/);
   assert.match(dialogsTsx, /\/reset-password/);
 
   const resetTsx = await fs.readFile(
@@ -176,7 +155,7 @@ test('Website entry Cloudflare Turnstile gate, Vercel API proxy, ResetPasswordPa
   );
   assert.match(resetTsx, /emailAuth\.updatePassword/);
   assert.match(resetTsx, /emailAuth\.requestPasswordReset/);
-  assert.doesNotMatch(resetTsx, /<TurnstileWidget/);
+  assert.doesNotMatch(resetTsx, /Turnstile/);
 
   const appCtx = await fs.readFile(path.join(FRONTEND_DIR, 'src/context/AppContext.tsx'), 'utf8');
   assert.match(appCtx, /hashParams/);
