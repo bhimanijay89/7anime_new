@@ -372,6 +372,7 @@ export class DistributedAuthRateLimiter {
 
   /**
    * Evaluates pre-request distributed limits for `login`, `signup`, `recovery`, and `otp`.
+   * Combines IP and compound (IP + hashed email) Redis buckets without trusting client-supplied headers.
    */
   public async checkAuthAction(
     action: AuthRateLimitAction,
@@ -386,18 +387,11 @@ export class DistributedAuthRateLimiter {
           `auth:rl:login:fail:ip_acct:${ip}:${emailHash}`,
           this.policy.loginFailAccountMax
         );
-        if (!failPairPeek.allowed) {
-          return failPairPeek;
-        }
+        if (!failPairPeek.allowed) return failPairPeek;
       }
 
-      const failIpPeek = await this.peekLimit(
-        `auth:rl:login:fail:ip:${ip}`,
-        this.policy.loginFailIpMax
-      );
-      if (!failIpPeek.allowed) {
-        return failIpPeek;
-      }
+      const failIpPeek = await this.peekLimit(`auth:rl:login:fail:ip:${ip}`, this.policy.loginFailIpMax);
+      if (!failIpPeek.allowed) return failIpPeek;
 
       return this.consumeLimit(
         `auth:rl:login:ip:${ip}`,
@@ -406,55 +400,33 @@ export class DistributedAuthRateLimiter {
       );
     }
 
-    if (action === 'signup') {
-      const ipRes = await this.consumeLimit(
-        `auth:rl:signup:ip:${ip}`,
-        this.policy.signupIpMax,
-        this.policy.signupWindowMs
-      );
-      if (!ipRes.allowed) return ipRes;
+    const perIpMax =
+      action === 'signup'
+        ? this.policy.signupIpMax
+        : action === 'recovery'
+          ? this.policy.recoveryIpMax
+          : this.policy.otpIpMax;
+    const perAccountMax =
+      action === 'signup'
+        ? this.policy.signupAccountMax
+        : action === 'recovery'
+          ? this.policy.recoveryAccountMax
+          : this.policy.otpAccountMax;
+    const windowMs =
+      action === 'signup'
+        ? this.policy.signupWindowMs
+        : action === 'recovery'
+          ? this.policy.recoveryWindowMs
+          : this.policy.otpWindowMs;
 
-      if (emailHash) {
-        return this.consumeLimit(
-          `auth:rl:signup:ip_acct:${ip}:${emailHash}`,
-          this.policy.signupAccountMax,
-          this.policy.signupWindowMs
-        );
-      }
-      return ipRes;
-    }
-
-    if (action === 'recovery') {
-      const ipRes = await this.consumeLimit(
-        `auth:rl:recovery:ip:${ip}`,
-        this.policy.recoveryIpMax,
-        this.policy.recoveryWindowMs
-      );
-      if (!ipRes.allowed) return ipRes;
-
-      if (emailHash) {
-        return this.consumeLimit(
-          `auth:rl:recovery:ip_acct:${ip}:${emailHash}`,
-          this.policy.recoveryAccountMax,
-          this.policy.recoveryWindowMs
-        );
-      }
-      return ipRes;
-    }
-
-    // otp
-    const ipRes = await this.consumeLimit(
-      `auth:rl:otp:ip:${ip}`,
-      this.policy.otpIpMax,
-      this.policy.otpWindowMs
-    );
+    const ipRes = await this.consumeLimit(`auth:rl:${action}:ip:${ip}`, perIpMax, windowMs);
     if (!ipRes.allowed) return ipRes;
 
     if (emailHash) {
       return this.consumeLimit(
-        `auth:rl:otp:ip_acct:${ip}:${emailHash}`,
-        this.policy.otpAccountMax,
-        this.policy.otpWindowMs
+        `auth:rl:${action}:ip_acct:${ip}:${emailHash}`,
+        perAccountMax,
+        windowMs
       );
     }
     return ipRes;
@@ -490,6 +462,7 @@ export class DistributedAuthRateLimiter {
       this.policy.loginFailIpMax,
       this.policy.loginFailWindowMs
     );
+
     if (emailHash) {
       const pairFail = await this.consumeLimit(
         `auth:rl:login:fail:ip_acct:${ip}:${emailHash}`,
@@ -503,7 +476,8 @@ export class DistributedAuthRateLimiter {
   }
 
   /**
-   * Creates an Express middleware enforcing distributed Redis rate limiting per IP + optional email body field.
+   * Creates an Express middleware enforcing distributed Redis rate limiting per IP
+   * (and optionally compound IP + email hash).
    */
   public createMiddleware(options: {
     keyPrefix: string;
@@ -514,20 +488,21 @@ export class DistributedAuthRateLimiter {
   }): RequestHandler {
     return async (req: Request, res: Response, next: NextFunction) => {
       const ip = getTrustedClientIp(req);
-      const ipResult = await this.consumeLimit(
+
+      let result = await this.consumeLimit(
         `${options.keyPrefix}:ip:${ip}`,
         options.maxRequests,
         options.windowMs
       );
 
-      let result = ipResult;
-      if (ipResult.allowed && options.emailBodyField && req.body && typeof req.body[options.emailBodyField] === 'string') {
+      if (result.allowed && options.emailBodyField && req.body && typeof req.body[options.emailBodyField] === 'string') {
         const cleanEmail = req.body[options.emailBodyField].trim().toLowerCase();
         if (cleanEmail) {
           const emailHash = hashIdentifierForRateLimit(cleanEmail);
+          const cap = Math.max(1, Math.min(options.maxRequests, this.policy.recoveryAccountMax));
           result = await this.consumeLimit(
             `${options.keyPrefix}:ip_acct:${ip}:${emailHash}`,
-            Math.max(1, Math.min(options.maxRequests, this.policy.recoveryAccountMax)),
+            cap,
             options.windowMs
           );
         }

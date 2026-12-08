@@ -10,7 +10,6 @@ import {
   extractCookie,
   isUserEmailVerified,
 } from '../middleware/auth.middleware.js';
-import type { ClearanceRequest } from '../middleware/clearance.middleware.js';
 import {
   authStore,
   type OAuthStateRecord,
@@ -1273,8 +1272,7 @@ async function enforceGatewayRateLimit(
   normalizedEmail?: string
 ): Promise<boolean> {
   const ip = getTrustedClientIp(req);
-  const clearanceId = (req as ClearanceRequest).clearanceId;
-  const result = await authRateLimiter.checkAuthAction(action, ip, normalizedEmail, clearanceId);
+  const result = await authRateLimiter.checkAuthAction(action, ip, normalizedEmail);
   applyRateLimitResponseHeaders(res, result);
 
   if (result.degradedUnavailable) {
@@ -1333,7 +1331,6 @@ export async function emailPasswordLogin(req: Request, res: Response) {
   }
 
   const ip = getTrustedClientIp(req);
-  const clearanceId = (req as ClearanceRequest).clearanceId;
   try {
     const { data, error } = await sb.auth.signInWithPassword({
       email: cleanEmail,
@@ -1366,7 +1363,7 @@ export async function emailPasswordLogin(req: Request, res: Response) {
         });
       }
 
-      const failRes = await authRateLimiter.recordLoginOutcome('failure', ip, cleanEmail, clearanceId);
+      const failRes = await authRateLimiter.recordLoginOutcome('failure', ip, cleanEmail);
       applyRateLimitResponseHeaders(res, failRes);
       if (failRes.degradedUnavailable) {
         res.setHeader('Retry-After', String(failRes.retryAfterSec));
@@ -1403,7 +1400,7 @@ export async function emailPasswordLogin(req: Request, res: Response) {
       });
     }
 
-    await authRateLimiter.recordLoginOutcome('success', ip, cleanEmail, clearanceId).catch(() => {});
+    await authRateLimiter.recordLoginOutcome('success', ip, cleanEmail).catch(() => {});
     await supabaseService.ensureProfileForVerifiedUser(data.user, data.session.access_token).catch((err) => {
       console.warn('[EmailLogin] Non-blocking profile ensure warning:', (err as Error)?.message || err);
     });
@@ -1550,7 +1547,7 @@ export async function emailVerifyOtp(req: Request, res: Response) {
       });
     }
 
-    await authRateLimiter.recordLoginOutcome('success', ip, cleanEmail, (req as ClearanceRequest).clearanceId).catch(() => {});
+    await authRateLimiter.recordLoginOutcome('success', ip, cleanEmail).catch(() => {});
     await supabaseService.ensureProfileForVerifiedUser(data.user, data.session.access_token).catch(() => {});
     setHttpOnlySessionCookie(res, data.session.access_token, data.session.expires_in);
 
@@ -1571,7 +1568,7 @@ export async function emailVerifyOtp(req: Request, res: Response) {
 }
 
 /**
- * Server-enforced OTP resend gateway (protected by website entry clearance + Redis rate limits).
+ * Server-enforced OTP resend gateway (protected by Redis rate limits).
  */
 export async function emailResendOtp(req: Request, res: Response) {
   const cleanEmail = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';

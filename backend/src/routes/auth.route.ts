@@ -32,7 +32,6 @@ import {
   setUserAlert,
 } from '../controllers/auth.controller.js';
 import { optionalAuth, requireAuth } from '../middleware/auth.middleware.js';
-import { requireClearance } from '../middleware/clearance.middleware.js';
 import { authRateLimiter } from '../services/auth/rate-limiter.service.js';
 
 export const authRouter = Router();
@@ -57,7 +56,7 @@ const usernameCheckLimit = authRateLimiter.createMiddleware({
   maxRequests: policy.usernameIpMax,
 });
 
-// Public auth config & OAuth redirect flows (clearance enforced on interactive auth + session exchange)
+// Public auth & OAuth gateway routes
 authRouter.get('/config', getClientAuthConfig);
 authRouter.get('/google', oauthInitLimit, initiateGoogleOAuth);
 authRouter.get('/google/url', oauthInitLimit, getGoogleOAuthUrl);
@@ -65,32 +64,30 @@ authRouter.get('/google/callback', oauthInitLimit, handleGoogleOAuthCallback);
 authRouter.post('/session/exchange', authSensitiveLimit, exchangeAuthTicket);
 authRouter.get('/session', optionalAuth, getSessionState);
 authRouter.post('/logout', logout);
+authRouter.get('/status', getAuthStatus);
+authRouter.get('/username-available', usernameCheckLimit, checkUsernameAvailability);
+authRouter.post('/session/refresh', authSensitiveLimit, refreshSession);
+authRouter.post('/password-reset', sendPasswordReset);
+authRouter.post('/email/login', emailPasswordLogin);
+authRouter.post('/email/signup', emailSignup);
+authRouter.post('/email/verify-otp', emailVerifyOtp);
+authRouter.post('/email/resend', emailResendOtp);
+authRouter.post('/email/recovery', sendPasswordReset);
 
-// Website-entry clearance required for interactive auth gateway
-authRouter.get('/status', requireClearance, getAuthStatus);
-authRouter.get('/username-available', requireClearance, usernameCheckLimit, checkUsernameAvailability);
-authRouter.post('/session/refresh', requireClearance, authSensitiveLimit, refreshSession);
-authRouter.post('/password-reset', requireClearance, sendPasswordReset);
-authRouter.post('/email/login', requireClearance, emailPasswordLogin);
-authRouter.post('/email/signup', requireClearance, emailSignup);
-authRouter.post('/email/verify-otp', requireClearance, emailVerifyOtp);
-authRouter.post('/email/resend', requireClearance, emailResendOtp);
-authRouter.post('/email/recovery', requireClearance, sendPasswordReset);
-
-// Protected routes (requires valid clearance + valid Supabase JWT)
-authRouter.get('/me', requireClearance, requireAuth, getMe);
-authRouter.post('/profile', requireClearance, requireAuth, updateProfile);
-authRouter.get('/watchlist', requireClearance, requireAuth, getWatchlist);
-authRouter.post('/watchlist', requireClearance, requireAuth, updateWatchlist);
-authRouter.post('/watchlist/import', requireClearance, requireAuth, importWatchlist);
-authRouter.delete('/watchlist/:animeId', requireClearance, requireAuth, removeFromWatchlist);
-authRouter.get('/likes', requireClearance, requireAuth, getLikedAnimes);
-authRouter.get('/history', requireClearance, requireAuth, getWatchHistory);
-authRouter.post('/history', requireClearance, requireAuth, recordWatchHistory);
-authRouter.delete('/history', requireClearance, requireAuth, clearWatchHistory);
-authRouter.get('/folders', requireClearance, requireAuth, getLibraryFolders);
-authRouter.post('/folders', requireClearance, requireAuth, upsertLibraryFolder);
-authRouter.put('/folders/:folderId', requireClearance, requireAuth, upsertLibraryFolder);
-authRouter.delete('/folders/:folderId', requireClearance, requireAuth, deleteLibraryFolder);
-authRouter.get('/alerts', requireClearance, requireAuth, getUserAlerts);
-authRouter.post('/alerts', requireClearance, requireAuth, setUserAlert);
+// Protected routes (requires valid Supabase JWT)
+authRouter.get('/me', requireAuth, getMe);
+authRouter.post('/profile', requireAuth, updateProfile);
+authRouter.get('/watchlist', requireAuth, getWatchlist);
+authRouter.post('/watchlist', requireAuth, updateWatchlist);
+authRouter.post('/watchlist/import', requireAuth, importWatchlist);
+authRouter.delete('/watchlist/:animeId', requireAuth, removeFromWatchlist);
+authRouter.get('/likes', requireAuth, getLikedAnimes);
+authRouter.get('/history', requireAuth, getWatchHistory);
+authRouter.post('/history', requireAuth, recordWatchHistory);
+authRouter.delete('/history', requireAuth, clearWatchHistory);
+authRouter.get('/folders', requireAuth, getLibraryFolders);
+authRouter.post('/folders', requireAuth, upsertLibraryFolder);
+authRouter.put('/folders/:folderId', requireAuth, upsertLibraryFolder);
+authRouter.delete('/folders/:folderId', requireAuth, deleteLibraryFolder);
+authRouter.get('/alerts', requireAuth, getUserAlerts);
+authRouter.post('/alerts', requireAuth, setUserAlert);
