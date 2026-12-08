@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Check, FolderPlus, Plus, Trash2 } from 'lucide-react';
 import { useApp } from '@/src/context/AppContext';
+import { apiClient } from '@/src/services/apiClient';
 import type { WatchStatus } from '@/src/types/user';
 
 const STATUS_OPTIONS: { value: WatchStatus; label: string }[] = [
@@ -26,11 +27,13 @@ export const LibraryStatusTrigger: React.FC<LibraryStatusTriggerProps> = ({
   className = '',
 }) => {
   const {
+    user,
     library,
     setAnimeStatus,
     removeAnimeFromLibrary,
     toggleAnimeInFolder,
     addLibraryFolder,
+    queueAuthAction,
   } = useApp();
 
   const [open, setOpen] = useState(false);
@@ -40,18 +43,27 @@ export const LibraryStatusTrigger: React.FC<LibraryStatusTriggerProps> = ({
   const btnRef = useRef<HTMLButtonElement | null>(null);
   const panelRef = useRef<HTMLDivElement | null>(null);
 
-  const entry = library.entries[routeId];
+  const isAuthenticated = Boolean(user && apiClient.isAuthenticated());
+  const entry = isAuthenticated ? library.entries[routeId] : undefined;
   const inLibrary = Boolean(entry);
 
   const updatePosition = () => {
     const el = btnRef.current;
     if (!el) return;
     const rect = el.getBoundingClientRect();
-    const width = 204;
+    const width = 212;
+    const estHeight = Math.min(360, window.innerHeight - 24);
     const left = Math.max(8, Math.min(window.innerWidth - width - 8, rect.right - width));
-    const top = Math.min(window.innerHeight - 310, rect.bottom + 8);
+    const top = Math.max(8, Math.min(window.innerHeight - estHeight - 8, rect.bottom + 8));
     setPos({ top, left });
   };
+
+  useEffect(() => {
+    if (!isAuthenticated && open) {
+      setOpen(false);
+      setCreatingFolder(false);
+    }
+  }, [isAuthenticated, open]);
 
   useEffect(() => {
     if (!open) return;
@@ -76,6 +88,13 @@ export const LibraryStatusTrigger: React.FC<LibraryStatusTriggerProps> = ({
   const handleTriggerClick = (e: React.MouseEvent) => {
     e.preventDefault();
     e.stopPropagation();
+    if (!isAuthenticated) {
+      queueAuthAction(
+        { type: 'set_status', routeId, status: 'plan' },
+        'Please sign in to add anime to your list.'
+      );
+      return;
+    }
     setOpen((prev) => !prev);
   };
 
@@ -129,7 +148,7 @@ export const LibraryStatusTrigger: React.FC<LibraryStatusTriggerProps> = ({
             <div
               ref={panelRef}
               className="library-status-picker"
-              style={{ top: pos.top, left: pos.left, width: 204 }}
+              style={{ top: pos.top, left: pos.left, width: 212 }}
               onClick={(e) => {
                 e.preventDefault();
                 e.stopPropagation();

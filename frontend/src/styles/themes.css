@@ -406,3 +406,34 @@ html[data-theme-mode='light'] .community-thread-row {
   border-color: rgb(var(--c-line));
 }
 
+html[data-theme-mode='light'] .library-nav-btn:hover {
+  background: rgba(15, 20, 35, 0.05);
+}
+
+html[data-theme-mode='light'] .library-nav-btn.is-active {
+  background: rgba(15, 20, 35, 0.09);
+  border-color: rgb(var(--c-line));
+}
+
+html[data-theme-mode='light'] .library-mobile-chip {
+  background: rgb(var(--c-surface));
+  border-color: rgb(var(--c-line));
+}
+
+html[data-theme-mode='light'] .library-mobile-chip.is-active {
+  background: rgb(var(--c-text));
+  border-color: rgb(var(--c-text));
+  color: rgb(var(--c-bg));
+}
+
+html[data-theme-mode='light'] .library-status-select {
+  background: rgb(var(--c-surface));
+  border-color: rgb(var(--c-line));
+  color: rgb(var(--c-text));
+}
+
+html[data-theme-mode='light'] .library-status-select option {
+  background: #ffffff;
+  color: #101420;
+}
+

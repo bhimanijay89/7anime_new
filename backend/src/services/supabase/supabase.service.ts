@@ -41,6 +41,16 @@ export interface WatchHistoryItem {
   episodeNumber: number;
   progressSeconds: number;
   durationSeconds: number;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface LibraryFolderRecord {
+  folderId: string;
+  userId: string;
+  name: string;
+  itemIds: string[];
+  createdAt?: string;
   updatedAt?: string;
 }
 
@@ -566,12 +576,18 @@ export class SupabaseService {
     }
   }
 
+  private getStrictUserClient(accessToken?: string): SupabaseClient | null {
+    const cleanToken = typeof accessToken === 'string' ? accessToken.trim() : '';
+    if (!cleanToken) return null;
+    return this.getUserScopedClient(cleanToken);
+  }
+
   /**
    * Retrieves user watchlist items (RLS-scoped via user access token).
    */
   public async getWatchlist(userId: string, accessToken?: string): Promise<WatchlistItem[]> {
-    const db = this.getUserScopedClient(accessToken);
-    if (!db) return [];
+    const db = this.getStrictUserClient(accessToken);
+    if (!db || !userId || !SupabaseService.UUID_REGEX.test(userId)) return [];
 
     try {
       const { data, error } = await db
@@ -605,12 +621,14 @@ export class SupabaseService {
   public async upsertWatchlistItem(
     item: WatchlistItem,
     accessToken?: string
-  ): Promise<{ success: boolean; error?: string }> {
-    const db = this.getUserScopedClient(accessToken);
-    if (!db) return { success: false, error: 'Supabase client not initialized' };
+  ): Promise<{ success: boolean; error?: string; statusCode?: number }> {
+    const db = this.getStrictUserClient(accessToken);
+    if (!db || !item.userId || !SupabaseService.UUID_REGEX.test(item.userId)) {
+      return { success: false, error: 'Authentication required to modify watchlist.', statusCode: 401 };
+    }
 
     try {
-      const { error } = await db.from('watchlist').upsert({
+      const { error, status } = await db.from('watchlist').upsert({
         user_id: item.userId,
         anime_id: item.animeId,
         anime_title: item.animeTitle,
@@ -620,10 +638,351 @@ export class SupabaseService {
         updated_at: new Date().toISOString(),
       }, { onConflict: 'user_id,anime_id' });
 
-      if (error) return { success: false, error: error.message };
+      if (error) {
+        return {
+          success: false,
+          error: error.message,
+          statusCode: status === 401 || error.code === 'PGRST301' ? 401 : status === 403 || error.code === '42501' ? 403 : 500,
+        };
+      }
       return { success: true };
     } catch (err: unknown) {
-      return { success: false, error: err instanceof Error ? err.message : String(err) };
+      return { success: false, error: err instanceof Error ? err.message : String(err), statusCode: 500 };
+    }
+  }
+
+  /**
+   * Removes an anime entry from the user's watchlist (RLS-scoped via user access token).
+   */
+  public async deleteWatchlistItem(
+    userId: string,
+    animeId: number,
+    accessToken?: string
+  ): Promise<{ success: boolean; error?: string; statusCode?: number }> {
+    const db = this.getStrictUserClient(accessToken);
+    if (!db || !userId || !SupabaseService.UUID_REGEX.test(userId)) {
+      return { success: false, error: 'Authentication required to modify watchlist.', statusCode: 401 };
+    }
+    if (!Number.isSafeInteger(animeId) || animeId <= 0) {
+      return { success: false, error: 'Valid positive animeId is required.', statusCode: 400 };
+    }
+
+    try {
+      const { error, status } = await db
+        .from('watchlist')
+        .delete()
+        .eq('user_id', userId)
+        .eq('anime_id', animeId);
+
+      if (error) {
+        return {
+          success: false,
+          error: error.message,
+          statusCode: status === 401 || error.code === 'PGRST301' ? 401 : status === 403 || error.code === '42501' ? 403 : 500,
+        };
+      }
+      return { success: true };
+    } catch (err: unknown) {
+      return { success: false, error: err instanceof Error ? err.message : String(err), statusCode: 500 };
+    }
+  }
+
+  /**
+   * Bulk upserts deduplicated watchlist entries for an authenticated user (backup import).
+   */
+  public async bulkUpsertWatchlistItems(
+    userId: string,
+    items: WatchlistItem[],
+    accessToken?: string
+  ): Promise<{ success: boolean; importedCount: number; error?: string; statusCode?: number }> {
+    const db = this.getStrictUserClient(accessToken);
+    if (!db || !userId || !SupabaseService.UUID_REGEX.test(userId)) {
+      return { success: false, importedCount: 0, error: 'Authentication required.', statusCode: 401 };
+    }
+
+    const deduped = new Map<number, WatchlistItem>();
+    for (const item of items) {
+      if (Number.isSafeInteger(item.animeId) && item.animeId > 0) {
+        deduped.set(item.animeId, { ...item, userId });
+      }
+    }
+    if (deduped.size === 0) {
+      return { success: true, importedCount: 0 };
+    }
+
+    const nowIso = new Date().toISOString();
+    const rows = Array.from(deduped.values()).map((item) => ({
+      user_id: userId,
+      anime_id: item.animeId,
+      anime_title: item.animeTitle,
+      poster_url: item.posterUrl,
+      format: item.format,
+      status: item.status,
+      updated_at: item.updatedAt || nowIso,
+    }));
+
+    try {
+      const { error, status } = await db
+        .from('watchlist')
+        .upsert(rows, { onConflict: 'user_id,anime_id' });
+      if (error) {
+        return {
+          success: false,
+          importedCount: 0,
+          error: error.message,
+          statusCode: status === 401 || error.code === 'PGRST301' ? 401 : status === 403 || error.code === '42501' ? 403 : 500,
+        };
+      }
+      return { success: true, importedCount: rows.length };
+    } catch (err: unknown) {
+      return { success: false, importedCount: 0, error: err instanceof Error ? err.message : String(err), statusCode: 500 };
+    }
+  }
+
+  /**
+   * Returns all anime IDs liked by the authenticated user (RLS-scoped).
+   */
+  public async getUserLikedAnimeIds(userId: string, accessToken?: string): Promise<number[]> {
+    const db = this.getStrictUserClient(accessToken);
+    if (!db || !userId || !SupabaseService.UUID_REGEX.test(userId)) return [];
+
+    try {
+      const { data, error } = await db
+        .from('anime_likes')
+        .select('anime_id')
+        .eq('user_id', userId)
+        .order('created_at', { ascending: false });
+
+      if (error || !data) return [];
+      return data
+        .map((row: { anime_id?: unknown }) => Number(row.anime_id))
+        .filter((id) => Number.isSafeInteger(id) && id > 0);
+    } catch {
+      return [];
+    }
+  }
+
+  /**
+   * Retrieves the authenticated user's episode watch history ordered by latest watch activity.
+   */
+  public async getWatchHistory(userId: string, accessToken?: string): Promise<WatchHistoryItem[]> {
+    const db = this.getStrictUserClient(accessToken);
+    if (!db || !userId || !SupabaseService.UUID_REGEX.test(userId)) return [];
+
+    try {
+      const { data, error } = await db
+        .from('watch_history')
+        .select('*')
+        .eq('user_id', userId)
+        .order('updated_at', { ascending: false })
+        .limit(120);
+
+      if (error || !data) return [];
+      return data.map((row: any) => ({
+        id: row.id,
+        userId: row.user_id,
+        animeId: row.anime_id,
+        animeTitle: row.anime_title,
+        episodeNumber: row.episode_number,
+        progressSeconds: row.progress_seconds ?? 0,
+        durationSeconds: row.duration_seconds ?? 0,
+        createdAt: row.created_at,
+        updatedAt: row.updated_at,
+      }));
+    } catch {
+      return [];
+    }
+  }
+
+  /**
+   * Records or updates actual episode watch progress (RLS-scoped via user access token).
+   */
+  public async upsertWatchHistoryItem(
+    item: WatchHistoryItem,
+    accessToken?: string
+  ): Promise<{ success: boolean; error?: string; statusCode?: number }> {
+    const db = this.getStrictUserClient(accessToken);
+    if (!db || !item.userId || !SupabaseService.UUID_REGEX.test(item.userId)) {
+      return { success: false, error: 'Authentication required to record watch history.', statusCode: 401 };
+    }
+
+    try {
+      const { error, status } = await db.from('watch_history').upsert({
+        user_id: item.userId,
+        anime_id: item.animeId,
+        anime_title: item.animeTitle,
+        episode_number: item.episodeNumber,
+        progress_seconds: Math.max(0, Math.round(item.progressSeconds)),
+        duration_seconds: Math.max(0, Math.round(item.durationSeconds)),
+        updated_at: new Date().toISOString(),
+      }, { onConflict: 'user_id,anime_id,episode_number' });
+
+      if (error) {
+        return {
+          success: false,
+          error: error.message,
+          statusCode: status === 401 || error.code === 'PGRST301' ? 401 : status === 403 || error.code === '42501' ? 403 : 500,
+        };
+      }
+      return { success: true };
+    } catch (err: unknown) {
+      return { success: false, error: err instanceof Error ? err.message : String(err), statusCode: 500 };
+    }
+  }
+
+  /**
+   * Clears all watch history entries belonging to the authenticated user (RLS-scoped).
+   */
+  public async clearWatchHistory(
+    userId: string,
+    accessToken?: string
+  ): Promise<{ success: boolean; error?: string; statusCode?: number }> {
+    const db = this.getStrictUserClient(accessToken);
+    if (!db || !userId || !SupabaseService.UUID_REGEX.test(userId)) {
+      return { success: false, error: 'Authentication required to clear watch history.', statusCode: 401 };
+    }
+
+    try {
+      const { error, status } = await db
+        .from('watch_history')
+        .delete()
+        .eq('user_id', userId);
+
+      if (error) {
+        return {
+          success: false,
+          error: error.message,
+          statusCode: status === 401 || error.code === 'PGRST301' ? 401 : status === 403 || error.code === '42501' ? 403 : 500,
+        };
+      }
+      return { success: true };
+    } catch (err: unknown) {
+      return { success: false, error: err instanceof Error ? err.message : String(err), statusCode: 500 };
+    }
+  }
+
+  /**
+   * Retrieves the authenticated user's custom library folders (when library_folders migration is applied).
+   */
+  public async getLibraryFolders(
+    userId: string,
+    accessToken?: string
+  ): Promise<{ folders: LibraryFolderRecord[]; tableMissing?: boolean }> {
+    const db = this.getStrictUserClient(accessToken);
+    if (!db || !userId || !SupabaseService.UUID_REGEX.test(userId)) {
+      return { folders: [] };
+    }
+
+    try {
+      const { data, error } = await db
+        .from('library_folders')
+        .select('*')
+        .eq('user_id', userId)
+        .order('created_at', { ascending: true });
+
+      if (error) {
+        if (error.code === '42P01' || error.code === 'PGRST205') {
+          return { folders: [], tableMissing: true };
+        }
+        return { folders: [] };
+      }
+
+      return {
+        folders: (data || []).map((row: any) => ({
+          folderId: String(row.folder_id),
+          userId: String(row.user_id),
+          name: String(row.name),
+          itemIds: Array.isArray(row.item_ids) ? row.item_ids.map(String) : [],
+          createdAt: row.created_at,
+          updatedAt: row.updated_at,
+        })),
+      };
+    } catch {
+      return { folders: [] };
+    }
+  }
+
+  /**
+   * Creates or updates a user's custom folder and its assigned items (RLS-scoped).
+   */
+  public async upsertLibraryFolder(
+    folder: LibraryFolderRecord,
+    accessToken?: string
+  ): Promise<{ success: boolean; error?: string; errorCode?: string; statusCode?: number }> {
+    const db = this.getStrictUserClient(accessToken);
+    if (!db || !folder.userId || !SupabaseService.UUID_REGEX.test(folder.userId)) {
+      return { success: false, error: 'Authentication required to modify folders.', statusCode: 401 };
+    }
+
+    try {
+      const cleanItems = Array.from(new Set((folder.itemIds || []).map((id) => String(id).trim()).filter(Boolean)));
+      const { error, status } = await db.from('library_folders').upsert({
+        user_id: folder.userId,
+        folder_id: folder.folderId.trim(),
+        name: folder.name.trim(),
+        item_ids: cleanItems,
+        updated_at: new Date().toISOString(),
+      }, { onConflict: 'user_id,folder_id' });
+
+      if (error) {
+        if (error.code === '42P01' || error.code === 'PGRST205') {
+          return {
+            success: false,
+            errorCode: 'FOLDERS_TABLE_NOT_MIGRATED',
+            error: 'Library folders table has not been migrated in Supabase yet. Run backend/src/db/library-watchlist-rls-migration.sql.',
+            statusCode: 503,
+          };
+        }
+        return {
+          success: false,
+          error: error.message,
+          statusCode: status === 401 || error.code === 'PGRST301' ? 401 : status === 403 || error.code === '42501' ? 403 : 500,
+        };
+      }
+      return { success: true };
+    } catch (err: unknown) {
+      return { success: false, error: err instanceof Error ? err.message : String(err), statusCode: 500 };
+    }
+  }
+
+  /**
+   * Deletes an authenticated user's custom folder (RLS-scoped).
+   */
+  public async deleteLibraryFolder(
+    userId: string,
+    folderId: string,
+    accessToken?: string
+  ): Promise<{ success: boolean; error?: string; errorCode?: string; statusCode?: number }> {
+    const db = this.getStrictUserClient(accessToken);
+    if (!db || !userId || !SupabaseService.UUID_REGEX.test(userId)) {
+      return { success: false, error: 'Authentication required to delete folders.', statusCode: 401 };
+    }
+
+    try {
+      const { error, status } = await db
+        .from('library_folders')
+        .delete()
+        .eq('user_id', userId)
+        .eq('folder_id', folderId);
+
+      if (error) {
+        if (error.code === '42P01' || error.code === 'PGRST205') {
+          return {
+            success: false,
+            errorCode: 'FOLDERS_TABLE_NOT_MIGRATED',
+            error: 'Library folders table has not been migrated in Supabase yet.',
+            statusCode: 503,
+          };
+        }
+        return {
+          success: false,
+          error: error.message,
+          statusCode: status === 401 || error.code === 'PGRST301' ? 401 : status === 403 || error.code === '42501' ? 403 : 500,
+        };
+      }
+      return { success: true };
+    } catch (err: unknown) {
+      return { success: false, error: err instanceof Error ? err.message : String(err), statusCode: 500 };
     }
   }
 

@@ -82,7 +82,7 @@ function extractAniListId(rawParam?: string): number | null {
 export const AnimeDetailPage: React.FC = () => {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
-  const { t, contentPrefs, playerPrefs, setPlayerPrefs, showToast } = useApp();
+  const { t, user, contentPrefs, playerPrefs, setPlayerPrefs, queueAuthAction, showToast } = useApp();
 
   // Live resolved metadata state
   const [anime, setAnime] = useState<AnimeTitle | null>(null);
@@ -310,7 +310,16 @@ export const AnimeDetailPage: React.FC = () => {
   const [expandedSyn, setExpandedSyn] = useState(false);
   const [notifyOn, setNotifyOn] = useState(() => apiClient.isAnimeAlertSubscribed(anime?.id));
   useEffect(() => {
-    setNotifyOn(apiClient.isAnimeAlertSubscribed(anime?.anilistId ?? anime?.id));
+    const targetId = Number(anime?.anilistId ?? anime?.id);
+    setNotifyOn(apiClient.isAnimeAlertSubscribed(targetId));
+    const onAlertSynced = (evt: Event) => {
+      const detail = (evt as CustomEvent<{ anilistId?: number; enabled?: boolean } | undefined>).detail;
+      if (detail && detail.anilistId === targetId) {
+        setNotifyOn(Boolean(detail.enabled));
+      }
+    };
+    window.addEventListener('7anime:alert-synced', onAlertSynced);
+    return () => window.removeEventListener('7anime:alert-synced', onAlertSynced);
   }, [anime?.id, anime?.anilistId]);
   const [epSearch, setEpSearch] = useState('');
   const [debouncedEpSearch, setDebouncedEpSearch] = useState('');
@@ -359,7 +368,8 @@ export const AnimeDetailPage: React.FC = () => {
     toggleLike,
   } = useAnimeCommunity(
     anime?.anilistId ?? anime?.id ?? null,
-    anime?.malId ?? resolvedAnime?.externalIds?.malId ?? null
+    anime?.malId ?? resolvedAnime?.externalIds?.malId ?? null,
+    anime?.routeId
   );
 
   useEffect(() => {
@@ -782,9 +792,24 @@ export const AnimeDetailPage: React.FC = () => {
                 title={notifyOn ? 'Notifying' : 'Notify'}
                 onClick={() => {
                   const next = !notifyOn;
+                  const targetId = Number(anime.anilistId ?? anime.id);
+                  if (!user || !apiClient.isAuthenticated()) {
+                    queueAuthAction(
+                      {
+                        type: 'toggle_alert',
+                        anilistId: targetId,
+                        animeTitle: anime.title,
+                        routeId: anime.routeId,
+                        posterUrl: anime.poster,
+                        enabled: next,
+                      },
+                      'Please sign in to enable episode notifications.'
+                    );
+                    return;
+                  }
                   setNotifyOn(next);
                   void apiClient.setAnimeAlertSubscribed({
-                    anilistId: Number(anime.anilistId ?? anime.id),
+                    anilistId: targetId,
                     animeTitle: anime.title,
                     routeId: anime.routeId,
                     posterUrl: anime.poster,

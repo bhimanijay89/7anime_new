@@ -36,12 +36,21 @@ interface WatchAnimeMetaProps {
 
 export const WatchAnimeMeta: React.FC<WatchAnimeMetaProps> = ({ anime, watchOrder }) => {
   const navigate = useNavigate();
-  const { createWatchRoom, user, showToast } = useApp();
+  const { createWatchRoom, user, queueAuthAction, showToast } = useApp();
 
-  const [notifyOn, setNotifyOn] = useState(() => apiClient.isAnimeAlertSubscribed(anime.id));
+  const [notifyOn, setNotifyOn] = useState(() => apiClient.isAnimeAlertSubscribed(anime.anilistId ?? anime.id));
   useEffect(() => {
-    setNotifyOn(apiClient.isAnimeAlertSubscribed(anime.id));
-  }, [anime.id]);
+    const targetId = Number(anime.anilistId ?? anime.id);
+    setNotifyOn(apiClient.isAnimeAlertSubscribed(targetId));
+    const onAlertSynced = (evt: Event) => {
+      const detail = (evt as CustomEvent<{ anilistId?: number; enabled?: boolean } | undefined>).detail;
+      if (detail && detail.anilistId === targetId) {
+        setNotifyOn(Boolean(detail.enabled));
+      }
+    };
+    window.addEventListener('7anime:alert-synced', onAlertSynced);
+    return () => window.removeEventListener('7anime:alert-synced', onAlertSynced);
+  }, [anime.anilistId, anime.id]);
   const [synExpanded, setSynExpanded] = useState(false);
   const [trailerOpen, setTrailerOpen] = useState(false);
   const shelfRef = useRef<HTMLDivElement | null>(null);
@@ -53,7 +62,8 @@ export const WatchAnimeMeta: React.FC<WatchAnimeMetaProps> = ({ anime, watchOrde
     toggleLike,
   } = useAnimeCommunity(
     anime.anilistId ?? anime.id,
-    anime.malId
+    anime.malId,
+    anime.routeId
   );
 
   useEffect(() => {
@@ -159,9 +169,24 @@ export const WatchAnimeMeta: React.FC<WatchAnimeMetaProps> = ({ anime, watchOrde
                 title={notifyOn ? 'Alerts enabled' : 'Notify on new episodes'}
                 onClick={() => {
                   const next = !notifyOn;
+                  const targetId = Number(anime.anilistId ?? anime.id);
+                  if (!user || !apiClient.isAuthenticated()) {
+                    queueAuthAction(
+                      {
+                        type: 'toggle_alert',
+                        anilistId: targetId,
+                        animeTitle: anime.title,
+                        routeId: anime.routeId,
+                        posterUrl: anime.poster,
+                        enabled: next,
+                      },
+                      'Please sign in to enable episode alerts.'
+                    );
+                    return;
+                  }
                   setNotifyOn(next);
                   void apiClient.setAnimeAlertSubscribed({
-                    anilistId: Number(anime.anilistId ?? anime.id),
+                    anilistId: targetId,
                     animeTitle: anime.title,
                     routeId: anime.routeId,
                     posterUrl: anime.poster,

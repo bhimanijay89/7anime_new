@@ -533,8 +533,8 @@ export const HomePage: React.FC = () => {
         {contentPrefs.showContinueWatchingOnHome && library.history.length > 0 && (
           <MediaCarousel
             title={<h2 className="row-h">{t('home.continueWatching')}</h2>}
-            viewAllTo="/library?tab=history"
-            viewAllAriaLabel="View all watch history"
+            viewAllTo="/library?tab=recent"
+            viewAllAriaLabel="View all recently watched anime"
           >
             {library.history.map((item) => {
               const allItems = feedData

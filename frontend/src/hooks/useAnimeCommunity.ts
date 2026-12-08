@@ -55,6 +55,38 @@ export function resetCommunityStoreForTests(): void {
   inFlightRequests.clear();
 }
 
+export function syncCommunityLikeFromServer(
+  animeId: number,
+  serverLikes: AnimeLikeState,
+  userId?: string
+): void {
+  if (!Number.isInteger(animeId) || animeId <= 0) return;
+  const targetKeys = new Set<string>([
+    getStoreKey(animeId, 'anon'),
+    ...(userId ? [getStoreKey(animeId, userId)] : []),
+  ]);
+  for (const key of communityStore.keys()) {
+    if (key.startsWith(`${animeId}::`)) {
+      targetKeys.add(key);
+    }
+  }
+
+  for (const key of targetKeys) {
+    const existing = communityStore.get(key);
+    if (!existing) continue;
+    if (existing.data) {
+      existing.data = {
+        ...existing.data,
+        likes: serverLikes,
+      };
+    }
+    existing.likeDiagnostic = null;
+    existing.likeErrorCode = null;
+    existing.fetchedAt = Date.now();
+    notifyEntry(existing);
+  }
+}
+
 /**
  * Shared hook that loads real external favourites (AniList / MAL),
  * external text reviews, and real database-backed 7Anime likes for an anime.
@@ -63,9 +95,10 @@ export function resetCommunityStoreForTests(): void {
  */
 export function useAnimeCommunity(
   anilistIdInput: string | number | null | undefined,
-  malIdInput?: number | null
+  malIdInput?: number | null,
+  routeIdInput?: string
 ) {
-  const { user, setAuthOpen, showToast } = useApp();
+  const { user, setAuthOpen, queueAuthAction, syncLikedState, showToast } = useApp();
   const parsedId = Number(anilistIdInput);
   const animeId = Number.isInteger(parsedId) && parsedId > 0 ? parsedId : 0;
   const userKey = user?.id && apiClient.isAuthenticated() ? user.id : 'anon';
@@ -128,10 +161,32 @@ export function useAnimeCommunity(
     entry.listeners.add(listener);
     void loadCommunity(false);
 
+    const handleLikeSynced = (evt: Event) => {
+      const detail = (evt as CustomEvent<AnimeLikeState | undefined>).detail;
+      if (!detail || detail.animeId !== animeId) return;
+      if (entry.data) {
+        entry.data = {
+          ...entry.data,
+          likes: detail,
+        };
+      }
+      entry.likeDiagnostic = null;
+      entry.likeErrorCode = null;
+      entry.fetchedAt = Date.now();
+      notifyEntry(entry);
+    };
+
+    if (typeof window !== 'undefined') {
+      window.addEventListener('7anime:like-synced', handleLikeSynced);
+    }
+
     return () => {
       entry.listeners.delete(listener);
+      if (typeof window !== 'undefined') {
+        window.removeEventListener('7anime:like-synced', handleLikeSynced);
+      }
     };
-  }, [storeKey, loadCommunity]);
+  }, [animeId, loadCommunity, storeKey]);
 
   const entry = storeKey ? communityStore.get(storeKey) : undefined;
   const community = entry?.data ?? null;
@@ -146,8 +201,14 @@ export function useAnimeCommunity(
     if (!storeKey || animeId <= 0) return;
 
     if (!user || !apiClient.isAuthenticated()) {
-      setAuthOpen(true);
-      showToast('Please sign in to like anime.');
+      queueAuthAction(
+        {
+          type: 'toggle_like',
+          animeId,
+          routeId: routeIdInput,
+        },
+        'Please sign in to like anime.'
+      );
       return;
     }
 
@@ -206,6 +267,7 @@ export function useAnimeCommunity(
       currentEntry.likeDiagnostic = null;
       currentEntry.likeErrorCode = null;
       currentEntry.fetchedAt = Date.now();
+      syncLikedState(routeIdInput || String(animeId), serverLikes.userLiked);
     } catch (err) {
       if (currentEntry.data) {
         currentEntry.data = {
@@ -234,7 +296,7 @@ export function useAnimeCommunity(
       currentEntry.liking = false;
       notifyEntry(currentEntry);
     }
-  }, [animeId, malIdInput, setAuthOpen, showToast, storeKey, user]);
+  }, [animeId, malIdInput, queueAuthAction, routeIdInput, setAuthOpen, showToast, storeKey, syncLikedState, user]);
 
   return {
     animeId,
