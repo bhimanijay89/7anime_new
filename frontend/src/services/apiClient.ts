@@ -519,7 +519,9 @@ class ApiClient {
     if (this.authToken) {
       return this.getMe();
     }
-    return null;
+
+    // Cookie-backed fallback when session cookies exist without local Supabase storage
+    return this.getOptionalSession();
   }
 
   private async postEmailAuthGateway<T = Record<string, unknown>>(
@@ -660,7 +662,7 @@ class ApiClient {
     try {
       const res = await this.safeAuthenticatedFetch('/auth/me', {
         credentials: 'include',
-        timeoutMs: 8000,
+        timeoutMs: 12000,
       });
       this.lastVerifyStatus = res.status;
       if (!res.ok) return null;

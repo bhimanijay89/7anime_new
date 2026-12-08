@@ -863,14 +863,30 @@ export class EmailAuthManager {
           return { status: 'unauthenticated' };
         }
 
-        this.adapter.saveSession(supaSession);
-        const verified = await this.adapter.verifyBackendSession().catch(() => null);
+        const nowSec = Math.floor(Date.now() / 1000);
+        const expiresAt = typeof supaSession.expires_at === 'number' ? supaSession.expires_at : null;
+        let activeSession = supaSession;
+        if (expiresAt !== null && expiresAt <= nowSec + 30) {
+          const proactiveRefresh = await this.adapter.refreshSupabaseSession().catch(() => null);
+          if (proactiveRefresh?.access_token && isAuthUserEmailVerified(proactiveRefresh.user)) {
+            activeSession = proactiveRefresh;
+          }
+        }
+
+        this.adapter.saveSession(activeSession);
+        let verified = await this.adapter.verifyBackendSession().catch(() => null);
+        let verifyStatus = this.adapter.getLastVerifyStatus?.();
+        if (!verified && (verifyStatus === 0 || (typeof verifyStatus === 'number' && verifyStatus >= 500))) {
+          // Retry once cleanly for cold-start / transient backend wake-up delays
+          await new Promise((r) => setTimeout(r, 350));
+          verified = await this.adapter.verifyBackendSession().catch(() => null);
+          verifyStatus = this.adapter.getLastVerifyStatus?.();
+        }
         if (verified?.user?.id && isAuthUserEmailVerified(verified.user)) {
           const provider = (verified.user.app_metadata?.provider as AuthProvider) || 'email';
           return { status: 'authenticated', meData: verified, fallbackProvider: provider };
         }
 
-        const verifyStatus = this.adapter.getLastVerifyStatus?.();
         const refreshed = await this.adapter.refreshSupabaseSession().catch(() => null);
         if (refreshed?.access_token && isAuthUserEmailVerified(refreshed.user)) {
           this.adapter.saveSession(refreshed);
