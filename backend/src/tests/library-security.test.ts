@@ -10,6 +10,7 @@ import type { User } from '@supabase/supabase-js';
 import { authRouter } from '../routes/auth.route.js';
 import {
   supabaseService,
+  SupabaseQueryError,
   type LibraryFolderRecord,
   type WatchHistoryItem,
   type WatchlistItem,
@@ -38,6 +39,14 @@ test('Library & watchlist HTTP APIs reject unauthenticated callers, enforce JWT 
       return {
         id: '11111111-1111-4111-8111-111111111111',
         email: 'alice@7anime.example',
+        email_confirmed_at: '2026-01-01T00:00:00Z',
+        app_metadata: { provider: 'email' },
+      } as User;
+    }
+    if (token === 'valid-bob-jwt') {
+      return {
+        id: '22222222-2222-4222-8222-222222222222',
+        email: 'bob@7anime.example',
         email_confirmed_at: '2026-01-01T00:00:00Z',
         app_metadata: { provider: 'email' },
       } as User;
@@ -154,12 +163,44 @@ test('Library & watchlist HTTP APIs reject unauthenticated callers, enforce JWT 
 
     const listRes = await fetch(`${baseUrl}/watchlist`, { headers: { Authorization: 'Bearer valid-alice-jwt' } });
     assert.equal(listRes.status, 200);
+    assert.match(listRes.headers.get('cache-control') || '', /no-store/i);
     const listJson = (await listRes.json()) as { data: WatchlistItem[] };
     assert.equal(listJson.data.length, 2, 'Watchlist must stay deduplicated per (user_id, anime_id)');
     assert.equal(listJson.data.find((x) => x.animeId === 154587)?.status, 'completed');
     assert.equal(listJson.data.find((x) => x.animeId === 21)?.status, 'on_hold');
 
-    // 5. Delete removes cleanly
+    // 4b. Cross-user isolation: Bob has zero access to Alice's watchlist and independent counts/records
+    const bobListEmpty = (await (
+      await fetch(`${baseUrl}/watchlist`, { headers: { Authorization: 'Bearer valid-bob-jwt' } })
+    ).json()) as { data: WatchlistItem[] };
+    assert.equal(bobListEmpty.data.length, 0);
+
+    await fetch(`${baseUrl}/watchlist`, {
+      method: 'POST',
+      headers: { Authorization: 'Bearer valid-bob-jwt', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ animeId: 171018, animeTitle: 'DAN DA DAN', status: 'plan' }),
+    });
+    await fetch(`${baseUrl}/watchlist`, {
+      method: 'POST',
+      headers: { Authorization: 'Bearer valid-bob-jwt', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ animeId: 151807, animeTitle: 'Solo Leveling', status: 'dropped' }),
+    });
+
+    const bobAfter = (await (
+      await fetch(`${baseUrl}/watchlist`, { headers: { Authorization: 'Bearer valid-bob-jwt' } })
+    ).json()) as { data: WatchlistItem[] };
+    assert.equal(bobAfter.data.length, 2);
+    assert.equal(bobAfter.data.find((x) => x.animeId === 171018)?.status, 'plan_to_watch');
+    assert.equal(bobAfter.data.find((x) => x.animeId === 151807)?.status, 'dropped');
+
+    // Alice still sees only her own 2 entries after Bob writes
+    const aliceReloadRes = (await (
+      await fetch(`${baseUrl}/watchlist`, { headers: { Authorization: 'Bearer valid-alice-jwt' } })
+    ).json()) as { data: WatchlistItem[] };
+    assert.equal(aliceReloadRes.data.length, 2);
+    assert.equal(aliceReloadRes.data.some((x) => x.animeId === 171018), false);
+
+    // 5. Delete removes cleanly without affecting another user
     const delRes = await fetch(`${baseUrl}/watchlist/21`, {
       method: 'DELETE',
       headers: { Authorization: 'Bearer valid-alice-jwt' },
@@ -169,6 +210,22 @@ test('Library & watchlist HTTP APIs reject unauthenticated callers, enforce JWT 
       data: WatchlistItem[];
     };
     assert.equal(afterDel.data.length, 1);
+
+    // 6. Database / RLS failure must NEVER silently return HTTP 200 empty array
+    supabaseService.getWatchlist = async () => {
+      throw new SupabaseQueryError('Permission denied reading personal library data.', 403, 'WATCHLIST_PERMISSION_DENIED');
+    };
+    const errRes = await fetch(`${baseUrl}/watchlist`, { headers: { Authorization: 'Bearer valid-alice-jwt' } });
+    assert.equal(errRes.status, 403);
+    const errBody = (await errRes.json()) as { success: boolean; errorCode?: string; error?: string };
+    assert.equal(errBody.success, false);
+    assert.equal(errBody.errorCode, 'WATCHLIST_PERMISSION_DENIED');
+
+    // Missing accessToken on real SupabaseService.getWatchlist throws SupabaseQueryError(401), never returns []
+    await assert.rejects(
+      () => origGetWl('11111111-1111-4111-8111-111111111111', ''),
+      (err: unknown) => err instanceof SupabaseQueryError && err.statusCode === 401
+    );
 
     // 6. History & folders sync cleanly for authenticated user
     const histRes = await fetch(`${baseUrl}/history`, {

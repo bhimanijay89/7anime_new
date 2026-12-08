@@ -74,6 +74,18 @@ export function getJwtExpirationMs(token: string): number | null {
   return typeof payload.exp === 'number' && Number.isFinite(payload.exp) ? payload.exp * 1000 : null;
 }
 
+export class SupabaseQueryError extends Error {
+  public readonly statusCode: number;
+  public readonly errorCode: string;
+
+  constructor(message: string, statusCode = 500, errorCode = 'DATABASE_ERROR') {
+    super(message);
+    this.name = 'SupabaseQueryError';
+    this.statusCode = statusCode;
+    this.errorCode = errorCode;
+  }
+}
+
 export function escapeIlikePattern(raw: string): string {
   return raw.replace(/[\\%_]/g, '\\$&');
 }
@@ -582,25 +594,58 @@ export class SupabaseService {
     return this.getUserScopedClient(cleanToken);
   }
 
+  private classifyDbReadError(err: unknown, httpStatus?: number, defaultCode = 'DATABASE_ERROR'): SupabaseQueryError {
+    const rawMsg = err instanceof Error ? err.message : typeof (err as { message?: unknown })?.message === 'string' ? String((err as { message: string }).message) : 'Database query failed.';
+    const code = typeof (err as { code?: unknown })?.code === 'string' ? String((err as { code: string }).code) : '';
+    const lower = rawMsg.toLowerCase();
+
+    if (code === '42P01' || code === 'PGRST205' || (lower.includes('relation') && lower.includes('does not exist'))) {
+      return new SupabaseQueryError('Watchlist storage is not migrated in Supabase yet.', 503, 'WATCHLIST_TABLE_NOT_MIGRATED');
+    }
+    if (code === 'PGRST301' || lower.includes('jwt expired') || lower.includes('invalid jwt') || httpStatus === 401) {
+      return new SupabaseQueryError('Your session has expired. Please sign in again.', 401, 'AUTH_SESSION_INVALID');
+    }
+    if (code === '42501' || lower.includes('row-level security') || lower.includes('permission denied') || httpStatus === 403) {
+      return new SupabaseQueryError('Permission denied reading personal library data.', 403, 'WATCHLIST_PERMISSION_DENIED');
+    }
+    if (
+      (err instanceof Error && err.name === 'AbortError') ||
+      lower.includes('fetch failed') ||
+      lower.includes('econnrefused') ||
+      lower.includes('enotfound') ||
+      lower.includes('etimedout') ||
+      lower.includes('network')
+    ) {
+      return new SupabaseQueryError('Unable to reach Supabase right now. Please try again shortly.', 503, 'DATABASE_CONNECTION_FAILED');
+    }
+    return new SupabaseQueryError(rawMsg || 'Failed to query library data.', 500, defaultCode);
+  }
+
   /**
    * Retrieves user watchlist items (RLS-scoped via user access token).
+   * Throws SupabaseQueryError on auth, RLS, schema, or network failure so callers never confuse outages with empty lists.
    */
   public async getWatchlist(userId: string, accessToken?: string): Promise<WatchlistItem[]> {
     const db = this.getStrictUserClient(accessToken);
-    if (!db || !userId || !SupabaseService.UUID_REGEX.test(userId)) return [];
+    if (!db) {
+      throw new SupabaseQueryError('Authentication required to access watchlist.', 401, 'AUTH_SESSION_INVALID');
+    }
+    if (!userId || !SupabaseService.UUID_REGEX.test(userId)) {
+      throw new SupabaseQueryError('Valid authenticated user ID is required.', 400, 'INVALID_USER_ID');
+    }
 
     try {
-      const { data, error } = await db
+      const { data, error, status } = await db
         .from('watchlist')
         .select('*')
         .eq('user_id', userId)
         .order('updated_at', { ascending: false });
 
-      if (error || !data) {
-        return [];
+      if (error) {
+        throw this.classifyDbReadError(error, status, 'WATCHLIST_QUERY_FAILED');
       }
 
-      return data.map((row: any) => ({
+      return (data || []).map((row: any) => ({
         id: row.id,
         userId: row.user_id,
         animeId: row.anime_id,
@@ -610,8 +655,9 @@ export class SupabaseService {
         status: row.status,
         updatedAt: row.updated_at,
       }));
-    } catch {
-      return [];
+    } catch (err: unknown) {
+      if (err instanceof SupabaseQueryError) throw err;
+      throw this.classifyDbReadError(err, undefined, 'WATCHLIST_QUERY_FAILED');
     }
   }
 
@@ -744,21 +790,29 @@ export class SupabaseService {
    */
   public async getUserLikedAnimeIds(userId: string, accessToken?: string): Promise<number[]> {
     const db = this.getStrictUserClient(accessToken);
-    if (!db || !userId || !SupabaseService.UUID_REGEX.test(userId)) return [];
+    if (!db) {
+      throw new SupabaseQueryError('Authentication required to access liked anime.', 401, 'AUTH_SESSION_INVALID');
+    }
+    if (!userId || !SupabaseService.UUID_REGEX.test(userId)) {
+      throw new SupabaseQueryError('Valid authenticated user ID is required.', 400, 'INVALID_USER_ID');
+    }
 
     try {
-      const { data, error } = await db
+      const { data, error, status } = await db
         .from('anime_likes')
         .select('anime_id')
         .eq('user_id', userId)
         .order('created_at', { ascending: false });
 
-      if (error || !data) return [];
-      return data
+      if (error) {
+        throw this.classifyDbReadError(error, status, 'LIKES_QUERY_FAILED');
+      }
+      return (data || [])
         .map((row: { anime_id?: unknown }) => Number(row.anime_id))
         .filter((id) => Number.isSafeInteger(id) && id > 0);
-    } catch {
-      return [];
+    } catch (err: unknown) {
+      if (err instanceof SupabaseQueryError) throw err;
+      throw this.classifyDbReadError(err, undefined, 'LIKES_QUERY_FAILED');
     }
   }
 
@@ -767,18 +821,25 @@ export class SupabaseService {
    */
   public async getWatchHistory(userId: string, accessToken?: string): Promise<WatchHistoryItem[]> {
     const db = this.getStrictUserClient(accessToken);
-    if (!db || !userId || !SupabaseService.UUID_REGEX.test(userId)) return [];
+    if (!db) {
+      throw new SupabaseQueryError('Authentication required to access watch history.', 401, 'AUTH_SESSION_INVALID');
+    }
+    if (!userId || !SupabaseService.UUID_REGEX.test(userId)) {
+      throw new SupabaseQueryError('Valid authenticated user ID is required.', 400, 'INVALID_USER_ID');
+    }
 
     try {
-      const { data, error } = await db
+      const { data, error, status } = await db
         .from('watch_history')
         .select('*')
         .eq('user_id', userId)
         .order('updated_at', { ascending: false })
         .limit(120);
 
-      if (error || !data) return [];
-      return data.map((row: any) => ({
+      if (error) {
+        throw this.classifyDbReadError(error, status, 'HISTORY_QUERY_FAILED');
+      }
+      return (data || []).map((row: any) => ({
         id: row.id,
         userId: row.user_id,
         animeId: row.anime_id,
@@ -789,8 +850,9 @@ export class SupabaseService {
         createdAt: row.created_at,
         updatedAt: row.updated_at,
       }));
-    } catch {
-      return [];
+    } catch (err: unknown) {
+      if (err instanceof SupabaseQueryError) throw err;
+      throw this.classifyDbReadError(err, undefined, 'HISTORY_QUERY_FAILED');
     }
   }
 

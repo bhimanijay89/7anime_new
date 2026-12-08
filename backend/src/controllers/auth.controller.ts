@@ -2,7 +2,7 @@ import { Request, Response } from 'express';
 import crypto from 'node:crypto';
 import { config } from '../config/env.js';
 import { episodeSyncStore } from '../services/sync/episode-sync.store.js';
-import { supabaseService } from '../services/supabase/supabase.service.js';
+import { supabaseService, SupabaseQueryError } from '../services/supabase/supabase.service.js';
 import { mailerService } from '../services/mail/mailer.service.js';
 import {
   AuthenticatedRequest,
@@ -946,12 +946,30 @@ export async function updateProfile(req: AuthenticatedRequest, res: Response) {
  * Gets user watchlist.
  */
 export async function getWatchlist(req: AuthenticatedRequest, res: Response) {
-  if (!req.user) {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+  res.setHeader('Vary', 'Cookie, Authorization');
+
+  if (!req.user || !req.accessToken) {
     return res.status(401).json({ success: false, error: 'Unauthorized' });
   }
 
-  const watchlist = await supabaseService.getWatchlist(req.user.id, req.accessToken);
-  return res.json({ success: true, data: watchlist });
+  try {
+    const watchlist = await supabaseService.getWatchlist(req.user.id, req.accessToken);
+    return res.json({ success: true, data: watchlist });
+  } catch (err: unknown) {
+    if (err instanceof SupabaseQueryError) {
+      return res.status(err.statusCode).json({
+        success: false,
+        error: err.message,
+        errorCode: err.errorCode,
+      });
+    }
+    return res.status(500).json({
+      success: false,
+      error: err instanceof Error ? err.message : 'Failed to load watchlist.',
+      errorCode: 'WATCHLIST_QUERY_FAILED',
+    });
+  }
 }
 
 const VALID_WATCHLIST_STATUSES = new Set([
@@ -1075,24 +1093,60 @@ export async function importWatchlist(req: AuthenticatedRequest, res: Response) 
  * Lists all anime IDs liked by the authenticated user.
  */
 export async function getLikedAnimes(req: AuthenticatedRequest, res: Response) {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+  res.setHeader('Vary', 'Cookie, Authorization');
+
   if (!req.user || !req.accessToken) {
     return res.status(401).json({ success: false, error: 'Unauthorized' });
   }
 
-  const animeIds = await supabaseService.getUserLikedAnimeIds(req.user.id, req.accessToken);
-  return res.json({ success: true, data: animeIds });
+  try {
+    const animeIds = await supabaseService.getUserLikedAnimeIds(req.user.id, req.accessToken);
+    return res.json({ success: true, data: animeIds });
+  } catch (err: unknown) {
+    if (err instanceof SupabaseQueryError) {
+      return res.status(err.statusCode).json({
+        success: false,
+        error: err.message,
+        errorCode: err.errorCode,
+      });
+    }
+    return res.status(500).json({
+      success: false,
+      error: err instanceof Error ? err.message : 'Failed to load liked anime.',
+      errorCode: 'LIKES_QUERY_FAILED',
+    });
+  }
 }
 
 /**
  * Lists the authenticated user's episode watch history.
  */
 export async function getWatchHistory(req: AuthenticatedRequest, res: Response) {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+  res.setHeader('Vary', 'Cookie, Authorization');
+
   if (!req.user || !req.accessToken) {
     return res.status(401).json({ success: false, error: 'Unauthorized' });
   }
 
-  const history = await supabaseService.getWatchHistory(req.user.id, req.accessToken);
-  return res.json({ success: true, data: history });
+  try {
+    const history = await supabaseService.getWatchHistory(req.user.id, req.accessToken);
+    return res.json({ success: true, data: history });
+  } catch (err: unknown) {
+    if (err instanceof SupabaseQueryError) {
+      return res.status(err.statusCode).json({
+        success: false,
+        error: err.message,
+        errorCode: err.errorCode,
+      });
+    }
+    return res.status(500).json({
+      success: false,
+      error: err instanceof Error ? err.message : 'Failed to load watch history.',
+      errorCode: 'HISTORY_QUERY_FAILED',
+    });
+  }
 }
 
 /**
