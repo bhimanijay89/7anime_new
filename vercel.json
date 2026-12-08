@@ -29,7 +29,7 @@
         },
         {
           "key": "Content-Security-Policy-Report-Only",
-          "value": "default-src 'self'; script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net https://www.youtube.com https://challenges.cloudflare.com; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' data: blob: https:; connect-src 'self' https: http://127.0.0.1:* ws://127.0.0.1:* http://localhost:* wss:; media-src 'self' blob: https:; frame-src 'self' https://www.youtube.com https://www.youtube-nocookie.com https://embed.animetvplus.site https://megaplay.buzz https://nxsha.space https://*.supabase.co https://challenges.cloudflare.com; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self' https://accounts.google.com https://*.supabase.co; frame-ancestors 'none'"
+          "value": "default-src 'self'; script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net https://www.youtube.com; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' data: blob: https:; connect-src 'self' https: http://127.0.0.1:* ws://127.0.0.1:* http://localhost:* wss:; media-src 'self' blob: https:; frame-src 'self' https://www.youtube.com https://www.youtube-nocookie.com https://embed.animetvplus.site https://megaplay.buzz https://nxsha.space https://*.supabase.co; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self' https://accounts.google.com https://*.supabase.co; frame-ancestors 'none'"
         }
       ]
     },
@@ -107,7 +107,11 @@
   ],
   "rewrites": [
     {
-      "source": "/((?!robots\\.txt|llms\\.txt|sitemap\\.xml|assets/|\\.well-known/).*)",
+      "source": "/api/:path*",
+      "destination": "https://sevenanime-new.onrender.com/api/:path*"
+    },
+    {
+      "source": "/((?!api/|robots\\.txt|llms\\.txt|sitemap\\.xml|assets/|\\.well-known/).*)",
       "destination": "/index.html"
     }
   ]
