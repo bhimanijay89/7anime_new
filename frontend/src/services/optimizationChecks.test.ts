@@ -44,7 +44,11 @@ test('vercel.json preserves frontend-only SPA routing, static exclusions, dotted
   assert.equal(cfg.outputDirectory, 'frontend/dist');
   assert.deepEqual(cfg.rewrites, [
     {
-      source: '/((?!robots\\.txt|llms\\.txt|sitemap\\.xml|assets/|\\.well-known/).*)',
+      source: '/api/:path*',
+      destination: 'https://sevenanime-new.onrender.com/api/:path*',
+    },
+    {
+      source: '/((?!api/|robots\\.txt|llms\\.txt|sitemap\\.xml|assets/|\\.well-known/).*)',
       destination: '/index.html',
     },
   ]);
@@ -125,7 +129,7 @@ test('HomePage, MediaCarousel, AnimeCard, and Supabase enforce LCP, ARIA, wsrv.n
   assert.match(optimizeTs, /img\.src = rawOriginalUrl/);
 });
 
-test('Cloudflare Turnstile, ResetPasswordPage route, and hash/PKCE recovery handling are wired cleanly', async () => {
+test('Website entry Cloudflare Turnstile gate, Vercel API proxy, ResetPasswordPage route, and recovery handling are wired cleanly', async () => {
   const vercelRaw = await fs.readFile(path.join(REPO_ROOT, 'vercel.json'), 'utf8');
   const vercelCfg = JSON.parse(vercelRaw);
   const globalHeaders = vercelCfg.headers.find((h: any) => h.source === '/(.*)')?.headers ?? [];
@@ -133,8 +137,11 @@ test('Cloudflare Turnstile, ResetPasswordPage route, and hash/PKCE recovery hand
     globalHeaders.find((h: any) => h.key === 'Content-Security-Policy-Report-Only')?.value ?? ''
   );
   assert.match(csp, /https:\/\/challenges\.cloudflare\.com/);
+  const apiRewrite = vercelCfg.rewrites.find((r: any) => r.source === '/api/:path*');
+  assert.equal(apiRewrite?.destination, 'https://sevenanime-new.onrender.com/api/:path*');
 
   const appTsx = await fs.readFile(path.join(FRONTEND_DIR, 'src/App.tsx'), 'utf8');
+  assert.match(appTsx, /<EntryVerificationGate>/);
   assert.match(appTsx, /path="\/reset-password"/);
   assert.match(appTsx, /path="\/update-password"/);
 
@@ -152,12 +159,16 @@ test('Cloudflare Turnstile, ResetPasswordPage route, and hash/PKCE recovery hand
   assert.match(turnstileTsx, /expired-callback/);
   assert.match(turnstileTsx, /error-callback/);
 
+  const gateTsx = await fs.readFile(
+    path.join(FRONTEND_DIR, 'src/components/auth/EntryVerificationGate.tsx'),
+    'utf8'
+  );
+  assert.match(gateTsx, /<TurnstileWidget[\s\S]*action="site_entry"/);
+  assert.match(gateTsx, /7anime:clearance-required/);
+
   const dialogsTsx = await fs.readFile(path.join(FRONTEND_DIR, 'src/components/Dialogs.tsx'), 'utf8');
-  assert.match(dialogsTsx, /<TurnstileWidget[\s\S]*action="login"/);
-  assert.match(dialogsTsx, /<TurnstileWidget[\s\S]*action="signup"/);
-  assert.match(dialogsTsx, /<TurnstileWidget[\s\S]*action="forgot_password"/);
+  assert.doesNotMatch(dialogsTsx, /<TurnstileWidget/);
   assert.match(dialogsTsx, /\/reset-password/);
-  assert.match(dialogsTsx, /resetCaptchaChallenge/);
 
   const resetTsx = await fs.readFile(
     path.join(FRONTEND_DIR, 'src/pages/ResetPasswordPage.tsx'),
@@ -165,7 +176,7 @@ test('Cloudflare Turnstile, ResetPasswordPage route, and hash/PKCE recovery hand
   );
   assert.match(resetTsx, /emailAuth\.updatePassword/);
   assert.match(resetTsx, /emailAuth\.requestPasswordReset/);
-  assert.match(resetTsx, /<TurnstileWidget/);
+  assert.doesNotMatch(resetTsx, /<TurnstileWidget/);
 
   const appCtx = await fs.readFile(path.join(FRONTEND_DIR, 'src/context/AppContext.tsx'), 'utf8');
   assert.match(appCtx, /hashParams/);
