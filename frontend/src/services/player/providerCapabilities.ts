@@ -52,10 +52,10 @@ const descriptor = (
 });
 
 export const SERVER_DESCRIPTORS: Record<PlayerServerId, ServerDescriptor> = {
-  server1: descriptor('server1', 'ZokoAnime', 'AniVault API · ZokoAnime'),
-  beta: descriptor('beta', 'DesiDub (disabled)', 'Unavailable'),
-  default: descriptor('default', 'MegaPlay', 'AniVault API · MegaPlay Direct'),
-  hindi: descriptor('hindi', 'AnimeHeaven (disabled)', 'Unavailable'),
+  server1: descriptor('server1', 'Server 2', 'Alternative streaming server'),
+  beta: descriptor('beta', 'Server 3', 'Secondary streaming server'),
+  default: descriptor('default', 'Server 1', 'Primary streaming server'),
+  hindi: descriptor('hindi', 'Server 4', 'Regional streaming server'),
 };
 
 export const ORDERED_SERVER_IDS: readonly PlayerServerId[] = [

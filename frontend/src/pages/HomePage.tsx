@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   Captions,
@@ -12,22 +12,30 @@ import {
   Star,
   X,
 } from 'lucide-react';
+import {
+  CrystalGlassButton,
+  GlassDropdownMenu,
+  GlassDropdownMenuContent,
+  GlassDropdownMenuItem,
+  GlassDropdownMenuTrigger,
+} from '@/src/components/liquid-glass';
 import { useApp } from '@/src/context/AppContext';
 import {
   FACETS,
   getDisplayTitle,
 } from '@/src/data/catalogHelpers';
-import type { AnimeTitle, RankSource, TimeframeKey } from '@/src/types/anime';
+import type { AnimeTitle } from '@/src/types/anime';
 import { AnimeCard } from '@/src/components/AnimeCard';
 import { RichText } from '@/src/components/RichText';
 import { LibraryStatusTrigger } from '@/src/components/LibraryStatusTrigger';
 import { MediaCarousel } from '@/src/components/MediaCarousel';
+import { UpcomingCarousel } from '@/src/components/UpcomingCarousel';
 import { AvatarBadge, formatTimeSec } from '@/src/components/BrandMark';
-import { AniListMark, MyAnimeListMark } from '@/src/components/TrackerMarks';
 import {
   formatUpcomingCountdown,
   sortUpcomingAnime,
 } from '@/src/utils/homeSchedule';
+import { useDominantColor } from '@/src/utils/colorExtract';
 import { AniListService, type HomepageFeedData } from '@/src/services/anilist';
 import { SpotlightSkeleton, RailSkeleton, ErrorState } from '@/src/components/Skeletons';
 import { apiClient } from '@/src/services/apiClient';
@@ -38,13 +46,6 @@ import {
   handleOptimizedImageError,
 } from '@/src/utils/optimizeImage';
 import type { RecentAiredEpisodeItem } from '@7anime/shared';
-
-const TIMEFRAMES: { key: TimeframeKey; labelKey: string }[] = [
-  { key: 'today', labelKey: 'home.today' },
-  { key: 'week', labelKey: 'home.weekly' },
-  { key: 'month', labelKey: 'home.monthly' },
-  { key: 'all', labelKey: 'home.allTime' },
-];
 
 export const HomePage: React.FC = () => {
   const {
@@ -62,29 +63,16 @@ export const HomePage: React.FC = () => {
   const [paused, setPaused] = useState(false);
 
   // Rail selectors
-  const [animeTf, setAnimeTf] = useState<TimeframeKey>('week');
-  const [animeTfOpen, setAnimeTfOpen] = useState(false);
-  const [animeSource, setAnimeSource] = useState<RankSource>('anilist');
-
-  const [movieTf, setMovieTf] = useState<TimeframeKey>('week');
-  const [movieTfOpen, setMovieTfOpen] = useState(false);
-  const [movieSource, setMovieSource] = useState<RankSource>('anilist');
-
   const [selectedGenre, setSelectedGenre] = useState<string>('Romance');
-  const [genreMenuOpen, setGenreMenuOpen] = useState(false);
-  const [genreSource, setGenreSource] = useState<RankSource>('anilist');
-
   const [newFormat, setNewFormat] = useState<'Animes' | 'Movies' | 'OVAs'>('Animes');
-  const [newFormatOpen, setNewFormatOpen] = useState(false);
-
-  const [commentTab, setCommentTab] = useState<'newest' | 'top'>('newest');
 
   const [feedData, setFeedData] = useState<HomepageFeedData | null>(null);
   const [recentAiring, setRecentAiring] = useState<RecentAiredEpisodeItem[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [failedHeroSlides, setFailedHeroSlides] = useState<Record<string, boolean>>({});
 
-  const loadFeed = async () => {
+  const loadFeed = useCallback(async () => {
     setIsLoading(true);
     setError(null);
 
@@ -108,7 +96,7 @@ export const HomePage: React.FC = () => {
     } finally {
       setIsLoading(false);
     }
-  };
+  }, []);
 
   const [spotlightLogos, setSpotlightLogos] = useState<Record<string, string>>({});
   const [batchLogosSettled, setBatchLogosSettled] = useState(false);
@@ -185,31 +173,15 @@ export const HomePage: React.FC = () => {
     return () => window.clearInterval(id);
   }, [paused, slides.length]);
 
-  const sortBySource = (list: AnimeTitle[], src: RankSource) => {
-    const copy = [...list];
-    if (src === 'mal') {
-      return copy.sort((a, b) => (b.score ?? 0) - (a.score ?? 0));
-    }
-    return copy;
-  };
-
   const topAnimes = useMemo(() => {
     if (!feedData) return [];
-    let base: AnimeTitle[];
-    if (animeTf === 'today') {
-      base = feedData.airing;
-    } else if (animeTf === 'month' || animeTf === 'all') {
-      base = feedData.popular;
-    } else {
-      base = feedData.trending;
-    }
-    return sortBySource(base, animeSource);
-  }, [feedData, animeTf, animeSource]);
+    return feedData.trending;
+  }, [feedData]);
 
   const topMovies = useMemo(() => {
     if (!feedData) return [];
-    return sortBySource(feedData.movies, movieSource);
-  }, [feedData, movieSource]);
+    return feedData.movies;
+  }, [feedData]);
 
   const topByGenre = useMemo(() => {
     if (!feedData) return [];
@@ -217,9 +189,8 @@ export const HomePage: React.FC = () => {
     const matches = pool.filter((a) =>
       a.genres.some((g) => g.toLowerCase() === selectedGenre.toLowerCase())
     );
-    const base = matches.length > 0 ? matches : pool.slice(0, 18);
-    return sortBySource(base, genreSource);
-  }, [feedData, selectedGenre, genreSource]);
+    return matches.length > 0 ? matches : pool.slice(0, 18);
+  }, [feedData, selectedGenre]);
 
   const newAnimes = useMemo(() => {
     if (!feedData) return [];
@@ -238,20 +209,6 @@ export const HomePage: React.FC = () => {
   const upcomingAnticipated = useMemo(() => {
     if (!feedData) return [];
     return sortUpcomingAnime(feedData.upcoming).slice(0, 18);
-  }, [feedData]);
-
-  const todaySchedule = useMemo(() => {
-    if (!feedData) return [];
-    return feedData.airing.slice(0, 12).map((a, idx) => ({
-      anime: a,
-      episode: a.subCount || 1,
-      totalEpisodes: a.episodeCount,
-      thumbnail: a.poster || a.banner,
-      timeLabel: `${10 + (idx % 12)}:00`,
-      relativeLabel: idx === 0 ? 'Now' : `in ${idx * 45}m`,
-      hasSub: true,
-      hasDub: a.dubCount > 0,
-    }));
   }, [feedData]);
 
   const latestEpisodes = useMemo(() => {
@@ -311,25 +268,37 @@ export const HomePage: React.FC = () => {
     });
   }, [feedData]);
 
-  const currentBanner = activeSlide?.banner ?? activeSlide?.poster;
+  const activeHeroUsesPoster = Boolean(
+    activeSlide && (!activeSlide.banner || failedHeroSlides[activeSlide.routeId])
+  );
+  const currentBanner = activeSlide
+    ? activeHeroUsesPoster
+      ? (activeSlide.poster || activeSlide.cover)
+      : (activeSlide.banner ?? activeSlide.poster ?? activeSlide.cover)
+    : undefined;
+  const heroMood = useDominantColor(currentBanner);
 
-  const prevSlide = () => {
+  const prevSlide = useCallback(() => {
+    if (slides.length <= 1) return;
     setSlideIdx((prev) => {
       const target = (prev - 1 + slides.length) % slides.length;
       setLoadedSlides((loaded) => (loaded.includes(target) ? loaded : [...loaded, target]));
       return target;
     });
-  };
-  const nextSlide = () => {
+  }, [slides.length]);
+
+  const nextSlide = useCallback(() => {
+    if (slides.length <= 1) return;
     setSlideIdx((prev) => {
       const target = (prev + 1) % slides.length;
       setLoadedSlides((loaded) => (loaded.includes(target) ? loaded : [...loaded, target]));
       return target;
     });
-  };
+  }, [slides.length]);
 
   return (
-    <div className="home">
+    <div className="home" style={{ ['--hero-mood' as string]: heroMood }}>
+      <div className="home-mood-wash" aria-hidden="true" />
       {!backupBannerDismissed && (
         <div className="backup-domain">
           <div className="backup-domain__bar">
@@ -385,6 +354,7 @@ export const HomePage: React.FC = () => {
                     width={640}
                     height={360}
                     className="spot-ambient-image"
+                    crossOrigin="anonymous"
                     loading="lazy"
                     decoding="async"
                     onError={(e) => handleOptimizedImageError(e, currentBanner)}
@@ -406,13 +376,16 @@ export const HomePage: React.FC = () => {
                     contentPrefs.titleLanguage === 'original'
                   );
                   const isFirstSlide = idx === 0;
-                  const shouldMountImage = idx === slideIdx || loadedSlides.includes(idx);
-                  const rawHeroUrl = slide.banner ?? slide.poster;
+                  const isActiveSlide = idx === slideIdx;
+                  const shouldMountImage = isActiveSlide || loadedSlides.includes(idx);
+                  const posterFallbackUrl = slide.poster || slide.cover || '';
+                  const usingPosterFallback = !slide.banner || Boolean(failedHeroSlides[slide.routeId]);
+                  const rawHeroUrl = usingPosterFallback ? posterFallbackUrl : slide.banner!;
                   const heroOpt = getOptimizedBannerProps(rawHeroUrl);
                   return (
                     <div key={slide.routeId} className="spot-slide">
                       <div className="spot-visual-art">
-                        {shouldMountImage && (
+                        {shouldMountImage && rawHeroUrl && (
                           <img
                             src={heroOpt.src}
                             srcSet={heroOpt.srcSet}
@@ -420,10 +393,18 @@ export const HomePage: React.FC = () => {
                             alt={displayTitle}
                             width={1280}
                             height={540}
-                            loading={isFirstSlide ? 'eager' : 'lazy'}
-                            decoding="async"
-                            fetchPriority={isFirstSlide ? 'high' : 'low'}
-                            onError={(e) => handleOptimizedImageError(e, rawHeroUrl)}
+                            className={usingPosterFallback ? 'is-poster-fallback' : undefined}
+                            crossOrigin="anonymous"
+                            loading={isFirstSlide || isActiveSlide ? 'eager' : 'lazy'}
+                            decoding={isActiveSlide ? 'sync' : 'async'}
+                            fetchPriority={isFirstSlide || isActiveSlide ? 'high' : 'low'}
+                            onError={(e) => {
+                              handleOptimizedImageError(e, rawHeroUrl, posterFallbackUrl || undefined, () => {
+                                if (!usingPosterFallback && posterFallbackUrl) {
+                                  setFailedHeroSlides((prev) => ({ ...prev, [slide.routeId]: true }));
+                                }
+                              });
+                            }}
                           />
                         )}
                         <div className="spot-cinematic-grade" />
@@ -489,40 +470,68 @@ export const HomePage: React.FC = () => {
                 className="spot-syn"
               />
 
-              <div className="actions">
-                <Link to={`/anime/${activeSlide.routeId}?ep=1`} className="btn btn-play">
-                  <Play size={18} fill="currentColor" />
-                  <span>{t('home.play')}</span>
-                </Link>
-                <LibraryStatusTrigger routeId={activeSlide.routeId} anime={activeSlide} variant="hero" />
-                <Link
-                  to={`/anime/${activeSlide.routeId}`}
-                  className="btn btn-ghost"
-                  aria-label="Title info & episodes"
+              <div className="actions spot-hero-actions">
+                <CrystalGlassButton
+                  asChild
+                  variant="clear"
+                  size="lg"
+                  transparency={0.18}
+                  blur={18}
+                  icon={<Play size={18} fill="currentColor" />}
+                  iconPosition="start"
+                  pull={true}
+                  className="spot-hero-play !h-[46px] !px-6"
                 >
-                  <Info size={20} />
-                </Link>
+                  <Link to={`/anime/${activeSlide.routeId}?ep=1`}>
+                    {t('home.play')}
+                  </Link>
+                </CrystalGlassButton>
+                <LibraryStatusTrigger routeId={activeSlide.routeId} anime={activeSlide} variant="hero" />
+                <CrystalGlassButton
+                  asChild
+                  variant="clear"
+                  size="icon"
+                  transparency={0.18}
+                  blur={18}
+                  pull={true}
+                  className="spot-hero-circle !w-[46px] !h-[46px] !min-w-[46px] !px-0"
+                >
+                  <Link
+                    to={`/anime/${activeSlide.routeId}`}
+                    aria-label="Title info & episodes"
+                  >
+                    <Info size={19} />
+                  </Link>
+                </CrystalGlassButton>
               </div>
             </div>
           </div>
 
           <div className="spot-nav">
-            <button
+            <CrystalGlassButton
               type="button"
-              className="spot-nav-btn"
+              variant="clear"
+              size="icon"
+              transparency={0.18}
+              blur={18}
+              className="spot-nav-btn !w-[44px] !h-[44px] !min-w-[44px] !px-0"
               aria-label="Previous spotlight"
               onClick={prevSlide}
             >
-              <ChevronLeft size={22} />
-            </button>
-            <button
+              <ChevronLeft size={21} />
+            </CrystalGlassButton>
+            <CrystalGlassButton
               type="button"
-              className="spot-nav-btn"
+              variant="clear"
+              size="icon"
+              transparency={0.18}
+              blur={18}
+              className="spot-nav-btn !w-[44px] !h-[44px] !min-w-[44px] !px-0"
               aria-label="Next spotlight"
               onClick={nextSlide}
             >
-              <ChevronRight size={22} />
-            </button>
+              <ChevronRight size={21} />
+            </CrystalGlassButton>
           </div>
         </section>
       ) : null}
@@ -588,66 +597,14 @@ export const HomePage: React.FC = () => {
           </MediaCarousel>
         )}
 
-        {/* Top [Timeframe] Animes */}
+        {/* Top Weekly Animes */}
         <MediaCarousel
           title={
-            <>
-              <h2 className="row-h">
-                <span>{t('home.top')}</span>
-                <span style={{ position: 'relative' }}>
-                  <button
-                    type="button"
-                    className="row-inline-trigger"
-                    onClick={() => setAnimeTfOpen((p) => !p)}
-                  >
-                    <span>
-                      {t(TIMEFRAMES.find((x) => x.key === animeTf)?.labelKey ?? 'home.weekly')}
-                    </span>
-                    <ChevronDown size={16} />
-                  </button>
-                  {animeTfOpen && (
-                    <div className="row-inline-dropdown">
-                      {TIMEFRAMES.map((tf) => (
-                        <button
-                          key={tf.key}
-                          type="button"
-                          className={`row-inline-opt ${animeTf === tf.key ? 'active' : ''}`}
-                          onClick={() => {
-                            setAnimeTf(tf.key);
-                            setAnimeTfOpen(false);
-                          }}
-                        >
-                          <span>{t(tf.labelKey)}</span>
-                          {animeTf === tf.key && <Check size={14} />}
-                        </button>
-                      ))}
-                    </div>
-                  )}
-                </span>
-                <span>{t('home.animes')}</span>
-              </h2>
-
-              <div className="top-source">
-                <button
-                  type="button"
-                  className="top-source__btn"
-                  aria-pressed={animeSource === 'mal'}
-                  onClick={() => setAnimeSource('mal')}
-                >
-                  <MyAnimeListMark size={20} />
-                  <span>MAL</span>
-                </button>
-                <button
-                  type="button"
-                  className="top-source__btn"
-                  aria-pressed={animeSource === 'anilist'}
-                  onClick={() => setAnimeSource('anilist')}
-                >
-                  <AniListMark size={20} />
-                  <span>AniList</span>
-                </button>
-              </div>
-            </>
+            <h2 className="row-h">
+              <span>{t('home.top')}</span>
+              <span>{t('home.weekly')}</span>
+              <span>{t('home.animes')}</span>
+            </h2>
           }
           viewAllTo="/anime?sort=popular"
           viewAllAriaLabel="View all popular anime"
@@ -661,66 +618,14 @@ export const HomePage: React.FC = () => {
           )}
         </MediaCarousel>
 
-        {/* Top [Timeframe] Movies */}
+        {/* Top Weekly Movies */}
         <MediaCarousel
           title={
-            <>
-              <h2 className="row-h">
-                <span>{t('home.top')}</span>
-                <span style={{ position: 'relative' }}>
-                  <button
-                    type="button"
-                    className="row-inline-trigger"
-                    onClick={() => setMovieTfOpen((p) => !p)}
-                  >
-                    <span>
-                      {t(TIMEFRAMES.find((x) => x.key === movieTf)?.labelKey ?? 'home.weekly')}
-                    </span>
-                    <ChevronDown size={16} />
-                  </button>
-                  {movieTfOpen && (
-                    <div className="row-inline-dropdown">
-                      {TIMEFRAMES.map((tf) => (
-                        <button
-                          key={tf.key}
-                          type="button"
-                          className={`row-inline-opt ${movieTf === tf.key ? 'active' : ''}`}
-                          onClick={() => {
-                            setMovieTf(tf.key);
-                            setMovieTfOpen(false);
-                          }}
-                        >
-                          <span>{t(tf.labelKey)}</span>
-                          {movieTf === tf.key && <Check size={14} />}
-                        </button>
-                      ))}
-                    </div>
-                  )}
-                </span>
-                <span>{t('home.movies')}</span>
-              </h2>
-
-              <div className="top-source">
-                <button
-                  type="button"
-                  className="top-source__btn"
-                  aria-pressed={movieSource === 'mal'}
-                  onClick={() => setMovieSource('mal')}
-                >
-                  <MyAnimeListMark size={20} />
-                  <span>MAL</span>
-                </button>
-                <button
-                  type="button"
-                  className="top-source__btn"
-                  aria-pressed={movieSource === 'anilist'}
-                  onClick={() => setMovieSource('anilist')}
-                >
-                  <AniListMark size={20} />
-                  <span>AniList</span>
-                </button>
-              </div>
-            </>
+            <h2 className="row-h">
+              <span>{t('home.top')}</span>
+              <span>{t('home.weekly')}</span>
+              <span>{t('home.movies')}</span>
+            </h2>
           }
           viewAllTo="/anime?format=MOVIE"
           viewAllAriaLabel="View all movies"
@@ -737,61 +642,27 @@ export const HomePage: React.FC = () => {
         {/* Top [Genre] Animes */}
         <MediaCarousel
           title={
-            <>
-              <h2 className="row-h">
-                <span>{t('home.top')}</span>
-                <span style={{ position: 'relative' }}>
-                  <button
-                    type="button"
-                    className="row-inline-trigger"
-                    onClick={() => setGenreMenuOpen((p) => !p)}
-                  >
-                    <span>{selectedGenre}</span>
-                    <ChevronDown size={16} />
-                  </button>
-                  {genreMenuOpen && (
-                    <div className="row-inline-dropdown">
-                      {FACETS.genres.slice(0, 18).map((g) => (
-                        <button
-                          key={g.name}
-                          type="button"
-                          className={`row-inline-opt ${selectedGenre === g.name ? 'active' : ''}`}
-                          onClick={() => {
-                            setSelectedGenre(g.name);
-                            setGenreMenuOpen(false);
-                          }}
-                        >
-                          <span>{g.name}</span>
-                          {selectedGenre === g.name && <Check size={14} />}
-                        </button>
-                      ))}
-                    </div>
-                  )}
-                </span>
-                <span>{t('home.animes')}</span>
-              </h2>
-
-              <div className="top-source">
-                <button
-                  type="button"
-                  className="top-source__btn"
-                  aria-pressed={genreSource === 'mal'}
-                  onClick={() => setGenreSource('mal')}
-                >
-                  <MyAnimeListMark size={20} />
-                  <span>MAL</span>
-                </button>
-                <button
-                  type="button"
-                  className="top-source__btn"
-                  aria-pressed={genreSource === 'anilist'}
-                  onClick={() => setGenreSource('anilist')}
-                >
-                  <AniListMark size={20} />
-                  <span>AniList</span>
-                </button>
-              </div>
-            </>
+            <h2 className="row-h">
+              <span>{t('home.top')}</span>
+              <GlassDropdownMenu>
+                <GlassDropdownMenuTrigger className="row-inline-trigger !h-9 !px-3.5 !text-[inherit]">
+                  <span>{selectedGenre}</span>
+                  <ChevronDown size={16} />
+                </GlassDropdownMenuTrigger>
+                <GlassDropdownMenuContent align="start">
+                  {FACETS.genres.slice(0, 18).map((g) => (
+                    <GlassDropdownMenuItem
+                      key={g.name}
+                      onSelect={() => setSelectedGenre(g.name)}
+                    >
+                      <span className="flex-1">{g.name}</span>
+                      {selectedGenre === g.name && <Check size={14} />}
+                    </GlassDropdownMenuItem>
+                  ))}
+                </GlassDropdownMenuContent>
+              </GlassDropdownMenu>
+              <span>{t('home.animes')}</span>
+            </h2>
           }
           viewAllTo={`/anime?genre=${encodeURIComponent(selectedGenre)}`}
           viewAllAriaLabel={`View all ${selectedGenre.toLowerCase()} anime`}
@@ -810,34 +681,23 @@ export const HomePage: React.FC = () => {
           title={
             <h2 className="row-h">
               <span>New</span>
-              <span style={{ position: 'relative' }}>
-                <button
-                  type="button"
-                  className="row-inline-trigger"
-                  onClick={() => setNewFormatOpen((p) => !p)}
-                >
+              <GlassDropdownMenu>
+                <GlassDropdownMenuTrigger className="row-inline-trigger !h-9 !px-3.5 !text-[inherit]">
                   <span>{newFormat}</span>
                   <ChevronDown size={16} />
-                </button>
-                {newFormatOpen && (
-                  <div className="row-inline-dropdown">
-                    {(['Animes', 'Movies', 'OVAs'] as const).map((fmt) => (
-                      <button
-                        key={fmt}
-                        type="button"
-                        className={`row-inline-opt ${newFormat === fmt ? 'active' : ''}`}
-                        onClick={() => {
-                          setNewFormat(fmt);
-                          setNewFormatOpen(false);
-                        }}
-                      >
-                        <span>{fmt}</span>
-                        {newFormat === fmt && <Check size={14} />}
-                      </button>
-                    ))}
-                  </div>
-                )}
-              </span>
+                </GlassDropdownMenuTrigger>
+                <GlassDropdownMenuContent align="start">
+                  {(['Animes', 'Movies', 'OVAs'] as const).map((fmt) => (
+                    <GlassDropdownMenuItem
+                      key={fmt}
+                      onSelect={() => setNewFormat(fmt)}
+                    >
+                      <span className="flex-1">{fmt}</span>
+                      {newFormat === fmt && <Check size={14} />}
+                    </GlassDropdownMenuItem>
+                  ))}
+                </GlassDropdownMenuContent>
+              </GlassDropdownMenu>
             </h2>
           }
           viewAllTo={newFormat === 'Movies' ? '/anime?sort=newest&format=MOVIE' : '/anime?sort=newest'}
@@ -881,16 +741,7 @@ export const HomePage: React.FC = () => {
           <div className="row-head">
             <div className="row-head-title">
               <h2 className="row-h">
-                <span style={{ position: 'relative' }}>
-                  <button
-                    type="button"
-                    className="row-inline-trigger"
-                    onClick={() => setCommentTab((p) => (p === 'newest' ? 'top' : 'newest'))}
-                  >
-                    <span>{commentTab === 'newest' ? t('home.newest') : t('home.topRated')}</span>
-                    <ChevronDown size={16} />
-                  </button>
-                </span>
+                <span>{t('home.newest')}</span>
                 <span>{t('home.comments')}</span>
               </h2>
             </div>
@@ -1005,60 +856,8 @@ export const HomePage: React.FC = () => {
           </div>
         </section>
 
-        {/* Today's Schedule */}
-        <section className="home-latest-feed">
-          <div className="row-head">
-            <h2 className="row-h">Today&apos;s Schedule</h2>
-            <Link to="/anime?status=airing" className="row-view-all" aria-label="View all airing anime schedule">
-              <span>{t('home.viewAll')}</span>
-              <ChevronRight size={15} />
-            </Link>
-          </div>
-
-          <div className="latest-grid-4">
-            {todaySchedule.map((slot, idx) => (
-              <Link
-                key={`sched-${slot.anime.routeId}-${idx}`}
-                to={`/anime/${slot.anime.routeId}?ep=${slot.episode}`}
-                className="cw"
-              >
-                <div className="cw-thumb">
-                  <EpisodeThumbnail
-                    src={slot.thumbnail}
-                    alt={slot.anime.title}
-                    episodeNumber={slot.episode}
-                    hideThumbs={!contentPrefs.showEpisodeThumbsOnHome}
-                    wrapInPlaceholderDiv
-                    fontSize={24}
-                  />
-                  <div className="cw-shade" />
-                  <div className="cw-badges-tl">
-                    {slot.hasSub && (
-                      <span className="cw-badge">
-                        <Captions size={11} />
-                        <span>SUB</span>
-                      </span>
-                    )}
-                    {slot.hasDub && (
-                      <span className="cw-badge">
-                        <Mic size={11} />
-                        <span>DUB</span>
-                      </span>
-                    )}
-                  </div>
-                  <span className="cw-duration">{slot.timeLabel}</span>
-                  <div className="cw-inside">
-                    <div className="cw-title">{slot.anime.title}</div>
-                    <div className="cw-detail">
-                      Episode {slot.episode}
-                      {slot.totalEpisodes ? ` of ${slot.totalEpisodes}` : ''} · {slot.relativeLabel}
-                    </div>
-                  </div>
-                </div>
-              </Link>
-            ))}
-          </div>
-        </section>
+        {/* Upcoming Anime Carousel (replaces Home Today's Schedule; /schedule stays untouched) */}
+        <UpcomingCarousel items={upcomingAnticipated} timeZone={timeZone} />
       </div>
     </div>
   );

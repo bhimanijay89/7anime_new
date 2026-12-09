@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { memo, useState } from 'react';
 import { imageTracker } from '@/src/services/cache';
 import {
   getOptimizedThumbProps,
@@ -18,7 +18,7 @@ export interface EpisodeThumbnailProps {
   customFallback?: (episodeNumber: number) => React.ReactNode;
 }
 
-export const EpisodeThumbnail: React.FC<EpisodeThumbnailProps> = ({
+export const EpisodeThumbnail: React.FC<EpisodeThumbnailProps> = memo(({
   src,
   alt = '',
   episodeNumber,
@@ -79,4 +79,5 @@ export const EpisodeThumbnail: React.FC<EpisodeThumbnailProps> = ({
       }}
     />
   );
-};
+});
+EpisodeThumbnail.displayName = 'EpisodeThumbnail';

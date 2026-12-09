@@ -10,25 +10,27 @@ import {
 
 import { HomePage } from '@/src/pages/HomePage';
 
+import { routeLoaders } from '@/src/utils/routePrefetch';
+
 // Lazy-load non-home routes to keep the initial '/' bundle fast
-const BrowsePage = lazy(() => import('@/src/pages/BrowsePage').then((m) => ({ default: m.BrowsePage })));
-const SchedulePage = lazy(() => import('@/src/pages/SchedulePage').then((m) => ({ default: m.SchedulePage })));
-const LatestPage = lazy(() => import('@/src/pages/LatestPage').then((m) => ({ default: m.LatestPage })));
-const GenresPage = lazy(() => import('@/src/pages/GenresPage').then((m) => ({ default: m.GenresPage })));
-const LibraryPage = lazy(() => import('@/src/pages/LibraryPage').then((m) => ({ default: m.LibraryPage })));
-const WatchTogetherPage = lazy(() => import('@/src/pages/WatchTogetherPage').then((m) => ({ default: m.WatchTogetherPage })));
-const LeaderboardPage = lazy(() => import('@/src/pages/LeaderboardPage').then((m) => ({ default: m.LeaderboardPage })));
-const AnimeDetailPage = lazy(() => import('@/src/pages/AnimeDetailPage').then((m) => ({ default: m.AnimeDetailPage })));
-const WatchPage = lazy(() => import('@/src/pages/WatchPage').then((m) => ({ default: m.WatchPage })));
-const SettingsPage = lazy(() => import('@/src/pages/SettingsPage').then((m) => ({ default: m.SettingsPage })));
-const ProfilePage = lazy(() => import('@/src/pages/ProfilePage').then((m) => ({ default: m.ProfilePage })));
-const ResetPasswordPage = lazy(() => import('@/src/pages/ResetPasswordPage').then((m) => ({ default: m.ResetPasswordPage })));
-const AboutPage = lazy(() => import('@/src/pages/DocsPages').then((m) => ({ default: m.AboutPage })));
-const DevelopersPage = lazy(() => import('@/src/pages/DocsPages').then((m) => ({ default: m.DevelopersPage })));
-const NotFoundPage = lazy(() => import('@/src/pages/DocsPages').then((m) => ({ default: m.NotFoundPage })));
-const PrivacyPage = lazy(() => import('@/src/pages/DocsPages').then((m) => ({ default: m.PrivacyPage })));
-const SearchPage = lazy(() => import('@/src/pages/DocsPages').then((m) => ({ default: m.SearchPage })));
-const TermsPage = lazy(() => import('@/src/pages/DocsPages').then((m) => ({ default: m.TermsPage })));
+const BrowsePage = lazy(routeLoaders.browse);
+const SchedulePage = lazy(routeLoaders.schedule);
+const LatestPage = lazy(routeLoaders.latest);
+const GenresPage = lazy(routeLoaders.genres);
+const LibraryPage = lazy(routeLoaders.library);
+const WatchTogetherPage = lazy(routeLoaders.watchTogether);
+const LeaderboardPage = lazy(routeLoaders.leaderboard);
+const AnimeDetailPage = lazy(routeLoaders.animeDetail);
+const WatchPage = lazy(routeLoaders.watch);
+const SettingsPage = lazy(routeLoaders.settings);
+const ProfilePage = lazy(routeLoaders.profile);
+const ResetPasswordPage = lazy(routeLoaders.resetPassword);
+const AboutPage = lazy(() => routeLoaders.docs().then((m) => ({ default: m.AboutPage })));
+const DevelopersPage = lazy(() => routeLoaders.docs().then((m) => ({ default: m.DevelopersPage })));
+const NotFoundPage = lazy(() => routeLoaders.docs().then((m) => ({ default: m.NotFoundPage })));
+const PrivacyPage = lazy(() => routeLoaders.docs().then((m) => ({ default: m.PrivacyPage })));
+const SearchPage = lazy(() => routeLoaders.docs().then((m) => ({ default: m.SearchPage })));
+const TermsPage = lazy(() => routeLoaders.docs().then((m) => ({ default: m.TermsPage })));
 
 // Lazy-load portaled modals and drawers on first interaction
 const SearchModal = lazy(() => import('@/src/components/SearchModal').then((m) => ({ default: m.SearchModal })));
@@ -38,6 +40,24 @@ const RequestAnimeDialog = lazy(() => import('@/src/components/Dialogs').then((m
 
 import { computeNavbarScrollState } from '@/src/utils/navbarScroll';
 import { parseAnimeEpQuery } from '@/src/utils/homeSchedule';
+import { applyFontPreference, getSavedFontChoice } from '@/src/utils/fontPreferences';
+import { LiquidDefs } from '@/src/components/liquid-glass/LiquidDefs';
+import { LiquidSplash } from '@/src/components/liquid-glass/LiquidSplash';
+import { DynamicIsland } from '@/src/components/liquid-glass/DynamicIsland';
+import { ShockwaveOverlay } from '@/src/components/liquid-glass/ShockwaveEffect';
+
+function getNavTabIndex(pathname: string, search: string): number | null {
+  if (pathname === '/') return 0;
+  if (pathname === '/anime') {
+    const params = new URLSearchParams(search);
+    return params.get('format') === 'MOVIE' ? 6 : 1;
+  }
+  if (pathname === '/schedule') return 2;
+  if (pathname === '/latest') return 3;
+  if (pathname === '/genres') return 4;
+  if (pathname.startsWith('/library')) return 5;
+  return null;
+}
 
 function useMountedOnce(open: boolean): boolean {
   const [mounted, setMounted] = useState(open);
@@ -47,8 +67,12 @@ function useMountedOnce(open: boolean): boolean {
   return mounted;
 }
 
+import { GridSkeleton } from '@/src/components/Skeletons';
+
 const RouteFallback: React.FC = () => (
-  <div className="page-shell" style={{ minHeight: '60vh' }} aria-busy="true" />
+  <div className="page-shell" style={{ minHeight: '60vh' }} aria-busy="true">
+    <GridSkeleton count={12} />
+  </div>
 );
 
 const AnimeOrWatchRoute: React.FC = () => {
@@ -76,6 +100,32 @@ const AppLayout: React.FC = () => {
   const overArt =
     pathname === '/' ||
     (/^\/(anime|ani)\/[^/]+$/.test(pathname) && epQuery === null);
+
+  const navIndex = getNavTabIndex(pathname, search);
+  const routeGroupKey =
+    pathname === '/anime'
+      ? `/anime:${new URLSearchParams(search).get('format') === 'MOVIE' ? 'MOVIE' : 'ALL'}`
+      : pathname;
+  const prevNavRef = useRef<{ key: string; index: number | null }>({
+    key: routeGroupKey,
+    index: navIndex,
+  });
+  const slideDir: 'forward' | 'backward' | 'neutral' = (() => {
+    const prev = prevNavRef.current;
+    if (prev.key === routeGroupKey) return 'neutral';
+    if (prev.index !== null && navIndex !== null && prev.index !== navIndex) {
+      return navIndex > prev.index ? 'forward' : 'backward';
+    }
+    return 'neutral';
+  })();
+
+  useEffect(() => {
+    prevNavRef.current = { key: routeGroupKey, index: navIndex };
+  }, [routeGroupKey, navIndex]);
+
+  useEffect(() => {
+    applyFontPreference(getSavedFontChoice(), false);
+  }, []);
 
   useEffect(() => {
     const el = scrollRef.current;
@@ -126,8 +176,9 @@ const AppLayout: React.FC = () => {
           setHeaderHidden(next.hidden);
         }}
       >
-        <Suspense fallback={<RouteFallback />}>
-          <Routes>
+        <div key={routeGroupKey} className={`lg-page-stage lg-page-stage--${slideDir}`} data-lg-stagger="">
+          <Suspense fallback={<RouteFallback />}>
+            <Routes>
             <Route path="/" element={<HomePage />} />
             <Route path="/anime" element={<BrowsePage />} />
             <Route path="/schedule" element={<SchedulePage />} />
@@ -165,8 +216,9 @@ const AppLayout: React.FC = () => {
             <Route path="/developers" element={<DevelopersPage />} />
             <Route path="/search" element={<SearchPage />} />
             <Route path="*" element={<NotFoundPage />} />
-          </Routes>
-        </Suspense>
+            </Routes>
+          </Suspense>
+        </div>
 
         <SiteFooter />
       </main>
@@ -181,6 +233,10 @@ const AppLayout: React.FC = () => {
         {mountRequest && <RequestAnimeDialog />}
       </Suspense>
       <ToastPresenter />
+      <DynamicIsland />
+      <LiquidDefs />
+      <ShockwaveOverlay />
+      <LiquidSplash />
     </div>
   );
 };

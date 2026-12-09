@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Link } from 'react-router-dom';
 import {
@@ -7,18 +7,23 @@ import {
   ArrowRight,
   Check,
   CheckCircle2,
+  ChevronDown,
   Eye,
   EyeOff,
   Loader2,
   Mail,
-  RefreshCw,
-  ShieldCheck,
   User,
   X,
 } from 'lucide-react';
+import {
+  GlassDropdownMenu,
+  GlassDropdownMenuContent,
+  GlassDropdownMenuItem,
+  GlassDropdownMenuTrigger,
+} from '@/src/components/liquid-glass';
 import { useApp } from '@/src/context/AppContext';
 import { apiClient } from '@/src/services/apiClient';
-import { emailAuth, maskEmailAddress, OTP_LENGTH } from '@/src/services/emailAuth';
+import { emailAuth } from '@/src/services/emailAuth';
 import { signInWithDiscord } from '@/src/services/supabase';
 import { Logo } from './common/Logo';
 
@@ -26,7 +31,6 @@ type AuthViewMode =
   | 'login'
   | 'register'
   | 'forgot_password'
-  | 'verify_email_notice'
   | 'update_password';
 
 export const AuthModal: React.FC = () => {
@@ -51,21 +55,6 @@ export const AuthModal: React.FC = () => {
   const [loading, setLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [infoMessage, setInfoMessage] = useState<string | null>(null);
-  const [registeredEmail, setRegisteredEmail] = useState('');
-  const [showUnconfirmedAction, setShowUnconfirmedAction] = useState(false);
-  const [otpDigits, setOtpDigits] = useState<string[]>(() => Array(OTP_LENGTH).fill(''));
-  const otpInputRefs = useRef<Array<HTMLInputElement | null>>([]);
-
-  // Resend cooldown timer for email verification
-  const [resendCooldown, setResendCooldown] = useState(0);
-
-  useEffect(() => {
-    let timer: ReturnType<typeof setTimeout>;
-    if (resendCooldown > 0) {
-      timer = setTimeout(() => setResendCooldown((c) => c - 1), 1000);
-    }
-    return () => clearTimeout(timer);
-  }, [resendCooldown]);
 
   useEffect(() => {
     if (authOpen && passwordRecoveryActive) {
@@ -87,8 +76,6 @@ export const AuthModal: React.FC = () => {
       setShowConfirmPassword(false);
       setErrorMessage(null);
       setInfoMessage(null);
-      setShowUnconfirmedAction(false);
-      setOtpDigits(Array(OTP_LENGTH).fill(''));
       setLoading(false);
       if (passwordRecoveryActive) {
         clearPasswordRecovery();
@@ -102,15 +89,6 @@ export const AuthModal: React.FC = () => {
     setMode(nextMode);
   };
 
-  useEffect(() => {
-    if (authOpen && mode === 'verify_email_notice') {
-      const id = window.setTimeout(() => {
-        otpInputRefs.current[0]?.focus();
-      }, 40);
-      return () => window.clearTimeout(id);
-    }
-  }, [authOpen, mode]);
-
   if (!authOpen) return null;
 
   // Handles OAuth button click with honest configuration state
@@ -121,12 +99,30 @@ export const AuthModal: React.FC = () => {
 
     if (providerName === 'Google') {
       try {
-        const loginUrl = apiClient.getGoogleLoginUrl();
-        window.location.href = loginUrl;
+        const redirectTo =
+          typeof window !== 'undefined' && window.location.origin
+            ? `${window.location.origin}/`
+            : undefined;
+        const oauthRes = await apiClient.getGoogleOAuthUrl();
+        if (oauthRes.success && oauthRes.url) {
+          window.location.href = oauthRes.url;
+          return;
+        }
+        const directRes = await emailAuth.signInWithOAuth('google', redirectTo);
+        if (!directRes.ok) {
+          setErrorMessage(directRes.error);
+          setLoading(false);
+        }
         return;
       } catch {
-        setErrorMessage('Failed to connect to authentication server for Google OAuth.');
-        setLoading(false);
+        const directRes = await emailAuth.signInWithOAuth('google').catch(() => null);
+        if (!directRes || !directRes.ok) {
+          setErrorMessage(
+            (directRes && !directRes.ok ? directRes.error : null) ||
+              'Failed to initiate Google OAuth sign-in.'
+          );
+          setLoading(false);
+        }
       }
       return;
     }
@@ -156,17 +152,12 @@ export const AuthModal: React.FC = () => {
     if (loading) return;
     setErrorMessage(null);
     setInfoMessage(null);
-    setShowUnconfirmedAction(false);
 
     setLoading(true);
     try {
       const result = await emailAuth.loginWithEmailPassword(email, password);
       if (!result.ok) {
         setErrorMessage(result.error);
-        if (result.code === 'email_not_confirmed') {
-          setRegisteredEmail(email.trim());
-          setShowUnconfirmedAction(true);
-        }
         return;
       }
 
@@ -190,7 +181,6 @@ export const AuthModal: React.FC = () => {
     if (loading) return;
     setErrorMessage(null);
     setInfoMessage(null);
-    setShowUnconfirmedAction(false);
 
     setLoading(true);
     try {
@@ -211,129 +201,12 @@ export const AuthModal: React.FC = () => {
         return;
       }
 
-      if (!result.needsEmailVerification) {
-        const displayName =
-          result.meData.profile?.displayName ||
-          result.meData.profile?.username ||
-          username.trim();
-        applyVerifiedAuthSession(result.meData, 'email', {
-          toastMessage: `Welcome to 7Anime, ${displayName}!`,
-          closeAuthModal: true,
-        });
-        return;
-      }
-
-      setRegisteredEmail(result.email);
-      setOtpDigits(Array(OTP_LENGTH).fill(''));
-      setMode('verify_email_notice');
-      setResendCooldown(60);
-      setInfoMessage(
-        `We sent a 6-digit verification code to ${maskEmailAddress(result.email)}.`
-      );
-      showToast('Verification code sent! Check your inbox.');
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const otpCode = otpDigits.join('');
-
-  const handleOtpDigitChange = (index: number, rawValue: string) => {
-    const digitsOnly = rawValue.replace(/\D/g, '');
-    if (!digitsOnly) {
-      setOtpDigits((prev) => {
-        const next = [...prev];
-        next[index] = '';
-        return next;
-      });
-      return;
-    }
-
-    const startIndex = digitsOnly.length >= OTP_LENGTH ? 0 : index;
-    const chars = digitsOnly.slice(0, OTP_LENGTH - startIndex).split('');
-    setOtpDigits((prev) => {
-      const next = [...prev];
-      chars.forEach((ch, offset) => {
-        next[startIndex + offset] = ch;
-      });
-      return next;
-    });
-
-    const nextFocus = Math.min(OTP_LENGTH - 1, startIndex + chars.length);
-    otpInputRefs.current[nextFocus]?.focus();
-  };
-
-  const handleOtpKeyDown = (index: number, e: React.KeyboardEvent<HTMLInputElement>) => {
-    if (e.key === 'Backspace') {
-      if (otpDigits[index]) {
-        e.preventDefault();
-        setOtpDigits((prev) => {
-          const next = [...prev];
-          next[index] = '';
-          return next;
-        });
-      } else if (index > 0) {
-        e.preventDefault();
-        setOtpDigits((prev) => {
-          const next = [...prev];
-          next[index - 1] = '';
-          return next;
-        });
-        otpInputRefs.current[index - 1]?.focus();
-      }
-      return;
-    }
-
-    if (e.key === 'ArrowLeft' && index > 0) {
-      e.preventDefault();
-      otpInputRefs.current[index - 1]?.focus();
-    } else if (e.key === 'ArrowRight' && index < OTP_LENGTH - 1) {
-      e.preventDefault();
-      otpInputRefs.current[index + 1]?.focus();
-    }
-  };
-
-  const handleOtpPaste = (index: number, e: React.ClipboardEvent<HTMLInputElement>) => {
-    const pasted = e.clipboardData.getData('text').replace(/\D/g, '');
-    if (!pasted) return;
-    e.preventDefault();
-
-    const startIndex = pasted.length >= OTP_LENGTH ? 0 : index;
-    const chars = pasted.slice(0, OTP_LENGTH - startIndex).split('');
-    setOtpDigits((prev) => {
-      const next = [...prev];
-      chars.forEach((ch, offset) => {
-        next[startIndex + offset] = ch;
-      });
-      return next;
-    });
-
-    const targetIndex = Math.min(OTP_LENGTH - 1, startIndex + chars.length - 1);
-    otpInputRefs.current[targetIndex]?.focus();
-  };
-
-  const handleVerifyOtpSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setErrorMessage(null);
-    setInfoMessage(null);
-
-    setLoading(true);
-    try {
-      const result = await emailAuth.verifySignupOtp(registeredEmail, otpCode);
-      if (!result.ok) {
-        setErrorMessage(result.error);
-        return;
-      }
-
       const displayName =
         result.meData.profile?.displayName ||
         result.meData.profile?.username ||
-        (result.meData.user.user_metadata?.username as string) ||
-        (result.meData.user.email ? result.meData.user.email.split('@')[0] : 'Viewer');
-
-      setOtpDigits(Array(OTP_LENGTH).fill(''));
+        username.trim();
       applyVerifiedAuthSession(result.meData, 'email', {
-        toastMessage: `Email verified! Welcome to 7Anime, ${displayName}!`,
+        toastMessage: `Welcome to 7Anime, ${displayName}!`,
         closeAuthModal: true,
       });
     } finally {
@@ -384,34 +257,6 @@ export const AuthModal: React.FC = () => {
     }
   };
 
-  const handleResendVerification = async () => {
-    if (resendCooldown > 0 || !registeredEmail || loading) return;
-    setErrorMessage(null);
-    setInfoMessage(null);
-    setLoading(true);
-    try {
-      const redirectTo =
-        typeof window !== 'undefined' && window.location.origin
-          ? `${window.location.origin}/`
-          : undefined;
-      const result = await emailAuth.resendSignupVerification(
-        registeredEmail,
-        redirectTo
-      );
-      if (!result.ok) {
-        setErrorMessage(result.error);
-        return;
-      }
-      setOtpDigits(Array(OTP_LENGTH).fill(''));
-      setResendCooldown(60);
-      setInfoMessage(result.message);
-      showToast('New verification code sent');
-      otpInputRefs.current[0]?.focus();
-    } finally {
-      setLoading(false);
-    }
-  };
-
   return createPortal(
     <div
       className="ytdlg-scrim"
@@ -455,14 +300,12 @@ export const AuthModal: React.FC = () => {
             {mode === 'login' && 'Sign in to 7Anime'}
             {mode === 'register' && 'Create your 7Anime Account'}
             {mode === 'forgot_password' && 'Reset your Password'}
-            {mode === 'verify_email_notice' && 'Verify your Email'}
             {mode === 'update_password' && 'Set a New Password'}
           </h2>
           <p style={{ margin: 0, fontSize: 13, color: 'rgba(255, 255, 255, 0.58)', lineHeight: 1.45 }}>
             {mode === 'login' && 'Sync your anime watchlists, history, and custom bookmarks.'}
             {mode === 'register' && 'Join millions of anime fans. Free forever with zero ads.'}
             {mode === 'forgot_password' && 'Enter your email to receive recovery instructions.'}
-            {mode === 'verify_email_notice' && 'One final step to secure your 7Anime account.'}
             {mode === 'update_password' && 'Enter a new password of at least 8 characters.'}
           </p>
         </div>
@@ -488,33 +331,6 @@ export const AuthModal: React.FC = () => {
             <AlertCircle size={16} style={{ flexShrink: 0, marginTop: 1 }} />
             <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
               <span>{errorMessage}</span>
-              {showUnconfirmedAction && registeredEmail && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setShowUnconfirmedAction(false);
-                    setErrorMessage(null);
-                    setOtpDigits(Array(OTP_LENGTH).fill(''));
-                    setInfoMessage(
-                      `Enter the 6-digit verification code sent to ${maskEmailAddress(registeredEmail)}, or request a new code.`
-                    );
-                    setMode('verify_email_notice');
-                  }}
-                  style={{
-                    alignSelf: 'flex-start',
-                    border: 0,
-                    background: 'transparent',
-                    color: '#93c5fd',
-                    fontSize: 12,
-                    fontWeight: 600,
-                    cursor: 'pointer',
-                    padding: 0,
-                    textDecoration: 'underline',
-                  }}
-                >
-                  Enter verification code / Resend OTP
-                </button>
-              )}
             </div>
           </div>
         )}
@@ -550,6 +366,7 @@ export const AuthModal: React.FC = () => {
             <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginBottom: 18 }}>
               <button
                 type="button"
+                className="lg-luminous-btn"
                 onClick={() => handleOAuthClick('Google')}
                 disabled={loading}
                 style={{
@@ -559,13 +376,9 @@ export const AuthModal: React.FC = () => {
                   minHeight: 44,
                   padding: '0 16px',
                   borderRadius: 999,
-                  border: '1px solid rgba(255, 255, 255, 0.12)',
-                  background: 'rgba(255, 255, 255, 0.05)',
-                  color: '#ffffff',
                   fontSize: 13,
                   fontWeight: 600,
                   cursor: loading ? 'not-allowed' : 'pointer',
-                  transition: 'background 0.15s ease',
                 }}
               >
                 <span style={{ display: 'inline-flex', alignItems: 'center', gap: 12 }}>
@@ -577,11 +390,12 @@ export const AuthModal: React.FC = () => {
                   </svg>
                   <span>Continue with Google</span>
                 </span>
-                <ArrowRight size={14} style={{ opacity: 0.5 }} />
+                <ArrowRight size={14} style={{ opacity: 0.7 }} />
               </button>
 
               <button
                 type="button"
+                className="lg-luminous-btn"
                 onClick={() => handleOAuthClick('Discord')}
                 disabled={loading}
                 style={{
@@ -591,13 +405,9 @@ export const AuthModal: React.FC = () => {
                   minHeight: 44,
                   padding: '0 16px',
                   borderRadius: 999,
-                  border: '1px solid rgba(255, 255, 255, 0.12)',
-                  background: 'rgba(255, 255, 255, 0.05)',
-                  color: '#ffffff',
                   fontSize: 13,
                   fontWeight: 600,
                   cursor: loading ? 'not-allowed' : 'pointer',
-                  transition: 'background 0.15s ease',
                 }}
               >
                 <span style={{ display: 'inline-flex', alignItems: 'center', gap: 12 }}>
@@ -606,7 +416,7 @@ export const AuthModal: React.FC = () => {
                   </svg>
                   <span>Continue with Discord</span>
                 </span>
-                <ArrowRight size={14} style={{ opacity: 0.5 }} />
+                <ArrowRight size={14} style={{ opacity: 0.7 }} />
               </button>
             </div>
 
@@ -694,14 +504,12 @@ export const AuthModal: React.FC = () => {
 
               <button
                 type="submit"
+                className="lg-luminous-btn"
                 disabled={loading}
                 style={{
                   height: 42,
                   marginTop: 4,
                   borderRadius: 999,
-                  border: 0,
-                  background: '#ffffff',
-                  color: '#09090b',
                   fontSize: 13.5,
                   fontWeight: 700,
                   cursor: loading ? 'not-allowed' : 'pointer',
@@ -710,7 +518,6 @@ export const AuthModal: React.FC = () => {
                   justifyContent: 'center',
                   gap: 8,
                   opacity: loading ? 0.65 : 1,
-                  transition: 'opacity 0.2s ease',
                 }}
               >
                 {loading && <Loader2 size={16} className="animate-spin" />}
@@ -856,14 +663,12 @@ export const AuthModal: React.FC = () => {
 
             <button
               type="submit"
+              className="lg-luminous-btn"
               disabled={loading}
               style={{
                 height: 42,
                 marginTop: 6,
                 borderRadius: 999,
-                border: 0,
-                background: '#ffffff',
-                color: '#09090b',
                 fontSize: 13.5,
                 fontWeight: 700,
                 cursor: loading ? 'not-allowed' : 'pointer',
@@ -926,14 +731,12 @@ export const AuthModal: React.FC = () => {
 
             <button
               type="submit"
+              className="lg-luminous-btn"
               disabled={loading}
               style={{
                 height: 42,
                 marginTop: 4,
                 borderRadius: 999,
-                border: 0,
-                background: '#ffffff',
-                color: '#09090b',
                 fontSize: 13.5,
                 fontWeight: 700,
                 cursor: loading ? 'not-allowed' : 'pointer',
@@ -967,193 +770,6 @@ export const AuthModal: React.FC = () => {
               <ArrowLeft size={14} />
               <span>Back to Sign In</span>
             </button>
-          </form>
-        )}
-
-        {/* ============================================================== */}
-        {/* VIEW: EMAIL OTP VERIFICATION                                   */}
-        {/* ============================================================== */}
-        {mode === 'verify_email_notice' && (
-          <form onSubmit={handleVerifyOtpSubmit} noValidate style={{ textAlign: 'center', padding: '6px 0' }}>
-            <div
-              style={{
-                width: 54,
-                height: 54,
-                borderRadius: '50%',
-                background: 'rgba(96, 165, 250, 0.14)',
-                border: '1px solid rgba(96, 165, 250, 0.3)',
-                color: '#60a5fa',
-                display: 'inline-grid',
-                placeItems: 'center',
-                marginBottom: 14,
-              }}
-            >
-              <ShieldCheck size={24} />
-            </div>
-
-            <h3 style={{ margin: '0 0 6px', fontSize: 16.5, fontWeight: 700, color: '#ffffff' }}>
-              Enter your 6-digit code
-            </h3>
-            <p style={{ margin: '0 0 18px', fontSize: 13, color: 'rgba(255, 255, 255, 0.65)', lineHeight: 1.5 }}>
-              We sent a 6-digit verification code to{' '}
-              <strong style={{ color: '#ffffff' }}>{maskEmailAddress(registeredEmail)}</strong>. Enter it below to
-              activate your 7Anime account.
-            </p>
-
-            {/* Six-digit OTP input grid */}
-            <div
-              role="group"
-              aria-label="Six-digit verification code"
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                gap: 7,
-                marginBottom: 18,
-              }}
-            >
-              {otpDigits.map((digit, index) => (
-                <input
-                  key={index}
-                  ref={(el) => {
-                    otpInputRefs.current[index] = el;
-                  }}
-                  type="text"
-                  inputMode="numeric"
-                  autoComplete={index === 0 ? 'one-time-code' : 'off'}
-                  pattern="[0-9]*"
-                  maxLength={OTP_LENGTH}
-                  value={digit}
-                  disabled={loading}
-                  aria-label={`Verification digit ${index + 1} of ${OTP_LENGTH}`}
-                  onChange={(e) => handleOtpDigitChange(index, e.target.value)}
-                  onKeyDown={(e) => handleOtpKeyDown(index, e)}
-                  onPaste={(e) => handleOtpPaste(index, e)}
-                  onFocus={(e) => e.currentTarget.select()}
-                  style={{
-                    width: 'clamp(40px, 12vw, 48px)',
-                    height: 50,
-                    borderRadius: 12,
-                    border: digit
-                      ? '1px solid rgba(138, 196, 255, 0.6)'
-                      : '1px solid rgba(255, 255, 255, 0.14)',
-                    background: digit ? 'rgba(138, 196, 255, 0.08)' : 'rgba(255, 255, 255, 0.05)',
-                    color: '#ffffff',
-                    fontSize: 20,
-                    fontWeight: 700,
-                    fontVariantNumeric: 'tabular-nums',
-                    textAlign: 'center',
-                    outline: 'none',
-                    transition: 'border-color 0.15s ease, background 0.15s ease',
-                  }}
-                />
-              ))}
-            </div>
-
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-              <button
-                type="submit"
-                disabled={loading || otpCode.length !== OTP_LENGTH}
-                style={{
-                  height: 42,
-                  borderRadius: 999,
-                  border: 0,
-                  background: '#ffffff',
-                  color: '#09090b',
-                  fontSize: 13.5,
-                  fontWeight: 700,
-                  cursor: loading || otpCode.length !== OTP_LENGTH ? 'not-allowed' : 'pointer',
-                  opacity: loading || otpCode.length !== OTP_LENGTH ? 0.55 : 1,
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  gap: 8,
-                  transition: 'opacity 0.15s ease',
-                }}
-              >
-                {loading && <Loader2 size={16} className="animate-spin" />}
-                <span>{loading ? 'Verifying code...' : 'Verify & Activate Account'}</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={handleResendVerification}
-                disabled={loading || resendCooldown > 0}
-                style={{
-                  height: 40,
-                  borderRadius: 999,
-                  border: '1px solid rgba(255, 255, 255, 0.15)',
-                  background: 'rgba(255, 255, 255, 0.06)',
-                  color:
-                    resendCooldown > 0 || loading
-                      ? 'rgba(255, 255, 255, 0.42)'
-                      : '#ffffff',
-                  fontSize: 13,
-                  fontWeight: 600,
-                  cursor:
-                    resendCooldown > 0 || loading
-                      ? 'not-allowed'
-                      : 'pointer',
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  gap: 8,
-                }}
-              >
-                <RefreshCw size={14} />
-                <span>
-                  {resendCooldown > 0 ? `Resend code in ${resendCooldown}s` : 'Resend verification code'}
-                </span>
-              </button>
-
-              <div style={{ display: 'flex', justifyContent: 'center', gap: 16, marginTop: 4 }}>
-                <button
-                  type="button"
-                  disabled={loading}
-                  onClick={() => {
-                    setErrorMessage(null);
-                    setInfoMessage(null);
-                    setOtpDigits(Array(OTP_LENGTH).fill(''));
-                    setPassword('');
-                    setConfirmPassword('');
-                    setMode('register');
-                  }}
-                  style={{
-                    height: 36,
-                    border: 0,
-                    background: 'transparent',
-                    color: 'rgba(255, 255, 255, 0.72)',
-                    fontSize: 12.5,
-                    fontWeight: 500,
-                    cursor: loading ? 'not-allowed' : 'pointer',
-                  }}
-                >
-                  Edit registration
-                </button>
-
-                <button
-                  type="button"
-                  disabled={loading}
-                  onClick={() => {
-                    setErrorMessage(null);
-                    setInfoMessage(null);
-                    setOtpDigits(Array(OTP_LENGTH).fill(''));
-                    setMode('login');
-                  }}
-                  style={{
-                    height: 36,
-                    border: 0,
-                    background: 'transparent',
-                    color: '#60a5fa',
-                    fontSize: 12.5,
-                    fontWeight: 500,
-                    cursor: loading ? 'not-allowed' : 'pointer',
-                  }}
-                >
-                  Return to Sign In
-                </button>
-              </div>
-            </div>
           </form>
         )}
 
@@ -1237,14 +853,12 @@ export const AuthModal: React.FC = () => {
 
             <button
               type="submit"
+              className="lg-luminous-btn"
               disabled={loading}
               style={{
                 height: 42,
                 marginTop: 6,
                 borderRadius: 999,
-                border: 0,
-                background: '#ffffff',
-                color: '#09090b',
                 fontSize: 13.5,
                 fontWeight: 700,
                 cursor: loading ? 'not-allowed' : 'pointer',
@@ -1312,16 +926,25 @@ export const ReportModal: React.FC = () => {
         </div>
 
         <form onSubmit={submit} style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-          <select
-            value={reason}
-            onChange={(e) => setReason(e.target.value)}
-            className="ytdlg-field"
-          >
-            <option value="Broken video or audio sync">Broken video or audio sync</option>
-            <option value="Missing subtitles">Missing subtitles</option>
-            <option value="Wrong episode mapping">Wrong episode mapping</option>
-            <option value="UI bug or layout issue">UI bug or layout issue</option>
-          </select>
+          <GlassDropdownMenu>
+            <GlassDropdownMenuTrigger className="ytdlg-field flex items-center justify-between !w-full !h-10 !px-3.5 text-left">
+              <span className="truncate">{reason}</span>
+              <ChevronDown size={15} className="opacity-70 shrink-0" />
+            </GlassDropdownMenuTrigger>
+            <GlassDropdownMenuContent align="start" className="min-w-[260px]">
+              {[
+                'Broken video or audio sync',
+                'Missing subtitles',
+                'Wrong episode mapping',
+                'UI bug or layout issue',
+              ].map((opt) => (
+                <GlassDropdownMenuItem key={opt} onSelect={() => setReason(opt)}>
+                  <span className="flex-1">{opt}</span>
+                  {reason === opt && <Check size={14} />}
+                </GlassDropdownMenuItem>
+              ))}
+            </GlassDropdownMenuContent>
+          </GlassDropdownMenu>
           <textarea
             rows={4}
             value={details}
@@ -1331,12 +954,10 @@ export const ReportModal: React.FC = () => {
           />
           <button
             type="submit"
+            className="lg-luminous-btn"
             style={{
               height: 40,
               borderRadius: 999,
-              border: 0,
-              background: '#ffffff',
-              color: '#09090b',
               fontWeight: 700,
               cursor: 'pointer',
             }}
@@ -1423,12 +1044,10 @@ export const RequestAnimeDialog: React.FC = () => {
             />
             <button
               type="submit"
+              className="lg-luminous-btn"
               style={{
                 height: 40,
                 borderRadius: 999,
-                border: 0,
-                background: '#ffffff',
-                color: '#09090b',
                 fontWeight: 700,
                 cursor: 'pointer',
               }}

@@ -7,6 +7,12 @@ import type { AnimeSortKey, AnimeTitle, BrowseFilters } from '@/src/types/anime'
 import { AnimeCard } from '@/src/components/AnimeCard';
 import { AniListService, type AniListPageInfo } from '@/src/services/anilist';
 import { GridSkeleton, ErrorState, EmptyState } from '@/src/components/Skeletons';
+import {
+  GlassDropdownMenu,
+  GlassDropdownMenuContent,
+  GlassDropdownMenuItem,
+  GlassDropdownMenuTrigger,
+} from '@/src/components/liquid-glass';
 
 const SORT_OPTIONS: { value: AnimeSortKey; label: string }[] = [
   { value: 'recommended', label: 'Recommended' },
@@ -78,7 +84,6 @@ export const BrowsePage: React.FC = () => {
   const { t, contentPrefs } = useApp();
   const [searchParams, setSearchParams] = useSearchParams();
 
-  const [openMenu, setOpenMenu] = useState<string | null>(null);
   const [showAdvanced, setShowAdvanced] = useState(false);
 
   const filters: BrowseFilters = useMemo(() => {
@@ -148,7 +153,7 @@ export const BrowsePage: React.FC = () => {
     if (searchDraft === filters.q) return;
     const timer = window.setTimeout(() => {
       setParam('q', searchDraft.trim() || null);
-    }, 280);
+    }, 150);
     return () => window.clearTimeout(timer);
   }, [searchDraft]);
 
@@ -212,17 +217,7 @@ export const BrowsePage: React.FC = () => {
   const sortLabel = SORT_OPTIONS.find((s) => s.value === filters.sort)?.label ?? 'Trending';
 
   return (
-    <div className="page-shell" onClick={() => setOpenMenu(null)}>
-      {openMenu !== null && (
-        <div
-          className="sheet-mobile-scrim"
-          style={{ zIndex: 2340 }}
-          onClick={(e) => {
-            e.stopPropagation();
-            setOpenMenu(null);
-          }}
-        />
-      )}
+    <div className="page-shell">
       <div className="page-header">
         <div className="page-header__left">
           <h1 className="page-title">{t('browse.title')}</h1>
@@ -271,299 +266,203 @@ export const BrowsePage: React.FC = () => {
         </div>
 
         {/* Sort */}
-        <div style={{ position: 'relative' }}>
-          <button
-            type="button"
-            className="browse-facet-btn"
-            onClick={() => setOpenMenu((m) => (m === 'sort' ? null : 'sort'))}
-          >
+        <GlassDropdownMenu>
+          <GlassDropdownMenuTrigger className="browse-facet-btn !h-9 !px-3.5">
             <span>{sortLabel}</span>
             <ChevronDown size={14} />
-          </button>
-          {openMenu === 'sort' && (
-            <div className="facet-popover">
-              {SORT_OPTIONS.map((opt) => (
-                <button
-                  key={opt.value}
-                  type="button"
-                  className={`row-inline-opt ${filters.sort === opt.value ? 'active' : ''}`}
-                  onClick={() => {
-                    setParam('sort', opt.value);
-                    setOpenMenu(null);
-                  }}
-                >
-                  <span>{opt.label}</span>
-                  {filters.sort === opt.value && <Check size={14} />}
-                </button>
-              ))}
-            </div>
-          )}
-        </div>
+          </GlassDropdownMenuTrigger>
+          <GlassDropdownMenuContent align="start">
+            {SORT_OPTIONS.map((opt) => (
+              <GlassDropdownMenuItem
+                key={opt.value}
+                onSelect={() => setParam('sort', opt.value)}
+              >
+                <span className="flex-1">{opt.label}</span>
+                {filters.sort === opt.value && <Check size={14} />}
+              </GlassDropdownMenuItem>
+            ))}
+          </GlassDropdownMenuContent>
+        </GlassDropdownMenu>
 
-        {/* Genres */}
-        <div style={{ position: 'relative' }}>
-          <button
-            type="button"
-            className={`browse-facet-btn is-plain ${filters.genres.length ? 'has-value' : ''}`}
-            onClick={() => setOpenMenu((m) => (m === 'genres' ? null : 'genres'))}
+        {/* Genres (Multi-select) */}
+        <GlassDropdownMenu>
+          <GlassDropdownMenuTrigger
+            className={`browse-facet-btn is-plain !h-9 !px-3.5 ${filters.genres.length ? 'has-value' : ''}`}
           >
             <span>
               {filters.genres.length ? `${t('browse.genres')} (${filters.genres.length})` : t('browse.genres')}
             </span>
             <ChevronDown size={14} />
-          </button>
-          {openMenu === 'genres' && (
-            <div className="facet-popover">
-              {OFFICIAL_ANILIST_GENRES.map((genreName) => {
-                const active = filters.genres.includes(genreName);
-                return (
-                  <button
-                    key={genreName}
-                    type="button"
-                    className={`row-inline-opt ${active ? 'active' : ''}`}
-                    onClick={() => toggleMulti('genre', filters.genres, genreName)}
-                  >
-                    <span>{genreName}</span>
-                    {active && <Check size={14} />}
-                  </button>
-                );
-              })}
-            </div>
-          )}
-        </div>
+          </GlassDropdownMenuTrigger>
+          <GlassDropdownMenuContent align="start">
+            {OFFICIAL_ANILIST_GENRES.map((genreName) => {
+              const active = filters.genres.includes(genreName);
+              return (
+                <GlassDropdownMenuItem
+                  key={genreName}
+                  onSelect={(e) => {
+                    e.preventDefault();
+                    toggleMulti('genre', filters.genres, genreName);
+                  }}
+                >
+                  <span className="flex-1">{genreName}</span>
+                  {active && <Check size={14} />}
+                </GlassDropdownMenuItem>
+              );
+            })}
+          </GlassDropdownMenuContent>
+        </GlassDropdownMenu>
 
-        {/* Tags */}
-        <div style={{ position: 'relative' }}>
-          <button
-            type="button"
-            className={`browse-facet-btn is-plain ${filters.tags.length ? 'has-value' : ''}`}
-            onClick={() => setOpenMenu((m) => (m === 'tags' ? null : 'tags'))}
+        {/* Tags (Multi-select) */}
+        <GlassDropdownMenu>
+          <GlassDropdownMenuTrigger
+            className={`browse-facet-btn is-plain !h-9 !px-3.5 ${filters.tags.length ? 'has-value' : ''}`}
           >
             <span>{filters.tags.length ? `${t('browse.tags')} (${filters.tags.length})` : t('browse.tags')}</span>
             <ChevronDown size={14} />
-          </button>
-          {openMenu === 'tags' && (
-            <div className="facet-popover">
-              {CURATED_ANILIST_TAGS.map((tagName) => {
-                const active = filters.tags.includes(tagName);
-                return (
-                  <button
-                    key={tagName}
-                    type="button"
-                    className={`row-inline-opt ${active ? 'active' : ''}`}
-                    onClick={() => toggleMulti('tag', filters.tags, tagName)}
-                  >
-                    <span>{tagName}</span>
-                    {active && <Check size={14} />}
-                  </button>
-                );
-              })}
-            </div>
-          )}
-        </div>
+          </GlassDropdownMenuTrigger>
+          <GlassDropdownMenuContent align="start">
+            {CURATED_ANILIST_TAGS.map((tagName) => {
+              const active = filters.tags.includes(tagName);
+              return (
+                <GlassDropdownMenuItem
+                  key={tagName}
+                  onSelect={(e) => {
+                    e.preventDefault();
+                    toggleMulti('tag', filters.tags, tagName);
+                  }}
+                >
+                  <span className="flex-1">{tagName}</span>
+                  {active && <Check size={14} />}
+                </GlassDropdownMenuItem>
+              );
+            })}
+          </GlassDropdownMenuContent>
+        </GlassDropdownMenu>
 
         {/* Studio */}
-        <div style={{ position: 'relative' }}>
-          <button
-            type="button"
-            className={`browse-facet-btn is-plain ${filters.studio ? 'has-value' : ''}`}
-            onClick={() => setOpenMenu((m) => (m === 'studio' ? null : 'studio'))}
+        <GlassDropdownMenu>
+          <GlassDropdownMenuTrigger
+            className={`browse-facet-btn is-plain !h-9 !px-3.5 ${filters.studio ? 'has-value' : ''}`}
           >
             <span>{filters.studio || t('browse.studio')}</span>
             <ChevronDown size={14} />
-          </button>
-          {openMenu === 'studio' && (
-            <div className="facet-popover">
-              <button
-                type="button"
-                className={`row-inline-opt ${!filters.studio ? 'active' : ''}`}
-                onClick={() => {
-                  setParam('studio', null);
-                  setOpenMenu(null);
-                }}
+          </GlassDropdownMenuTrigger>
+          <GlassDropdownMenuContent align="start">
+            <GlassDropdownMenuItem onSelect={() => setParam('studio', null)}>
+              <span className="flex-1">Any studio</span>
+              {!filters.studio && <Check size={14} />}
+            </GlassDropdownMenuItem>
+            {FACETS.studios.slice(0, 30).map((st) => (
+              <GlassDropdownMenuItem
+                key={st.name}
+                onSelect={() => setParam('studio', st.name)}
               >
-                Any studio
-              </button>
-              {FACETS.studios.slice(0, 30).map((st) => (
-                <button
-                  key={st.name}
-                  type="button"
-                  className={`row-inline-opt ${filters.studio === st.name ? 'active' : ''}`}
-                  onClick={() => {
-                    setParam('studio', st.name);
-                    setOpenMenu(null);
-                  }}
-                >
-                  <span>{st.name}</span>
-                  {filters.studio === st.name && <Check size={14} />}
-                </button>
-              ))}
-            </div>
-          )}
-        </div>
+                <span className="flex-1">{st.name}</span>
+                {filters.studio === st.name && <Check size={14} />}
+              </GlassDropdownMenuItem>
+            ))}
+          </GlassDropdownMenuContent>
+        </GlassDropdownMenu>
 
         {/* Year */}
-        <div style={{ position: 'relative' }}>
-          <button
-            type="button"
-            className={`browse-facet-btn is-plain ${filters.year ? 'has-value' : ''}`}
-            onClick={() => setOpenMenu((m) => (m === 'year' ? null : 'year'))}
+        <GlassDropdownMenu>
+          <GlassDropdownMenuTrigger
+            className={`browse-facet-btn is-plain !h-9 !px-3.5 ${filters.year ? 'has-value' : ''}`}
           >
             <span>{filters.year || t('browse.year')}</span>
             <ChevronDown size={14} />
-          </button>
-          {openMenu === 'year' && (
-            <div className="facet-popover">
-              <button
-                type="button"
-                className="row-inline-opt"
-                onClick={() => {
-                  setParam('year', null);
-                  setOpenMenu(null);
-                }}
+          </GlassDropdownMenuTrigger>
+          <GlassDropdownMenuContent align="start">
+            <GlassDropdownMenuItem onSelect={() => setParam('year', null)}>
+              <span className="flex-1">Any year</span>
+              {!filters.year && <Check size={14} />}
+            </GlassDropdownMenuItem>
+            {years.map((y) => (
+              <GlassDropdownMenuItem
+                key={y}
+                onSelect={() => setParam('year', String(y))}
               >
-                Any year
-              </button>
-              {years.map((y) => (
-                <button
-                  key={y}
-                  type="button"
-                  className={`row-inline-opt ${filters.year === String(y) ? 'active' : ''}`}
-                  onClick={() => {
-                    setParam('year', String(y));
-                    setOpenMenu(null);
-                  }}
-                >
-                  {y}
-                </button>
-              ))}
-            </div>
-          )}
-        </div>
+                <span className="flex-1">{y}</span>
+                {filters.year === String(y) && <Check size={14} />}
+              </GlassDropdownMenuItem>
+            ))}
+          </GlassDropdownMenuContent>
+        </GlassDropdownMenu>
 
         {/* Season */}
-        <div style={{ position: 'relative' }}>
-          <button
-            type="button"
-            className={`browse-facet-btn is-plain ${filters.season ? 'has-value' : ''}`}
-            onClick={() => setOpenMenu((m) => (m === 'season' ? null : 'season'))}
+        <GlassDropdownMenu>
+          <GlassDropdownMenuTrigger
+            className={`browse-facet-btn is-plain !h-9 !px-3.5 ${filters.season ? 'has-value' : ''}`}
           >
             <span>{filters.season || t('browse.season')}</span>
             <ChevronDown size={14} />
-          </button>
-          {openMenu === 'season' && (
-            <div className="facet-popover">
-              <button
-                type="button"
-                className="row-inline-opt"
-                onClick={() => {
-                  setParam('season', null);
-                  setOpenMenu(null);
-                }}
-              >
-                Any season
-              </button>
-              {SEASONS.map((s) => (
-                <button
-                  key={s}
-                  type="button"
-                  className={`row-inline-opt ${filters.season === s ? 'active' : ''}`}
-                  onClick={() => {
-                    setParam('season', s);
-                    setOpenMenu(null);
-                  }}
-                >
-                  {s}
-                </button>
-              ))}
-            </div>
-          )}
-        </div>
+          </GlassDropdownMenuTrigger>
+          <GlassDropdownMenuContent align="start">
+            <GlassDropdownMenuItem onSelect={() => setParam('season', null)}>
+              <span className="flex-1">Any season</span>
+              {!filters.season && <Check size={14} />}
+            </GlassDropdownMenuItem>
+            {SEASONS.map((s) => (
+              <GlassDropdownMenuItem key={s} onSelect={() => setParam('season', s)}>
+                <span className="flex-1">{s}</span>
+                {filters.season === s && <Check size={14} />}
+              </GlassDropdownMenuItem>
+            ))}
+          </GlassDropdownMenuContent>
+        </GlassDropdownMenu>
 
         {/* Format */}
-        <div style={{ position: 'relative' }}>
-          <button
-            type="button"
-            className={`browse-facet-btn is-plain ${filters.format ? 'has-value' : ''}`}
-            onClick={() => setOpenMenu((m) => (m === 'format' ? null : 'format'))}
+        <GlassDropdownMenu>
+          <GlassDropdownMenuTrigger
+            className={`browse-facet-btn is-plain !h-9 !px-3.5 ${filters.format ? 'has-value' : ''}`}
           >
             <span>{filters.format || t('browse.format')}</span>
             <ChevronDown size={14} />
-          </button>
-          {openMenu === 'format' && (
-            <div className="facet-popover">
-              <button
-                type="button"
-                className="row-inline-opt"
-                onClick={() => {
-                  setParam('format', null);
-                  setOpenMenu(null);
-                }}
-              >
-                Any format
-              </button>
-              {FORMATS.map((f) => (
-                <button
-                  key={f}
-                  type="button"
-                  className={`row-inline-opt ${filters.format.toUpperCase() === f ? 'active' : ''}`}
-                  onClick={() => {
-                    setParam('format', f);
-                    setOpenMenu(null);
-                  }}
-                >
-                  {f}
-                </button>
-              ))}
-            </div>
-          )}
-        </div>
+          </GlassDropdownMenuTrigger>
+          <GlassDropdownMenuContent align="start">
+            <GlassDropdownMenuItem onSelect={() => setParam('format', null)}>
+              <span className="flex-1">Any format</span>
+              {!filters.format && <Check size={14} />}
+            </GlassDropdownMenuItem>
+            {FORMATS.map((f) => (
+              <GlassDropdownMenuItem key={f} onSelect={() => setParam('format', f)}>
+                <span className="flex-1">{f}</span>
+                {filters.format.toUpperCase() === f && <Check size={14} />}
+              </GlassDropdownMenuItem>
+            ))}
+          </GlassDropdownMenuContent>
+        </GlassDropdownMenu>
 
         {/* Status */}
-        <div style={{ position: 'relative' }}>
-          <button
-            type="button"
-            className={`browse-facet-btn is-plain ${filters.status ? 'has-value' : ''}`}
-            onClick={() => setOpenMenu((m) => (m === 'status' ? null : 'status'))}
+        <GlassDropdownMenu>
+          <GlassDropdownMenuTrigger
+            className={`browse-facet-btn is-plain !h-9 !px-3.5 ${filters.status ? 'has-value' : ''}`}
           >
             <span>{filters.status || t('browse.status')}</span>
             <ChevronDown size={14} />
-          </button>
-          {openMenu === 'status' && (
-            <div className="facet-popover">
-              <button
-                type="button"
-                className="row-inline-opt"
-                onClick={() => {
-                  setParam('status', null);
-                  setOpenMenu(null);
-                }}
+          </GlassDropdownMenuTrigger>
+          <GlassDropdownMenuContent align="start">
+            <GlassDropdownMenuItem onSelect={() => setParam('status', null)}>
+              <span className="flex-1">Any status</span>
+              {!filters.status && <Check size={14} />}
+            </GlassDropdownMenuItem>
+            {STATUSES.map((st) => (
+              <GlassDropdownMenuItem
+                key={st}
+                onSelect={() => setParam('status', st.toLowerCase())}
               >
-                Any status
-              </button>
-              {STATUSES.map((st) => (
-                <button
-                  key={st}
-                  type="button"
-                  className={`row-inline-opt ${filters.status.toLowerCase() === st.toLowerCase() ? 'active' : ''}`}
-                  onClick={() => {
-                    setParam('status', st.toLowerCase());
-                    setOpenMenu(null);
-                  }}
-                >
-                  {st}
-                </button>
-              ))}
-            </div>
-          )}
-        </div>
+                <span className="flex-1">{st}</span>
+                {filters.status.toLowerCase() === st.toLowerCase() && <Check size={14} />}
+              </GlassDropdownMenuItem>
+            ))}
+          </GlassDropdownMenuContent>
+        </GlassDropdownMenu>
 
         {/* Language */}
-        <div style={{ position: 'relative' }}>
-          <button
-            type="button"
-            className={`browse-facet-btn is-plain ${filters.language !== 'any' ? 'has-value' : ''}`}
-            onClick={() => setOpenMenu((m) => (m === 'lang' ? null : 'lang'))}
+        <GlassDropdownMenu>
+          <GlassDropdownMenuTrigger
+            className={`browse-facet-btn is-plain !h-9 !px-3.5 ${filters.language !== 'any' ? 'has-value' : ''}`}
           >
             <span>
               {filters.language === 'sub'
@@ -573,29 +472,23 @@ export const BrowsePage: React.FC = () => {
                   : t('browse.language')}
             </span>
             <ChevronDown size={14} />
-          </button>
-          {openMenu === 'lang' && (
-            <div className="facet-popover">
-              {[
-                { v: 'any', l: 'Any language' },
-                { v: 'sub', l: 'Subtitled (CC)' },
-                { v: 'dub', l: 'Dubbed' },
-              ].map((opt) => (
-                <button
-                  key={opt.v}
-                  type="button"
-                  className={`row-inline-opt ${filters.language === opt.v ? 'active' : ''}`}
-                  onClick={() => {
-                    setParam('lang', opt.v === 'any' ? null : opt.v);
-                    setOpenMenu(null);
-                  }}
-                >
-                  {opt.l}
-                </button>
-              ))}
-            </div>
-          )}
-        </div>
+          </GlassDropdownMenuTrigger>
+          <GlassDropdownMenuContent align="start">
+            {[
+              { v: 'any', l: 'Any language' },
+              { v: 'sub', l: 'Subtitled (CC)' },
+              { v: 'dub', l: 'Dubbed' },
+            ].map((opt) => (
+              <GlassDropdownMenuItem
+                key={opt.v}
+                onSelect={() => setParam('lang', opt.v === 'any' ? null : opt.v)}
+              >
+                <span className="flex-1">{opt.l}</span>
+                {filters.language === opt.v && <Check size={14} />}
+              </GlassDropdownMenuItem>
+            ))}
+          </GlassDropdownMenuContent>
+        </GlassDropdownMenu>
 
         <button
           type="button"
@@ -620,33 +513,55 @@ export const BrowsePage: React.FC = () => {
         >
           <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13 }}>
             <span>Min score:</span>
-            <select
-              className="watch-panel__select"
-              style={{ width: 110 }}
-              value={filters.minScore}
-              onChange={(e) => setParam('minScore', e.target.value || null)}
-            >
-              <option value="">Any</option>
-              <option value="7">7.0+</option>
-              <option value="7.5">7.5+</option>
-              <option value="8">8.0+</option>
-              <option value="8.5">8.5+</option>
-            </select>
+            <GlassDropdownMenu>
+              <GlassDropdownMenuTrigger className="browse-facet-btn is-plain !h-8 !px-3 !text-xs">
+                <span>{filters.minScore ? `${filters.minScore}+` : 'Any'}</span>
+                <ChevronDown size={13} />
+              </GlassDropdownMenuTrigger>
+              <GlassDropdownMenuContent align="start">
+                {[
+                  { v: '', l: 'Any' },
+                  { v: '7', l: '7.0+' },
+                  { v: '7.5', l: '7.5+' },
+                  { v: '8', l: '8.0+' },
+                  { v: '8.5', l: '8.5+' },
+                ].map((opt) => (
+                  <GlassDropdownMenuItem
+                    key={opt.v || 'any'}
+                    onSelect={() => setParam('minScore', opt.v || null)}
+                  >
+                    <span className="flex-1">{opt.l}</span>
+                    {filters.minScore === opt.v && <Check size={14} />}
+                  </GlassDropdownMenuItem>
+                ))}
+              </GlassDropdownMenuContent>
+            </GlassDropdownMenu>
           </label>
           <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13 }}>
             <span>Min episodes:</span>
-            <select
-              className="watch-panel__select"
-              style={{ width: 120 }}
-              value={filters.minEpisodes}
-              onChange={(e) => setParam('minEp', e.target.value || null)}
-            >
-              <option value="">Any</option>
-              <option value="12">12+</option>
-              <option value="24">24+</option>
-              <option value="50">50+</option>
-              <option value="100">100+</option>
-            </select>
+            <GlassDropdownMenu>
+              <GlassDropdownMenuTrigger className="browse-facet-btn is-plain !h-8 !px-3 !text-xs">
+                <span>{filters.minEpisodes ? `${filters.minEpisodes}+` : 'Any'}</span>
+                <ChevronDown size={13} />
+              </GlassDropdownMenuTrigger>
+              <GlassDropdownMenuContent align="start">
+                {[
+                  { v: '', l: 'Any' },
+                  { v: '12', l: '12+' },
+                  { v: '24', l: '24+' },
+                  { v: '50', l: '50+' },
+                  { v: '100', l: '100+' },
+                ].map((opt) => (
+                  <GlassDropdownMenuItem
+                    key={opt.v || 'any'}
+                    onSelect={() => setParam('minEp', opt.v || null)}
+                  >
+                    <span className="flex-1">{opt.l}</span>
+                    {filters.minEpisodes === opt.v && <Check size={14} />}
+                  </GlassDropdownMenuItem>
+                ))}
+              </GlassDropdownMenuContent>
+            </GlassDropdownMenu>
           </label>
         </div>
       )}

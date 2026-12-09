@@ -7,7 +7,6 @@ import {
   ChevronLeft,
   ChevronRight,
   ChevronUp,
-  ExternalLink,
   Mic,
   Play,
   Star,
@@ -27,7 +26,7 @@ import {
   getOptimizedThumbProps,
   handleOptimizedImageError,
 } from '@/src/utils/optimizeImage';
-import { AniListMark, MyAnimeListMark } from './TrackerMarks';
+import { triggerLiquidShockwave } from './liquid-glass/ShockwaveEffect';
 
 interface WatchAnimeMetaProps {
   anime: AnimeTitle;
@@ -164,13 +163,14 @@ export const WatchAnimeMeta: React.FC<WatchAnimeMetaProps> = ({ anime, watchOrde
 
               <button
                 type="button"
-                className="ytw-ab-icon-btn"
+                className={`ytw-ab-icon-btn${notifyOn ? ' is-alert-active' : ''}`}
                 aria-pressed={notifyOn}
                 aria-label="Episode alerts"
                 title={notifyOn ? 'Alerts enabled' : 'Notify on new episodes'}
-                onClick={() => {
+                onClick={(e) => {
                   const next = !notifyOn;
                   const targetId = Number(anime.anilistId ?? anime.id);
+                  triggerLiquidShockwave(e.currentTarget, '178, 156, 224');
                   if (!user || !apiClient.isAuthenticated()) {
                     queueAuthAction(
                       {
@@ -350,32 +350,6 @@ export const WatchAnimeMeta: React.FC<WatchAnimeMetaProps> = ({ anime, watchOrde
       <section className="ytw-ab-trackers-section" aria-label="External links">
         <h4 className="ytw-ab-subhead">External Trackers</h4>
         <div className="ytw-ab-ext-links">
-          {anime.anilistId && (
-            <a
-              href={`https://anilist.co/anime/${anime.anilistId}`}
-              target="_blank"
-              rel="noreferrer"
-              className="ytw-ab-tracker-pill"
-            >
-              <AniListMark size={17} />
-              <span>AniList</span>
-              <ExternalLink size={11} style={{ opacity: 0.5 }} />
-            </a>
-          )}
-
-          {anime.malId && (
-            <a
-              href={`https://myanimelist.net/anime/${anime.malId}`}
-              target="_blank"
-              rel="noreferrer"
-              className="ytw-ab-tracker-pill"
-            >
-              <MyAnimeListMark size={17} />
-              <span>MyAnimeList</span>
-              <ExternalLink size={11} style={{ opacity: 0.5 }} />
-            </a>
-          )}
-
           <button
             type="button"
             className="ytw-ab-tracker-pill"

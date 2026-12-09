@@ -7,12 +7,14 @@ const metaEnv =
 
 const SUPABASE_URL = (
   metaEnv.VITE_SUPABASE_URL ||
+  metaEnv.NEXT_PUBLIC_SUPABASE_URL ||
   'https://rlimmcvdayfekbjstyod.supabase.co'
 ).trim();
 
 const SUPABASE_PUBLISHABLE_KEY = (
   metaEnv.VITE_SUPABASE_PUBLISHABLE_KEY ||
   metaEnv.VITE_SUPABASE_ANON_KEY ||
+  metaEnv.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY ||
   'sb_publishable_CRDGWovx6YFYpCJ3CUwyFg_RvFLX0rY'
 ).trim();
 
@@ -62,24 +64,27 @@ export function getSupabaseClient(): Promise<SupabaseClient> {
 }
 
 /**
- * Initiates Discord OAuth login via Supabase.
- * Redirects user to Discord authorization prompt with PKCE protection.
+ * Initiates OAuth login directly via Supabase Auth (`signInWithOAuth`) with PKCE protection.
  */
-export async function signInWithDiscord(): Promise<{
+export async function signInWithOAuthProvider(
+  provider: 'google' | 'discord',
+  customRedirectTo?: string
+): Promise<{
   data: { provider: string; url: string | null } | null;
   error: Error | null;
 }> {
   const redirectTo =
-    typeof window !== 'undefined' && window.location.origin
+    customRedirectTo ||
+    (typeof window !== 'undefined' && window.location.origin
       ? `${window.location.origin}/`
-      : 'https://www.7anime.qd.je/';
+      : 'https://www.7anime.qd.je/');
 
   const client = await getSupabaseClient();
   const { data, error } = await client.auth.signInWithOAuth({
-    provider: 'discord',
+    provider,
     options: {
       redirectTo,
-      scopes: 'identify email',
+      ...(provider === 'discord' ? { scopes: 'identify email' } : {}),
     },
   });
 
@@ -87,6 +92,17 @@ export async function signInWithDiscord(): Promise<{
     data: data ? { provider: data.provider, url: data.url } : null,
     error: error ? new Error(error.message) : null,
   };
+}
+
+/**
+ * Initiates Discord OAuth login via Supabase.
+ * Redirects user to Discord authorization prompt with PKCE protection.
+ */
+export async function signInWithDiscord(): Promise<{
+  data: { provider: string; url: string | null } | null;
+  error: Error | null;
+}> {
+  return signInWithOAuthProvider('discord');
 }
 
 /**

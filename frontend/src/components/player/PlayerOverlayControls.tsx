@@ -28,6 +28,13 @@ import { formatPlayerTime, PLAYER_SPEEDS } from './playerUtils';
 import { PlayerProgressBar } from './PlayerProgressBar';
 import { PlayerSettingsPanel, type PlayerSettingsCategory } from './PlayerSettingsPanel';
 import { RichText } from '../RichText';
+import {
+  GlassDropdownMenu,
+  GlassDropdownMenuContent,
+  GlassDropdownMenuItem,
+  GlassDropdownMenuSeparator,
+  GlassDropdownMenuTrigger,
+} from '@/src/components/liquid-glass';
 
 export type InVideoMenuId = 'quality' | 'speed' | 'audio' | 'subtitles' | 'settings' | 'advanced' | null;
 
@@ -59,6 +66,7 @@ interface PlayerOverlayControlsProps {
   audioState: AudioTrackState;
   onSelectAudioTrack: (id: number) => void;
   audioMode: 'sub' | 'dub';
+  onToggleAudioMode?: (next: 'sub' | 'dub') => void;
   supportsSubDub: boolean;
   subtitleTracks: SubtitleTrackOption[];
   selectedSubtitleTrack: number;
@@ -115,6 +123,7 @@ export const PlayerOverlayControls: React.FC<PlayerOverlayControlsProps> = ({
   audioState,
   onSelectAudioTrack,
   audioMode,
+  onToggleAudioMode,
   supportsSubDub,
   subtitleTracks,
   selectedSubtitleTrack,
@@ -144,6 +153,7 @@ export const PlayerOverlayControls: React.FC<PlayerOverlayControlsProps> = ({
 }) => {
   const isCompactViewport = useMediaQuery('(max-width: 767px), (orientation: landscape) and (max-height: 540px)');
   const useMobileSheet = isCompactViewport && !isFullscreen;
+  const useGlassNeckMenus = !isFullscreen && !useMobileSheet;
 
   const toggleMenu = (menu: Exclude<InVideoMenuId, null>, cat?: PlayerSettingsCategory) => {
     if (menu === 'advanced' && cat) {
@@ -263,7 +273,7 @@ export const PlayerOverlayControls: React.FC<PlayerOverlayControlsProps> = ({
       )}
 
       {/* Compact Quick Menu matching E:\ani.pm-main glassplayer__menu (Quality + Speed + Audio + Subtitles) */}
-      {openMenu === 'settings' && renderMenuLayer(
+      {!useGlassNeckMenus && openMenu === 'settings' && renderMenuLayer(
         <div
           className={`glassplayer__menu${isCompactViewport ? ' is-mobile-sheet' : ''}`}
           role="dialog"
@@ -369,7 +379,7 @@ export const PlayerOverlayControls: React.FC<PlayerOverlayControlsProps> = ({
       )}
 
       {/* Subtitles Track Selector Menu */}
-      {openMenu === 'subtitles' && renderMenuLayer(
+      {!useGlassNeckMenus && openMenu === 'subtitles' && renderMenuLayer(
         <div
           className={`glassplayer__menu${isCompactViewport ? ' is-mobile-sheet' : ''}`}
           role="menu"
@@ -442,7 +452,7 @@ export const PlayerOverlayControls: React.FC<PlayerOverlayControlsProps> = ({
       )}
 
       {/* Audio Track Selector Menu */}
-      {openMenu === 'audio' && renderMenuLayer(
+      {!useGlassNeckMenus && openMenu === 'audio' && renderMenuLayer(
         <div
           className={`glassplayer__menu${isCompactViewport ? ' is-mobile-sheet' : ''}`}
           role="menu"
@@ -497,7 +507,7 @@ export const PlayerOverlayControls: React.FC<PlayerOverlayControlsProps> = ({
       )}
 
       {/* Quality / Speed Direct Submenus (when opened individually) */}
-      {(openMenu === 'quality' || openMenu === 'speed') && renderMenuLayer(
+      {!useGlassNeckMenus && (openMenu === 'quality' || openMenu === 'speed') && renderMenuLayer(
         <div
           className={`glassplayer__menu${isCompactViewport ? ' is-mobile-sheet' : ''}`}
           role="menu"
@@ -711,33 +721,173 @@ export const PlayerOverlayControls: React.FC<PlayerOverlayControlsProps> = ({
           </div>
 
           <div className="glassplayer__group">
-            {(audioState.tracks.length > 0 || supportsSubDub) && (
+            {supportsSubDub && onToggleAudioMode && (
               <button
                 type="button"
-                className="glassplayer__btn glassplayer__btn--hide-xs"
-                aria-label="Audio track"
-                aria-haspopup="menu"
-                aria-expanded={openMenu === 'audio'}
-                aria-pressed={openMenu === 'audio'}
-                title="Audio track"
-                onClick={() => toggleMenu('audio')}
+                className="glassplayer__dock-pill glassplayer__btn--hide-xs"
+                aria-label={`Audio mode: ${audioMode.toUpperCase()}. Switch between SUB and DUB`}
+                title={`Switch to ${audioMode === 'sub' ? 'DUB' : 'SUB'}`}
+                onClick={() => onToggleAudioMode(audioMode === 'sub' ? 'dub' : 'sub')}
               >
-                <Headphones size={16} />
+                {audioMode.toUpperCase()}
               </button>
             )}
 
-            <button
-              type="button"
-              className="glassplayer__btn"
-              aria-label="Toggle captions"
-              aria-haspopup="menu"
-              aria-expanded={openMenu === 'subtitles'}
-              aria-pressed={selectedSubtitleTrack >= 0 || openMenu === 'subtitles'}
-              title="Subtitles (C)"
-              onClick={() => toggleMenu('subtitles')}
-            >
-              <Captions size={17} />
-            </button>
+            {qualityState && qualityState.levels.length > 1 && (
+              useGlassNeckMenus ? (
+                <GlassDropdownMenu
+                  open={openMenu === 'quality'}
+                  onOpenChange={(next) => setOpenMenu(next ? 'quality' : null)}
+                >
+                  <GlassDropdownMenuTrigger asChild>
+                    <button
+                      type="button"
+                      className="glassplayer__dock-pill glassplayer__btn--hide-sm"
+                      aria-label="Select video quality"
+                      title="Video quality"
+                    >
+                      {qualityState.autoMode
+                        ? 'Auto'
+                        : qualityState.levels.find((l) => l.index === qualityState.selectedLevel)?.label ?? 'HD'}
+                    </button>
+                  </GlassDropdownMenuTrigger>
+                  <GlassDropdownMenuContent align="end">
+                    <GlassDropdownMenuItem onSelect={() => onSelectQuality(-1)}>
+                      <span className="flex-1">Auto</span>
+                      {qualityState.autoMode && <Check size={14} />}
+                    </GlassDropdownMenuItem>
+                    {[...qualityState.levels].reverse().map((lvl) => {
+                      const active = !qualityState.autoMode && qualityState.selectedLevel === lvl.index;
+                      return (
+                        <GlassDropdownMenuItem key={lvl.index} onSelect={() => onSelectQuality(lvl.index)}>
+                          <span className="flex-1">{lvl.label}</span>
+                          {active && <Check size={14} />}
+                        </GlassDropdownMenuItem>
+                      );
+                    })}
+                  </GlassDropdownMenuContent>
+                </GlassDropdownMenu>
+              ) : (
+                <button
+                  type="button"
+                  className="glassplayer__dock-pill glassplayer__btn--hide-sm"
+                  aria-label="Select video quality"
+                  aria-haspopup="menu"
+                  aria-expanded={openMenu === 'quality'}
+                  title="Video quality"
+                  onClick={() => toggleMenu('quality')}
+                >
+                  {qualityState.autoMode
+                    ? 'Auto'
+                    : qualityState.levels.find((l) => l.index === qualityState.selectedLevel)?.label ?? 'HD'}
+                </button>
+              )
+            )}
+
+            {(audioState.tracks.length > 0 || supportsSubDub) && (
+              useGlassNeckMenus ? (
+                <GlassDropdownMenu
+                  open={openMenu === 'audio'}
+                  onOpenChange={(next) => setOpenMenu(next ? 'audio' : null)}
+                >
+                  <GlassDropdownMenuTrigger asChild>
+                    <button
+                      type="button"
+                      className="glassplayer__btn glassplayer__btn--hide-xs"
+                      aria-label="Audio track"
+                      aria-pressed={openMenu === 'audio'}
+                      title="Audio track"
+                    >
+                      <Headphones size={16} />
+                    </button>
+                  </GlassDropdownMenuTrigger>
+                  <GlassDropdownMenuContent align="end">
+                    {audioState.tracks.length > 0 ? (
+                      audioState.tracks.map((tr) => {
+                        const selected = tr.id === audioState.selectedTrack;
+                        return (
+                          <GlassDropdownMenuItem key={tr.id} onSelect={() => onSelectAudioTrack(tr.id)}>
+                            <span className="flex-1">{tr.name}</span>
+                            {selected && <Check size={14} />}
+                          </GlassDropdownMenuItem>
+                        );
+                      })
+                    ) : (
+                      <div className="px-3 py-2 text-xs opacity-75">
+                        {supportsSubDub
+                          ? `Using ${audioMode.toUpperCase()} stream on ${serverLabel}.`
+                          : `Single muxed audio stream on ${serverLabel}.`}
+                      </div>
+                    )}
+                  </GlassDropdownMenuContent>
+                </GlassDropdownMenu>
+              ) : (
+                <button
+                  type="button"
+                  className="glassplayer__btn glassplayer__btn--hide-xs"
+                  aria-label="Audio track"
+                  aria-haspopup="menu"
+                  aria-expanded={openMenu === 'audio'}
+                  aria-pressed={openMenu === 'audio'}
+                  title="Audio track"
+                  onClick={() => toggleMenu('audio')}
+                >
+                  <Headphones size={16} />
+                </button>
+              )
+            )}
+
+            {useGlassNeckMenus ? (
+              <GlassDropdownMenu
+                open={openMenu === 'subtitles'}
+                onOpenChange={(next) => setOpenMenu(next ? 'subtitles' : null)}
+              >
+                <GlassDropdownMenuTrigger asChild>
+                  <button
+                    type="button"
+                    className="glassplayer__btn"
+                    aria-label="Toggle captions"
+                    aria-pressed={selectedSubtitleTrack >= 0 || openMenu === 'subtitles'}
+                    title="Subtitles (C)"
+                  >
+                    <Captions size={17} />
+                  </button>
+                </GlassDropdownMenuTrigger>
+                <GlassDropdownMenuContent align="end">
+                  <GlassDropdownMenuItem onSelect={() => onSelectSubtitleTrack(-1)}>
+                    <span className="flex-1">Off</span>
+                    {selectedSubtitleTrack < 0 && <Check size={14} />}
+                  </GlassDropdownMenuItem>
+                  {subtitleTracks.map((tr) => {
+                    const selected = selectedSubtitleTrack === tr.index;
+                    return (
+                      <GlassDropdownMenuItem key={tr.index} onSelect={() => onSelectSubtitleTrack(tr.index)}>
+                        <span className="flex-1">{tr.label}</span>
+                        {selected && <Check size={14} />}
+                      </GlassDropdownMenuItem>
+                    );
+                  })}
+                  <GlassDropdownMenuSeparator />
+                  <GlassDropdownMenuItem onSelect={() => toggleMenu('advanced', 'subtitles')}>
+                    <span className="flex-1">Subtitle appearance &amp; size</span>
+                    <ChevronRight size={14} />
+                  </GlassDropdownMenuItem>
+                </GlassDropdownMenuContent>
+              </GlassDropdownMenu>
+            ) : (
+              <button
+                type="button"
+                className="glassplayer__btn"
+                aria-label="Toggle captions"
+                aria-haspopup="menu"
+                aria-expanded={openMenu === 'subtitles'}
+                aria-pressed={selectedSubtitleTrack >= 0 || openMenu === 'subtitles'}
+                title="Subtitles (C)"
+                onClick={() => toggleMenu('subtitles')}
+              >
+                <Captions size={17} />
+              </button>
+            )}
 
             <button
               type="button"
@@ -750,18 +900,77 @@ export const PlayerOverlayControls: React.FC<PlayerOverlayControlsProps> = ({
               <Sparkles size={15} />
             </button>
 
-            <button
-              type="button"
-              className="glassplayer__btn"
-              aria-label="Player quality & speed"
-              aria-haspopup="dialog"
-              aria-expanded={openMenu === 'settings' || openMenu === 'advanced'}
-              aria-pressed={openMenu === 'settings' || openMenu === 'advanced'}
-              title="Settings"
-              onClick={() => toggleMenu('settings')}
-            >
-              <Settings size={16} />
-            </button>
+            {useGlassNeckMenus ? (
+              <GlassDropdownMenu
+                open={openMenu === 'settings'}
+                onOpenChange={(next) => {
+                  if (openMenu === 'advanced' && !next) return;
+                  setOpenMenu(next ? 'settings' : null);
+                }}
+              >
+                <GlassDropdownMenuTrigger asChild>
+                  <button
+                    type="button"
+                    className="glassplayer__btn"
+                    aria-label="Player quality & speed"
+                    aria-pressed={openMenu === 'settings' || openMenu === 'advanced'}
+                    title="Settings"
+                  >
+                    <Settings size={16} />
+                  </button>
+                </GlassDropdownMenuTrigger>
+                <GlassDropdownMenuContent align="end" className="min-w-[230px]">
+                  <div className="px-3 py-1 text-[10.5px] font-bold uppercase tracking-wider opacity-60">
+                    Speed
+                  </div>
+                  {([0.5, 1, 1.25, 1.5, 2] as const).map((sp) => (
+                    <GlassDropdownMenuItem key={sp} onSelect={() => onSelectSpeed(sp)}>
+                      <span className="flex-1">{sp}x</span>
+                      {playbackSpeed === sp && <Check size={14} />}
+                    </GlassDropdownMenuItem>
+                  ))}
+                  <GlassDropdownMenuSeparator />
+                  <GlassDropdownMenuItem
+                    disabled={!autoplaySupported}
+                    onSelect={(e) => {
+                      e.preventDefault();
+                      onToggleAutoplay();
+                    }}
+                  >
+                    <span className="flex-1">Autoplay Next</span>
+                    {autoplaySupported && autoplayNext && <Check size={14} />}
+                  </GlassDropdownMenuItem>
+                  <GlassDropdownMenuItem
+                    disabled={!autoSkipSupported}
+                    onSelect={(e) => {
+                      e.preventDefault();
+                      onToggleAutoSkip();
+                    }}
+                  >
+                    <span className="flex-1">Auto-skip Intro</span>
+                    {autoSkipSupported && autoSkip && <Check size={14} />}
+                  </GlassDropdownMenuItem>
+                  <GlassDropdownMenuSeparator />
+                  <GlassDropdownMenuItem onSelect={() => toggleMenu('advanced', 'overview')}>
+                    <span className="flex-1">All settings &amp; Ambient</span>
+                    <ChevronRight size={14} />
+                  </GlassDropdownMenuItem>
+                </GlassDropdownMenuContent>
+              </GlassDropdownMenu>
+            ) : (
+              <button
+                type="button"
+                className="glassplayer__btn"
+                aria-label="Player quality & speed"
+                aria-haspopup="dialog"
+                aria-expanded={openMenu === 'settings' || openMenu === 'advanced'}
+                aria-pressed={openMenu === 'settings' || openMenu === 'advanced'}
+                title="Settings"
+                onClick={() => toggleMenu('settings')}
+              >
+                <Settings size={16} />
+              </button>
+            )}
 
             <button
               type="button"

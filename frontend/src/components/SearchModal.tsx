@@ -6,6 +6,37 @@ import type { AnimeTitle } from '@/src/types/anime';
 import { AnimeCard } from './AnimeCard';
 import { AniListService } from '@/src/services/anilist';
 import { GridSkeleton } from './Skeletons';
+import { emitDynamicIsland } from '@/src/utils/dynamicIslandBus';
+
+interface SpeechRecognitionResultAlternativeLike {
+  transcript: string;
+}
+
+interface SpeechRecognitionResultLike {
+  isFinal: boolean;
+  0: SpeechRecognitionResultAlternativeLike;
+}
+
+interface SpeechRecognitionEventLike {
+  results: ArrayLike<SpeechRecognitionResultLike>;
+}
+
+interface SpeechRecognitionErrorEventLike {
+  error?: string;
+}
+
+interface SpeechRecognitionInstanceLike {
+  lang: string;
+  interimResults: boolean;
+  maxAlternatives: number;
+  continuous: boolean;
+  onresult: ((event: SpeechRecognitionEventLike) => void) | null;
+  onerror: ((event: SpeechRecognitionErrorEventLike) => void) | null;
+  onend: (() => void) | null;
+  start: () => void;
+  stop: () => void;
+  abort?: () => void;
+}
 
 export const SearchModal: React.FC = () => {
   const {
@@ -21,7 +52,9 @@ export const SearchModal: React.FC = () => {
   const [mode, setMode] = useState<'titles' | 'describe'>('titles');
   const [query, setQuery] = useState('');
   const [listening, setListening] = useState(false);
+  const [voiceMessage, setVoiceMessage] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const recognitionRef = useRef<SpeechRecognitionInstanceLike | null>(null);
 
   useEffect(() => {
     if (searchOpen) {
@@ -49,9 +82,19 @@ export const SearchModal: React.FC = () => {
         window.removeEventListener('keydown', onModalKey);
       };
     } else {
+      recognitionRef.current?.stop();
+      recognitionRef.current = null;
       setListening(false);
+      setVoiceMessage(null);
     }
   }, [searchOpen]);
+
+  useEffect(() => {
+    return () => {
+      recognitionRef.current?.abort?.();
+      recognitionRef.current = null;
+    };
+  }, []);
 
   const [results, setResults] = useState<AnimeTitle[]>([]);
   const [isSearching, setIsSearching] = useState(false);
@@ -82,7 +125,7 @@ export const SearchModal: React.FC = () => {
       } finally {
         if (!cancelled) setIsSearching(false);
       }
-    }, 280);
+    }, 150);
 
     return () => {
       cancelled = true;
@@ -95,13 +138,99 @@ export const SearchModal: React.FC = () => {
     if (query.trim().length >= 2) addRecentSearch(query.trim());
   };
 
-  const handleVoiceDemo = () => {
-    setListening(true);
-    setTimeout(() => {
+  const handleVoiceSearch = () => {
+    if (listening && recognitionRef.current) {
+      recognitionRef.current.stop();
       setListening(false);
-      setQuery(mode === 'describe' ? 'cyberpunk neon city' : 'One Piece');
-      showToast('Voice input captured');
-    }, 650);
+      return;
+    }
+
+    const speechWin =
+      typeof window !== 'undefined'
+        ? (window as unknown as {
+            SpeechRecognition?: new () => SpeechRecognitionInstanceLike;
+            webkitSpeechRecognition?: new () => SpeechRecognitionInstanceLike;
+          })
+        : null;
+    const RecognitionCtor = speechWin?.SpeechRecognition || speechWin?.webkitSpeechRecognition;
+
+    if (!RecognitionCtor) {
+      const msg = 'Voice search is not supported in this browser. Try Chrome, Edge, or Safari.';
+      setVoiceMessage(msg);
+      showToast(msg, 'error');
+      return;
+    }
+
+    setVoiceMessage(null);
+    try {
+      const recognition = new RecognitionCtor();
+      recognition.lang = 'en-US';
+      recognition.interimResults = true;
+      recognition.maxAlternatives = 1;
+      recognition.continuous = false;
+
+      recognition.onresult = (event) => {
+        let combined = '';
+        let hasFinal = false;
+        for (let i = 0; i < event.results.length; i++) {
+          const res = event.results[i];
+          if (res?.[0]?.transcript) {
+            combined += res[0].transcript;
+          }
+          if (res?.isFinal) {
+            hasFinal = true;
+          }
+        }
+        const cleaned = combined.trim();
+        if (cleaned) {
+          setQuery(cleaned);
+          if (hasFinal) {
+            emitDynamicIsland({
+              kind: 'voice',
+              badge: 'VOICE',
+              title: cleaned,
+              subtitle: `Searching ${mode === 'describe' ? 'description' : 'titles'}...`,
+              durationMs: 2800,
+            });
+          }
+        }
+      };
+
+      recognition.onerror = (event) => {
+        setListening(false);
+        recognitionRef.current = null;
+        if (event.error === 'not-allowed' || event.error === 'service-not-allowed') {
+          const msg = 'Microphone permission was denied. Allow mic access in your browser to use Voice Search.';
+          setVoiceMessage(msg);
+          showToast(msg, 'error');
+        } else if (event.error !== 'aborted' && event.error !== 'no-speech') {
+          const msg = `Voice recognition unavailable (${event.error || 'unknown error'}).`;
+          setVoiceMessage(msg);
+        }
+      };
+
+      recognition.onend = () => {
+        setListening(false);
+        recognitionRef.current = null;
+      };
+
+      recognitionRef.current = recognition;
+      setListening(true);
+      emitDynamicIsland({
+        kind: 'voice',
+        badge: 'MIC',
+        title: 'Listening...',
+        subtitle: mode === 'describe' ? 'Describe an anime plot or vibe' : 'Speak an anime title',
+        durationMs: 4000,
+      });
+      recognition.start();
+    } catch {
+      setListening(false);
+      recognitionRef.current = null;
+      const msg = 'Unable to start microphone voice recognition.';
+      setVoiceMessage(msg);
+      showToast(msg, 'error');
+    }
   };
 
   if (!searchOpen) return null;
@@ -247,16 +376,29 @@ export const SearchModal: React.FC = () => {
             )}
             <button
               type="button"
-              className="yt-icon-button"
-              aria-label="Voice search"
-              onClick={handleVoiceDemo}
+              className={`yt-icon-button lg-voice-btn${listening ? ' is-listening' : ''}`}
+              aria-label={listening ? 'Stop voice search' : 'Voice search'}
+              aria-pressed={listening}
+              onClick={handleVoiceSearch}
               style={{
-                color: listening ? '#f87171' : 'rgba(255,255,255,0.78)',
+                color: listening ? '#f87171' : '#ffffff',
               }}
             >
               <Mic size={17} />
             </button>
           </div>
+          {(listening || voiceMessage) && (
+            <div className="lg-voice-status" role="status">
+              {listening ? (
+                <span className="lg-voice-status__pill">
+                  <span className="lg-voice-status__dot" />
+                  <span>Listening...</span>
+                </span>
+              ) : (
+                <span className="lg-voice-status__error">{voiceMessage}</span>
+              )}
+            </div>
+          )}
         </form>
 
         <p style={{ marginTop: 12, fontSize: 13, color: 'rgba(255,255,255,0.58)' }}>

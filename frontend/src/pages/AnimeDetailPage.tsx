@@ -9,6 +9,7 @@ import {
   ArrowLeft,
   Bell,
   BookOpen,
+  Check,
   ChevronDown,
   Clock,
   Download,
@@ -19,7 +20,6 @@ import {
   Heart,
   List,
   MessageSquare,
-  Mic,
   Play,
   RotateCcw,
   Search,
@@ -34,21 +34,27 @@ import { RichText } from '@/src/components/RichText';
 import { toPlainText } from '@/src/utils/contentSanitizer';
 import { useApp } from '@/src/context/AppContext';
 import {
-  STILLS_POOL,
   getDisplayTitle,
 } from '@/src/data/catalogService';
 import { filterEpisodeList } from '@/src/utils/catalogFilter';
 import { AnimeCard } from '@/src/components/AnimeCard';
 import { LibraryStatusTrigger } from '@/src/components/LibraryStatusTrigger';
-import { AniListMark, MyAnimeListMark } from '@/src/components/TrackerMarks';
 import { ExternalReviewsSectionContent } from '@/src/components/ExternalReviewsSectionContent';
+import { triggerLiquidShockwave } from '@/src/components/liquid-glass/ShockwaveEffect';
+import {
+  CrystalGlassButton,
+  GlassDropdownMenu,
+  GlassDropdownMenuContent,
+  GlassDropdownMenuItem,
+  GlassDropdownMenuTrigger,
+} from '@/src/components/liquid-glass';
 import { CinematicTrailerBackground } from '@/src/components/CinematicTrailerBackground';
 import { useAnimeCommunity } from '@/src/hooks/useAnimeCommunity';
 import { apiClient } from '@/src/services/apiClient';
 import { ArtworkResolver, ComprehensiveArtwork } from '@/src/services/artworkResolver';
 import { AniListService } from '@/src/services/anilist';
 import { EpisodeThumbnail } from '@/src/components/EpisodeThumbnail';
-import { ErrorState } from '@/src/components/Skeletons';
+import { DetailPageSkeleton, ErrorState } from '@/src/components/Skeletons';
 import type { AnimeTitle, EpisodeItem, EpisodeKind } from '@/src/types/anime';
 
 type DetailTab = 'episodes' | 'related' | 'similar' | 'comments' | 'downloads';
@@ -354,7 +360,7 @@ export const AnimeDetailPage: React.FC = () => {
       setDebouncedEpSearch('');
       return;
     }
-    const timer = window.setTimeout(() => setDebouncedEpSearch(clean), 200);
+    const timer = window.setTimeout(() => setDebouncedEpSearch(clean), 150);
     return () => window.clearTimeout(timer);
   }, [epSearch]);
   const [showAllTags, setShowAllTags] = useState(false);
@@ -454,16 +460,7 @@ export const AnimeDetailPage: React.FC = () => {
   const backdropUrl = artwork?.backdrop || anime?.banner || anime?.poster || '';
 
   if (isLoading) {
-    return (
-      <div className="page-shell" style={{ padding: '60px 24px', display: 'flex', flexDirection: 'column', gap: 32 }}>
-        <div style={{ height: 420, borderRadius: 24, background: 'rgba(255,255,255,0.05)', animation: 'pulse 1.8s infinite' }} />
-        <div className="browse-grid">
-          {Array.from({ length: 6 }).map((_, i) => (
-            <div key={i} style={{ height: 180, borderRadius: 12, background: 'rgba(255,255,255,0.04)', animation: 'pulse 1.8s infinite' }} />
-          ))}
-        </div>
-      </div>
-    );
+    return <DetailPageSkeleton />;
   }
 
   if (error || !anime) {
@@ -655,7 +652,7 @@ export const AnimeDetailPage: React.FC = () => {
                 </div>
               )}
               {anime.tags && anime.tags.length > 0 && (
-                <div>
+                <div className="detail-sidebar-meta__tags">
                   <div className="detail-sidebar-row__label">Tags</div>
                   <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5, marginTop: 4 }}>
                     {(showAllTags ? anime.tags : anime.tags.slice(0, 4)).map((tg) => (
@@ -774,25 +771,36 @@ export const AnimeDetailPage: React.FC = () => {
             )}
 
             <div className="detail-hero-actions">
-              <Link
-                to={`/anime/${anime.routeId}?ep=1`}
-                className="detail-hero-watch-btn"
+              <CrystalGlassButton
+                asChild
+                variant="clear"
+                size="lg"
+                transparency={0.18}
+                blur={18}
+                className="detail-hero-watch-btn !h-[46px] !px-6"
               >
-                <Play size={17} fill="currentColor" />
-                <span>{t('detail.watchNow')}</span>
-              </Link>
+                <Link to={`/anime/${anime.routeId}?ep=1`}>
+                  <Play size={17} fill="currentColor" />
+                  <span>{t('detail.watchNow')}</span>
+                </Link>
+              </CrystalGlassButton>
 
               <LibraryStatusTrigger routeId={anime.routeId} anime={anime} variant="hero" className="detail-action-circle" />
 
-              <button
+              <CrystalGlassButton
                 type="button"
-                className="detail-action-circle"
+                variant="clear"
+                size="icon"
+                transparency={0.18}
+                blur={18}
+                className={`detail-action-circle !w-[46px] !h-[46px] !min-w-[46px] !px-0${notifyOn ? ' is-alert-active' : ''}`}
                 aria-pressed={notifyOn}
                 aria-label="Episode notifications"
                 title={notifyOn ? 'Notifying' : 'Notify'}
-                onClick={() => {
+                onClick={(e) => {
                   const next = !notifyOn;
                   const targetId = Number(anime.anilistId ?? anime.id);
+                  triggerLiquidShockwave(e.currentTarget, '178, 156, 224');
                   if (!user || !apiClient.isAuthenticated()) {
                     queueAuthAction(
                       {
@@ -819,11 +827,15 @@ export const AnimeDetailPage: React.FC = () => {
                 }}
               >
                 <Bell size={17} />
-              </button>
+              </CrystalGlassButton>
 
-              <button
+              <CrystalGlassButton
                 type="button"
-                className="detail-action-circle"
+                variant="clear"
+                size="icon"
+                transparency={0.18}
+                blur={18}
+                className="detail-action-circle !w-[46px] !h-[46px] !min-w-[46px] !px-0"
                 aria-label="Share anime"
                 title="Share"
                 onClick={() => {
@@ -832,55 +844,45 @@ export const AnimeDetailPage: React.FC = () => {
                 }}
               >
                 <Share2 size={17} />
-              </button>
-
-              <a
-                href={`https://anilist.co/anime/${anime.anilistId ?? ''}`}
-                target="_blank"
-                rel="noreferrer"
-                className="detail-action-circle"
-                aria-label="View on AniList"
-                title="AniList"
-              >
-                <AniListMark size={20} />
-              </a>
-
-              <a
-                href={`https://myanimelist.net/anime/${anime.malId ?? ''}`}
-                target="_blank"
-                rel="noreferrer"
-                className="detail-action-circle"
-                aria-label="View on MyAnimeList"
-                title="MyAnimeList"
-              >
-                <MyAnimeListMark size={20} />
-              </a>
+              </CrystalGlassButton>
 
               {resolvedAnime?.externalIds.imdbId && (
-                <a
-                  href={`https://www.imdb.com/title/${resolvedAnime.externalIds.imdbId}`}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="detail-action-circle"
-                  aria-label="View on IMDb"
-                  title={`IMDb: ${resolvedAnime.externalIds.imdbId}`}
-                  style={{
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    fontWeight: 900,
-                    fontSize: 10,
-                    color: '#f5c518',
-                    letterSpacing: -0.2,
-                  }}
+                <CrystalGlassButton
+                  asChild
+                  variant="clear"
+                  size="icon"
+                  transparency={0.18}
+                  blur={18}
+                  className="detail-action-circle !w-[46px] !h-[46px] !min-w-[46px] !px-0"
                 >
-                  IMDb
-                </a>
+                  <a
+                    href={`https://www.imdb.com/title/${resolvedAnime.externalIds.imdbId}`}
+                    target="_blank"
+                    rel="noreferrer"
+                    aria-label="View on IMDb"
+                    title={`IMDb: ${resolvedAnime.externalIds.imdbId}`}
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      fontWeight: 900,
+                      fontSize: 10,
+                      color: '#f5c518',
+                      letterSpacing: -0.2,
+                    }}
+                  >
+                    IMDb
+                  </a>
+                </CrystalGlassButton>
               )}
 
-              <button
+              <CrystalGlassButton
                 type="button"
-                className="watch-pill"
+                variant="clear"
+                size="lg"
+                transparency={0.18}
+                blur={18}
+                className="watch-pill detail-hero-like-pill !h-[46px] !px-3.5"
                 aria-pressed={isLiked}
                 aria-busy={isLiking}
                 aria-label={isLiked ? 'Unlike this anime' : 'Like this anime'}
@@ -889,11 +891,11 @@ export const AnimeDetailPage: React.FC = () => {
                 onClick={() => {
                   void toggleLike();
                 }}
-                style={{ height: 44, padding: '0 14px', gap: 6 }}
+                style={{ gap: 6 }}
               >
                 <Heart size={16} fill={isLiked ? 'currentColor' : 'none'} />
                 <span>{isLiking ? '...' : realLikeCount.toLocaleString()}</span>
-              </button>
+              </CrystalGlassButton>
             </div>
 
             {likeDiagnostic && (
@@ -932,23 +934,27 @@ export const AnimeDetailPage: React.FC = () => {
               <div style={{ marginTop: 16 }}>
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
                   {arcs.length > 1 && (
-                    <div className="watch-select-wrap">
-                      <BookOpen size={14} className="watch-select-wrap__icon" />
-                      <select
-                        className="watch-panel__select watch-panel__select--icon"
-                        value={arcFilter}
-                        onChange={(e) => setArcFilter(e.target.value)}
-                        aria-label="Filter by story arc"
-                      >
-                        <option value="all">{t('detail.allArcs')}</option>
+                    <GlassDropdownMenu>
+                      <GlassDropdownMenuTrigger className="watch-pill !h-9 !px-3.5 justify-between w-full max-w-xs">
+                        <span className="inline-flex items-center gap-2">
+                          <BookOpen size={14} />
+                          <span>{arcFilter === 'all' ? t('detail.allArcs') : arcFilter}</span>
+                        </span>
+                        <ChevronDown size={14} />
+                      </GlassDropdownMenuTrigger>
+                      <GlassDropdownMenuContent align="start">
+                        <GlassDropdownMenuItem onSelect={() => setArcFilter('all')}>
+                          <span className="flex-1">{t('detail.allArcs')}</span>
+                          {arcFilter === 'all' && <Check size={14} />}
+                        </GlassDropdownMenuItem>
                         {arcs.map((a) => (
-                          <option key={a} value={a}>
-                            {a}
-                          </option>
+                          <GlassDropdownMenuItem key={a} onSelect={() => setArcFilter(a)}>
+                            <span className="flex-1">{a}</span>
+                            {arcFilter === a && <Check size={14} />}
+                          </GlassDropdownMenuItem>
                         ))}
-                      </select>
-                      <ChevronDown size={14} className="watch-select-wrap__chev" />
-                    </div>
+                      </GlassDropdownMenuContent>
+                    </GlassDropdownMenu>
                   )}
 
                   <div className="browse-search-pill" style={{ width: '100%', height: 38, borderRadius: 12 }}>
@@ -990,16 +996,26 @@ export const AnimeDetailPage: React.FC = () => {
                   </div>
 
                   <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
-                    <button
-                      type="button"
-                      className="watch-pill"
-                      aria-pressed={sortOrder === 'newest'}
-                      aria-label={`Sort episodes: ${sortOrder === 'oldest' ? 'Oldest first' : 'Newest first'}`}
-                      onClick={() => setSortOrder((p) => (p === 'oldest' ? 'newest' : 'oldest'))}
-                    >
-                      <ArrowDownUp size={13} />
-                      <span>{sortOrder === 'oldest' ? t('detail.oldest') : t('detail.newest')}</span>
-                    </button>
+                    <GlassDropdownMenu>
+                      <GlassDropdownMenuTrigger
+                        className="watch-pill !h-8 !px-3 !text-xs"
+                        aria-label={`Sort episodes: ${sortOrder === 'oldest' ? 'Oldest first' : 'Newest first'}`}
+                      >
+                        <ArrowDownUp size={13} />
+                        <span>{sortOrder === 'oldest' ? t('detail.oldest') : t('detail.newest')}</span>
+                        <ChevronDown size={12} />
+                      </GlassDropdownMenuTrigger>
+                      <GlassDropdownMenuContent align="start">
+                        <GlassDropdownMenuItem onSelect={() => setSortOrder('oldest')}>
+                          <span className="flex-1">{t('detail.oldest')}</span>
+                          {sortOrder === 'oldest' && <Check size={14} />}
+                        </GlassDropdownMenuItem>
+                        <GlassDropdownMenuItem onSelect={() => setSortOrder('newest')}>
+                          <span className="flex-1">{t('detail.newest')}</span>
+                          {sortOrder === 'newest' && <Check size={14} />}
+                        </GlassDropdownMenuItem>
+                      </GlassDropdownMenuContent>
+                    </GlassDropdownMenu>
 
                     <div className="detail-layout-toggle" role="group" aria-label="Episode layout">
                       <button

@@ -5,6 +5,7 @@ import {
   getSupabaseClient,
   getSupabaseSession,
   hasStoredSupabaseSession,
+  signInWithOAuthProvider,
   signOutSupabase,
 } from './supabase';
 
@@ -100,11 +101,6 @@ export type LoginResult =
   | { ok: false; code: LoginErrorCode; error: string };
 
 export type RegisterResult =
-  | {
-      ok: true;
-      needsEmailVerification: true;
-      email: string;
-    }
   | {
       ok: true;
       needsEmailVerification: false;
@@ -265,15 +261,6 @@ function classifySignInError(err: AuthErrorLike | null): { code: LoginErrorCode;
   const code = (err?.code || '').toLowerCase();
   const msg = (err?.message || '').toLowerCase();
 
-  if (code === 'supabase_captcha_enabled') {
-    return {
-      code: 'auth_unavailable',
-      error:
-        err?.message ||
-        'Authentication CAPTCHA configuration mismatch. Please contact support or try again shortly.',
-    };
-  }
-
   if (code === 'email_not_confirmed' || msg.includes('email not confirmed')) {
     return {
       code: 'email_not_confirmed',
@@ -313,7 +300,7 @@ function classifySignInError(err: AuthErrorLike | null): { code: LoginErrorCode;
 
   return {
     code: 'auth_unavailable',
-    error: 'Unable to verify your credentials right now. Please try again shortly.',
+    error: err?.message?.trim() || 'Unable to reach authentication service. Please check your connection and try again.',
   };
 }
 
@@ -357,64 +344,253 @@ function classifyVerifyOtpError(err: AuthErrorLike | null): { code: VerifyOtpErr
 }
 
 export function createDefaultEmailAuthAdapter(): EmailAuthAdapter {
-  const syncBrowserSupabaseSession = async (session: AuthSessionLike | null) => {
-    if (!session?.access_token || !session?.refresh_token) return;
+  const buildFallbackProfileResponse = async (
+    authUser: AuthSessionLike['user']
+  ): Promise<UserProfileResponse | null> => {
     try {
       const client = await getSupabaseClient();
-      await client.auth.setSession({
-        access_token: session.access_token,
-        refresh_token: session.refresh_token,
-      });
+      const metaUsername =
+        typeof authUser.user_metadata?.username === 'string' &&
+        authUser.user_metadata.username.trim()
+          ? authUser.user_metadata.username.trim()
+          : undefined;
+      const emailPrefix = authUser.email ? authUser.email.split('@')[0] : 'viewer';
+      const fallbackUsername = metaUsername || emailPrefix;
+
+      const { data: profRow } = await client
+        .from('profiles')
+        .select('id, email, username, display_name, avatar_url, bio, created_at')
+        .eq('id', authUser.id)
+        .maybeSingle();
+
+      if (!profRow) {
+        try {
+          await client.from('profiles').upsert(
+            {
+              id: authUser.id,
+              email: authUser.email || '',
+              username: fallbackUsername,
+              display_name:
+                (authUser.user_metadata?.displayName as string) ||
+                (authUser.user_metadata?.full_name as string) ||
+                fallbackUsername,
+            },
+            { onConflict: 'id' }
+          );
+        } catch {
+          // Non-blocking fallback
+        }
+      }
+
+      const username = (profRow?.username as string | null) || fallbackUsername;
+      const displayName =
+        (profRow?.display_name as string | null) ||
+        (authUser.user_metadata?.displayName as string) ||
+        (authUser.user_metadata?.full_name as string) ||
+        username;
+
+      return {
+        user: {
+          id: authUser.id,
+          email: authUser.email || '',
+          createdAt: authUser.created_at || new Date().toISOString(),
+          email_confirmed_at: authUser.email_confirmed_at ?? null,
+          app_metadata: authUser.app_metadata,
+          user_metadata: authUser.user_metadata,
+        },
+        profile: {
+          id: authUser.id,
+          email: (profRow?.email as string | null) || authUser.email || '',
+          username,
+          displayName,
+          avatarUrl: (profRow?.avatar_url as string | null) ?? undefined,
+          bio: (profRow?.bio as string | null) ?? undefined,
+        },
+      };
     } catch {
-      // Non-blocking: backend cookies and saved token remain authoritative
+      return null;
+    }
+  };
+
+  const upsertProfileRow = async (
+    authUser: AuthSessionLike['user'],
+    explicitUsername?: string
+  ) => {
+    try {
+      const client = await getSupabaseClient();
+      const baseUsername =
+        explicitUsername?.trim() ||
+        (typeof authUser.user_metadata?.username === 'string' &&
+        authUser.user_metadata.username.trim()
+          ? authUser.user_metadata.username.trim()
+          : authUser.email
+            ? authUser.email.split('@')[0]
+            : 'viewer');
+      await client.from('profiles').upsert(
+        {
+          id: authUser.id,
+          email: authUser.email || '',
+          username: baseUsername,
+          display_name:
+            (authUser.user_metadata?.displayName as string) ||
+            (authUser.user_metadata?.full_name as string) ||
+            baseUsername,
+        },
+        { onConflict: 'id' }
+      );
+    } catch {
+      // Non-blocking: RLS or trigger already provisioned profile
     }
   };
 
   return {
     async signInWithPassword(email, password) {
-      const gw = await apiClient.emailGatewayLogin({ email, password });
-      const session = (gw.data?.session as unknown as AuthSessionLike | null) ?? null;
-      const user = (session?.user as AuthSessionLike['user'] | null) ?? null;
-      if (gw.ok && session) {
-        await syncBrowserSupabaseSession(session);
-      }
+      const client = await getSupabaseClient();
+      const { data, error } = await client.auth.signInWithPassword({
+        email: email.trim().toLowerCase(),
+        password,
+      });
+      const session = (data?.session as unknown as AuthSessionLike | null) ?? null;
+      const user = (data?.user as unknown as AuthSessionLike['user'] | null) ?? session?.user ?? null;
       return {
         data: { session, user },
-        error: gw.error,
+        error: error
+          ? {
+              message: error.message,
+              code: error.code,
+              status: error.status,
+            }
+          : null,
       };
     },
-    async signUp({ email, password, username }) {
-      const gw = await apiClient.emailGatewaySignup({ email, password, username });
-      const session = (gw.data?.session as unknown as AuthSessionLike | null) ?? null;
-      const user =
-        (gw.data?.user as unknown as AuthSessionLike['user'] | null) ??
+    async signUp({ email, password, username, emailRedirectTo }) {
+      const client = await getSupabaseClient();
+      const cleanEmail = email.trim().toLowerCase();
+      const cleanUsername = username.trim();
+      const { data, error } = await client.auth.signUp({
+        email: cleanEmail,
+        password,
+        options: {
+          ...(emailRedirectTo ? { emailRedirectTo } : {}),
+          data: { username: cleanUsername, displayName: cleanUsername },
+        },
+      });
+      let session = (data?.session as unknown as AuthSessionLike | null) ?? null;
+      let user =
+        (data?.user as unknown as AuthSessionLike['user'] | null) ??
         (session?.user as AuthSessionLike['user'] | null) ??
         null;
-      return {
-        data: { session, user },
-        error: gw.error,
-      };
-    },
-    async verifyOtp({ email, token }) {
-      const gw = await apiClient.emailGatewayVerifyOtp({ email, token });
-      const session = (gw.data?.session as unknown as AuthSessionLike | null) ?? null;
-      const user = (session?.user as AuthSessionLike['user'] | null) ?? null;
-      if (gw.ok && session) {
-        await syncBrowserSupabaseSession(session);
+      const isExistingDuplicate =
+        Boolean(user) && Array.isArray(user?.identities) && user.identities.length === 0;
+      if (!error && user?.id && !isExistingDuplicate && !session?.access_token) {
+        const signInRes = await client.auth.signInWithPassword({
+          email: cleanEmail,
+          password,
+        });
+        if (!signInRes.error && signInRes.data?.session?.access_token) {
+          session = signInRes.data.session as unknown as AuthSessionLike;
+          user =
+            (signInRes.data.user as unknown as AuthSessionLike['user'] | null) ??
+            session.user ??
+            user;
+        } else if (signInRes.error && !session) {
+          return {
+            data: { session: null, user },
+            error: {
+              message: signInRes.error.message,
+              code: signInRes.error.code,
+              status: signInRes.error.status,
+            },
+          };
+        }
+      }
+      if (!error && session?.access_token && user?.id) {
+        await upsertProfileRow(user, cleanUsername);
       }
       return {
         data: { session, user },
-        error: gw.error,
+        error: error
+          ? {
+              message: error.message,
+              code: error.code,
+              status: error.status,
+            }
+          : null,
       };
     },
-    checkUsernameAvailability: (username) => apiClient.checkUsernameAvailability(username),
-    async resetPasswordForEmail(email) {
-      const gw = await apiClient.emailGatewayRecovery({ email });
-      return { error: gw.error };
+    async verifyOtp({ email, token, type }) {
+      const client = await getSupabaseClient();
+      const { data, error } = await client.auth.verifyOtp({
+        email: email.trim().toLowerCase(),
+        token,
+        type: type || 'signup',
+      });
+      const session = (data?.session as unknown as AuthSessionLike | null) ?? null;
+      const user = (data?.user as unknown as AuthSessionLike['user'] | null) ?? session?.user ?? null;
+      if (!error && session?.access_token && user?.id) {
+        await upsertProfileRow(user);
+      }
+      return {
+        data: { session, user },
+        error: error
+          ? {
+              message: error.message,
+              code: error.code,
+              status: error.status,
+            }
+          : null,
+      };
     },
-    async resendVerificationEmail(email) {
-      const gw = await apiClient.emailGatewayResendOtp({ email });
-      return { error: gw.error };
+    async checkUsernameAvailability(username) {
+      const backendAvail = await apiClient.checkUsernameAvailability(username);
+      if (!backendAvail.checkSkipped) {
+        return backendAvail;
+      }
+      try {
+        const client = await getSupabaseClient();
+        const { data, error } = await client
+          .from('profiles')
+          .select('id')
+          .ilike('username', username.trim())
+          .limit(1);
+        if (error) return { available: true, checkSkipped: true };
+        return { available: !Array.isArray(data) || data.length === 0 };
+      } catch {
+        return { available: true, checkSkipped: true };
+      }
+    },
+    async resetPasswordForEmail(email, redirectTo) {
+      const client = await getSupabaseClient();
+      const { error } = await client.auth.resetPasswordForEmail(
+        email.trim().toLowerCase(),
+        redirectTo ? { redirectTo } : undefined
+      );
+      return {
+        error: error
+          ? {
+              message: error.message,
+              code: error.code,
+              status: error.status,
+            }
+          : null,
+      };
+    },
+    async resendVerificationEmail(email, emailRedirectTo) {
+      const client = await getSupabaseClient();
+      const { error } = await client.auth.resend({
+        type: 'signup',
+        email: email.trim().toLowerCase(),
+        options: emailRedirectTo ? { emailRedirectTo } : undefined,
+      });
+      return {
+        error: error
+          ? {
+              message: error.message,
+              code: error.code,
+              status: error.status,
+            }
+          : null,
+      };
     },
     async updateUserPassword(newPassword) {
       const client = await getSupabaseClient();
@@ -437,7 +613,20 @@ export function createDefaultEmailAuthAdapter(): EmailAuthAdapter {
     signOutSupabase: () => signOutSupabase(),
     saveSession: (session) => apiClient.saveSession(session),
     clearSession: () => apiClient.clearSession(),
-    verifyBackendSession: () => apiClient.getMe(),
+    async verifyBackendSession() {
+      const backendProfile = await apiClient.getMe();
+      if (backendProfile?.user?.id) {
+        return backendProfile;
+      }
+      const status = apiClient.getLastVerifyStatus();
+      if (status === 0 || (typeof status === 'number' && status >= 500)) {
+        const sbSession = (await getSupabaseSession()) as unknown as AuthSessionLike | null;
+        if (sbSession?.user?.id && isAuthUserEmailVerified(sbSession.user)) {
+          return buildFallbackProfileResponse(sbSession.user);
+        }
+      }
+      return null;
+    },
     getLastVerifyStatus: () => apiClient.getLastVerifyStatus(),
     restoreBackendSession: () => apiClient.restoreSession(),
   };
@@ -550,14 +739,6 @@ export class EmailAuthManager {
     if (error) {
       const code = (error.code || '').toLowerCase();
       const msg = (error.message || '').toLowerCase();
-      if (code === 'supabase_captcha_enabled') {
-        return {
-          ok: false,
-          error:
-            error.message ||
-            'Authentication CAPTCHA configuration mismatch. Please contact support or try again shortly.',
-        };
-      }
       if (
         code === 'user_already_exists' ||
         code === 'email_exists' ||
@@ -565,15 +746,16 @@ export class EmailAuthManager {
       ) {
         return {
           ok: false,
-          error: 'An account could not be created with these details. Try signing in or resetting your password.',
+          error: 'Email already registered — try signing in or resetting your password.',
         };
       }
       if (
         code === 'over_email_send_rate_limit' ||
         code === 'over_request_rate_limit' ||
-        error.status === 429
+        error.status === 429 ||
+        msg.includes('rate limit')
       ) {
-        return { ok: false, error: 'Too many signup attempts. Please wait a moment and try again.' };
+        return { ok: false, error: error.message?.trim() || 'Email rate limit exceeded — please wait a moment and try again.' };
       }
 
       // Specific username unique-index/constraint collisions (23505 on uq_profiles_username_lower)
@@ -605,14 +787,14 @@ export class EmailAuthManager {
         }
         return {
           ok: false,
-          error: 'Unable to complete registration right now. Please try again shortly.',
+          error: 'Account creation failed during profile setup. Please contact support or try again shortly.',
         };
       }
 
-      if (code === 'weak_password' || msg.includes('password should be')) {
+      if (code === 'weak_password' || msg.includes('password should be') || msg.includes('at least 8')) {
         return {
           ok: false,
-          error: 'Please choose a stronger password (minimum 8 characters).',
+          error: 'Password must be at least 8 characters long.',
         };
       }
       if (code === 'email_address_invalid' || msg.includes('invalid email')) {
@@ -622,9 +804,14 @@ export class EmailAuthManager {
         };
       }
 
+      const rawMsg = error.message?.trim() || '';
+      const leaksSqlInternals = /42p01|public\.profiles|\brelation\b|database error/i.test(rawMsg);
       return {
         ok: false,
-        error: 'Could not create your account right now. Please verify your details and try again.',
+        error:
+          rawMsg && !leaksSqlInternals
+            ? rawMsg
+            : 'Registration failed. Please verify your details and try again.',
       };
     }
 
@@ -632,45 +819,89 @@ export class EmailAuthManager {
     if (data?.user && Array.isArray(data.user.identities) && data.user.identities.length === 0) {
       return {
         ok: false,
-        error: 'An account could not be created with these details. Try signing in or resetting your password.',
+        error: 'Email already registered — try signing in or resetting your password.',
       };
     }
 
-    // Never sign in automatically unless the account is legitimately confirmed
-    if (data?.session?.access_token && data?.user?.id) {
-      if (!isAuthUserEmailVerified(data.user)) {
+    let activeSession = data?.session ?? null;
+    let activeUser = data?.user ?? activeSession?.user ?? null;
+
+    if (!activeSession?.access_token && activeUser?.id) {
+      let autoSignInRes: Awaited<ReturnType<EmailAuthAdapter['signInWithPassword']>>;
+      try {
+        autoSignInRes = await this.adapter.signInWithPassword(
+          validated.email,
+          validated.password
+        );
+      } catch {
         this.adapter.clearSession();
-        await this.adapter.signOutSupabase().catch(() => {});
         return {
-          ok: true,
-          needsEmailVerification: true,
-          email: validated.email,
+          ok: false,
+          error: 'Account created, but automatic sign-in failed. Please try signing in.',
         };
       }
 
-      this.adapter.saveSession(data.session);
-      const meData = await this.adapter.verifyBackendSession().catch(() => null);
-      if (!meData?.user?.id || !isAuthUserEmailVerified(meData.user)) {
+      if (
+        autoSignInRes.error ||
+        !autoSignInRes.data?.session?.access_token ||
+        !autoSignInRes.data?.user?.id
+      ) {
         this.adapter.clearSession();
-        await this.adapter.signOutSupabase().catch(() => {});
+        const classified = classifySignInError(autoSignInRes.error);
         return {
           ok: false,
-          error: 'Account created, but session verification failed. Please sign in after confirming your email.',
+          error:
+            autoSignInRes.error?.message?.trim() ||
+            classified.error ||
+            'Account created, but automatic sign-in failed. Please try signing in.',
         };
       }
+
+      activeSession = autoSignInRes.data.session;
+      activeUser = autoSignInRes.data.user;
+    }
+
+    if (activeSession?.access_token && activeUser?.id) {
+      this.adapter.saveSession(activeSession);
+      const verifiedMe = await this.adapter.verifyBackendSession().catch(() => null);
+      const meData: UserProfileResponse = verifiedMe?.user?.id
+        ? verifiedMe
+        : {
+            user: {
+              id: activeUser.id,
+              email: activeUser.email || validated.email,
+              createdAt: activeUser.created_at || new Date().toISOString(),
+              email_confirmed_at:
+                activeUser.email_confirmed_at ??
+                activeUser.confirmed_at ??
+                new Date().toISOString(),
+              app_metadata: activeUser.app_metadata ?? { provider: 'email' },
+              user_metadata: {
+                ...(activeUser.user_metadata ?? {}),
+                username: validated.username,
+                displayName: validated.username,
+              },
+            },
+            profile: {
+              id: activeUser.id,
+              email: activeUser.email || validated.email,
+              username: validated.username,
+              displayName: validated.username,
+            },
+          };
       return {
         ok: true,
         needsEmailVerification: false,
         email: validated.email,
-        session: data.session,
+        session: activeSession,
         meData,
       };
     }
 
+    this.adapter.clearSession();
     return {
-      ok: true,
-      needsEmailVerification: true,
-      email: validated.email,
+      ok: false,
+      error: 'Account creation did not establish an active session. Please try signing in.',
     };
   }
 
@@ -765,26 +996,46 @@ export class EmailAuthManager {
       );
       if (error) {
         const code = (error.code || '').toLowerCase();
-        if (code === 'supabase_captcha_enabled') {
-          return {
-            ok: false,
-            error:
-              error.message ||
-              'Authentication CAPTCHA configuration mismatch. Please contact support or try again shortly.',
-          };
-        }
         if (error.status === 429 || code.includes('rate_limit') || code === 'over_email_send_rate_limit') {
           return { ok: false, error: 'Too many password reset requests. Please wait a moment and try again.' };
         }
+        return {
+          ok: false,
+          error: error.message?.trim() || 'Unable to send password reset instructions right now.',
+        };
       }
-    } catch {
-      return { ok: false, error: 'Unable to send password reset instructions right now. Please try again.' };
+    } catch (err: unknown) {
+      return {
+        ok: false,
+        error:
+          err instanceof Error && err.message
+            ? err.message
+            : 'Unable to send password reset instructions right now. Please try again.',
+      };
     }
 
     return {
       ok: true,
       message: `If an account is associated with ${validated.email}, password reset instructions have been sent.`,
     };
+  }
+
+  public async signInWithOAuth(
+    provider: 'google' | 'discord',
+    redirectTo?: string
+  ): Promise<{ ok: true; url: string | null } | { ok: false; error: string }> {
+    try {
+      const { data, error } = await signInWithOAuthProvider(provider, redirectTo);
+      if (error) {
+        return { ok: false, error: error.message || `Failed to initiate ${provider} sign-in.` };
+      }
+      return { ok: true, url: data?.url ?? null };
+    } catch (err: unknown) {
+      return {
+        ok: false,
+        error: err instanceof Error ? err.message : `Failed to initiate ${provider} sign-in.`,
+      };
+    }
   }
 
   public async resendSignupVerification(
@@ -804,14 +1055,6 @@ export class EmailAuthManager {
       if (error) {
         const code = (error.code || '').toLowerCase();
         const msg = (error.message || '').toLowerCase();
-        if (code === 'supabase_captcha_enabled') {
-          return {
-            ok: false,
-            error:
-              error.message ||
-              'Authentication CAPTCHA configuration mismatch. Please contact support or try again shortly.',
-          };
-        }
         if (
           error.status === 429 ||
           code.includes('rate_limit') ||

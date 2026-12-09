@@ -2,87 +2,60 @@ import React from 'react';
 import { AlertTriangle, RefreshCw, SearchX } from 'lucide-react';
 
 export const AnimeCardSkeleton: React.FC<{ variant?: 'grid' | 'rail' }> = ({ variant = 'grid' }) => {
+  const rootClass = variant === 'rail' ? 't10' : 'ac';
+  const posterClass = variant === 'rail' ? 't10-poster' : 'ac-poster';
   return (
-    <div
-      className={`cov ${variant === 'rail' ? 'cov--rail' : 'cov--grid'}`}
-      style={{
-        pointerEvents: 'none',
-        animation: 'pulse 1.8s cubic-bezier(0.4, 0, 0.6, 1) infinite',
-      }}
-    >
-      <div
-        className="cov-poster"
-        style={{
-          background: 'rgba(255, 255, 255, 0.06)',
-          borderRadius: 12,
-          aspectRatio: '2/3',
-        }}
-      />
-      <div style={{ marginTop: 8, display: 'flex', flexDirection: 'column', gap: 6 }}>
-        <div
-          style={{
-            height: 14,
-            width: '85%',
-            borderRadius: 4,
-            background: 'rgba(255, 255, 255, 0.08)',
-          }}
-        />
-        <div
-          style={{
-            height: 10,
-            width: '50%',
-            borderRadius: 4,
-            background: 'rgba(255, 255, 255, 0.05)',
-          }}
-        />
+    <article className={`${rootClass} lg-skeleton-card`} aria-hidden="true">
+      <div className={`${posterClass} lg-skeleton-poster`}>
+        <div className="poster-clip lg-skeleton-surface">
+          <div className="cov-cap lg-skeleton-cap">
+            <div className="lg-skeleton-bar" style={{ height: 15, width: '78%', borderRadius: 6 }} />
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginTop: 6 }}>
+              <div className="lg-skeleton-bar" style={{ height: 11, width: '44%', borderRadius: 999 }} />
+              <div className="lg-skeleton-bar" style={{ height: 11, width: '26%', borderRadius: 999 }} />
+            </div>
+          </div>
+        </div>
       </div>
-    </div>
+    </article>
   );
 };
 
 export const SpotlightSkeleton: React.FC = () => {
   return (
-    <div
-      className="spot"
-      style={{
-        minHeight: 520,
-        background: 'rgba(15, 15, 22, 0.8)',
-        borderRadius: 24,
-        margin: '0 var(--pad) 28px',
-        animation: 'pulse 1.8s cubic-bezier(0.4, 0, 0.6, 1) infinite',
-        display: 'flex',
-        alignItems: 'flex-end',
-        padding: '48px 40px',
-      }}
-    >
-      <div style={{ width: '100%', maxWidth: 680, display: 'flex', flexDirection: 'column', gap: 14 }}>
-        <div style={{ height: 20, width: 120, borderRadius: 999, background: 'rgba(255,255,255,0.08)' }} />
-        <div style={{ height: 44, width: '80%', borderRadius: 8, background: 'rgba(255,255,255,0.12)' }} />
-        <div style={{ display: 'flex', gap: 10 }}>
-          <div style={{ height: 24, width: 70, borderRadius: 999, background: 'rgba(255,255,255,0.07)' }} />
-          <div style={{ height: 24, width: 85, borderRadius: 999, background: 'rgba(255,255,255,0.07)' }} />
-          <div style={{ height: 24, width: 60, borderRadius: 999, background: 'rgba(255,255,255,0.07)' }} />
-        </div>
-        <div style={{ height: 16, width: '95%', borderRadius: 4, background: 'rgba(255,255,255,0.06)' }} />
-        <div style={{ height: 16, width: '70%', borderRadius: 4, background: 'rgba(255,255,255,0.06)' }} />
-        <div style={{ display: 'flex', gap: 12, marginTop: 10 }}>
-          <div style={{ height: 44, width: 150, borderRadius: 999, background: 'rgba(255,255,255,0.2)' }} />
-          <div style={{ height: 44, width: 120, borderRadius: 999, background: 'rgba(255,255,255,0.08)' }} />
+    <section className="spot lg-skeleton-spot" aria-label="Loading featured anime" aria-busy="true">
+      <div className="spot-visual lg-skeleton-surface" />
+      <div className="spot-body">
+        <div className="spot-copy">
+          <div className="lg-skeleton-bar" style={{ height: 58, width: 'min(340px, 76vw)', borderRadius: 14, marginBottom: 14 }} />
+          <div className="meta" style={{ marginBottom: 14 }}>
+            <div className="lg-skeleton-bar" style={{ height: 28, width: 68, borderRadius: 999 }} />
+            <div className="lg-skeleton-bar" style={{ height: 28, width: 64, borderRadius: 999 }} />
+            <div className="lg-skeleton-bar" style={{ height: 28, width: 92, borderRadius: 999 }} />
+            <div className="lg-skeleton-bar" style={{ height: 28, width: 78, borderRadius: 999 }} />
+          </div>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginBottom: 20 }}>
+            <div className="lg-skeleton-bar" style={{ height: 15, width: 'min(540px, 86vw)', borderRadius: 6 }} />
+            <div className="lg-skeleton-bar" style={{ height: 15, width: 'min(420px, 68vw)', borderRadius: 6 }} />
+          </div>
+          <div className="actions">
+            <div className="lg-skeleton-surface" style={{ height: 52, width: 156, borderRadius: 999 }} />
+            <div className="lg-skeleton-surface" style={{ height: 48, width: 48, borderRadius: '50%' }} />
+            <div className="lg-skeleton-surface" style={{ height: 48, width: 48, borderRadius: '50%' }} />
+          </div>
         </div>
       </div>
-    </div>
+    </section>
   );
 };
 
 export const RailSkeleton: React.FC<{ count?: number }> = ({ count = 6 }) => {
   return (
-    <div className="media-carousel" style={{ padding: '0 var(--pad)' }}>
-      <div style={{ display: 'grid', gridAutoFlow: 'column', gridAutoColumns: 'minmax(160px, 190px)', gap: 16, overflow: 'hidden' }}>
-        {Array.from({ length: count }).map((_, i) => (
-          <AnimeCardSkeleton key={i} variant="rail" />
-        ))}
-      </div>
-    </div>
+    <>
+      {Array.from({ length: count }).map((_, i) => (
+        <AnimeCardSkeleton key={i} variant="rail" />
+      ))}
+    </>
   );
 };
 
@@ -92,6 +65,71 @@ export const GridSkeleton: React.FC<{ count?: number }> = ({ count = 18 }) => {
       {Array.from({ length: count }).map((_, i) => (
         <AnimeCardSkeleton key={i} variant="grid" />
       ))}
+    </div>
+  );
+};
+
+export const DetailPageSkeleton: React.FC = () => {
+  return (
+    <div aria-label="Loading anime details" aria-busy="true">
+      <section className="detail-hero">
+        <div className="detail-backdrop lg-skeleton-surface" style={{ opacity: 0.7 }} />
+        <div className="app-content-frame detail-hero-grid" style={{ paddingTop: 84, paddingBottom: 40 }}>
+          <div className="detail-poster-col">
+            <div
+              className="lg-skeleton-surface"
+              style={{ width: '100%', aspectRatio: '2 / 3', borderRadius: 18 }}
+            />
+          </div>
+          <div className="detail-info-col" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+            <div className="lg-skeleton-bar" style={{ height: 42, width: 'min(420px, 80%)', borderRadius: 12 }} />
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+              <div className="lg-skeleton-bar" style={{ height: 28, width: 72, borderRadius: 999 }} />
+              <div className="lg-skeleton-bar" style={{ height: 28, width: 88, borderRadius: 999 }} />
+              <div className="lg-skeleton-bar" style={{ height: 28, width: 96, borderRadius: 999 }} />
+            </div>
+            <div className="lg-skeleton-bar" style={{ height: 15, width: '90%', borderRadius: 6 }} />
+            <div className="lg-skeleton-bar" style={{ height: 15, width: '74%', borderRadius: 6 }} />
+            <div style={{ display: 'flex', gap: 12, marginTop: 8 }}>
+              <div className="lg-skeleton-surface" style={{ height: 48, width: 164, borderRadius: 999 }} />
+              <div className="lg-skeleton-surface" style={{ height: 48, width: 48, borderRadius: '50%' }} />
+              <div className="lg-skeleton-surface" style={{ height: 48, width: 48, borderRadius: '50%' }} />
+            </div>
+          </div>
+        </div>
+      </section>
+      <div className="app-content-frame" style={{ paddingBottom: 48 }}>
+        <GridSkeleton count={6} />
+      </div>
+    </div>
+  );
+};
+
+export const WatchPageSkeleton: React.FC = () => {
+  return (
+    <div className="watch-shell" aria-label="Loading player" aria-busy="true">
+      <div className="watch-grid">
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+          <div
+            className="lg-skeleton-surface"
+            style={{ width: '100%', aspectRatio: '16 / 9', borderRadius: 18 }}
+          />
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10 }}>
+            <div className="lg-skeleton-surface" style={{ height: 38, width: 112, borderRadius: 999 }} />
+            <div className="lg-skeleton-surface" style={{ height: 38, width: 96, borderRadius: 999 }} />
+            <div className="lg-skeleton-surface" style={{ height: 38, width: 96, borderRadius: 999 }} />
+          </div>
+        </div>
+        <div
+          className="lg-skeleton-surface"
+          style={{ borderRadius: 18, padding: 16, display: 'flex', flexDirection: 'column', gap: 10, minHeight: 420 }}
+        >
+          <div className="lg-skeleton-bar" style={{ height: 36, width: '100%', borderRadius: 12 }} />
+          {Array.from({ length: 6 }).map((_, i) => (
+            <div key={i} className="lg-skeleton-bar" style={{ height: 54, width: '100%', borderRadius: 12 }} />
+          ))}
+        </div>
+      </div>
     </div>
   );
 };

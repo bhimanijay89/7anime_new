@@ -24,8 +24,21 @@ export class AniListClient {
   private static instance: AniListClient;
   private readonly endpoint = 'https://graphql.anilist.co';
   private readonly defaultTtlMs = 30 * 60 * 1000; // 30 minutes default
+  private readonly memoryCache = new Map<string, CacheEntry<unknown>>();
+  private readonly maxMemoryEntries = 120;
 
   private constructor() { }
+
+  private setMemoryCache<T>(key: string, data: T, ttlMs: number): void {
+    if (this.memoryCache.size >= this.maxMemoryEntries) {
+      const oldest = this.memoryCache.keys().next().value;
+      if (oldest) this.memoryCache.delete(oldest);
+    }
+    this.memoryCache.set(key, {
+      data,
+      expiresAt: Date.now() + ttlMs,
+    });
+  }
 
   public static getInstance(): AniListClient {
     if (!AniListClient.instance) {
@@ -50,9 +63,11 @@ export class AniListClient {
     } = {}
   ): Promise<T> {
     const cacheKey = `anilist:graphql:${query.trim()}::${JSON.stringify(variables)}`;
+    const ttlMs = options.ttlMs ?? this.defaultTtlMs;
 
     if (options.skipCache || options.forceRefresh) {
       if (options.forceRefresh) {
+        this.memoryCache.delete(cacheKey);
         await cacheManager.delete(cacheKey);
       }
       const fresh = await this.executeWithRetry<T>(
@@ -62,15 +77,21 @@ export class AniListClient {
         options.maxRetries ?? 2
       );
       if (fresh) {
+        this.setMemoryCache(cacheKey, fresh, ttlMs);
         void cacheManager.set(cacheKey, fresh, {
-          ttlMs: options.ttlMs ?? this.defaultTtlMs,
+          ttlMs,
           tags: ['anilist:graphql'],
         });
       }
       return fresh;
     }
 
-    return cacheManager.getOrFetch<T>(
+    const memHit = this.memoryCache.get(cacheKey);
+    if (memHit && memHit.expiresAt > Date.now()) {
+      return memHit.data as T;
+    }
+
+    const result = await cacheManager.getOrFetch<T>(
       cacheKey,
       () =>
         this.executeWithRetry<T>(
@@ -80,12 +101,16 @@ export class AniListClient {
           options.maxRetries ?? 2
         ),
       {
-        ttlMs: options.ttlMs ?? this.defaultTtlMs,
+        ttlMs,
         staleTtlMs: 24 * 60 * 60 * 1000, // 24 hours SWR window
         tags: ['anilist:graphql'],
         forceRefresh: options.forceRefresh,
       }
     );
+    if (result) {
+      this.setMemoryCache(cacheKey, result, ttlMs);
+    }
+    return result;
   }
 
   private async executeWithRetry<T>(
@@ -183,6 +208,7 @@ export class AniListClient {
   }
 
   public async clearCache(): Promise<void> {
+    this.memoryCache.clear();
     await cacheManager.invalidateByTag('anilist:graphql');
   }
 }

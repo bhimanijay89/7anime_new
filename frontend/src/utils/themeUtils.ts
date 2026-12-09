@@ -72,12 +72,22 @@ export function applyThemeToDocument(prefs: ThemePreferences): void {
   root.style.setProperty('--c-accent-bright', accentTriplet);
 
   if (activeTheme === 'custom') {
-    root.style.setProperty('--c-bg', hexToRgbTriplet(prefs.customColors.bg));
-    root.style.setProperty('--c-surface', hexToRgbTriplet(prefs.customColors.surface));
+    const bgTriplet = hexToRgbTriplet(prefs.customColors.bg);
+    const surfaceTriplet = hexToRgbTriplet(prefs.customColors.surface);
+    root.style.setProperty('--c-bg', bgTriplet);
+    root.style.setProperty('--c-bg2', surfaceTriplet);
+    root.style.setProperty('--c-surface', surfaceTriplet);
     root.style.setProperty('--c-text', hexToRgbTriplet(prefs.customColors.text));
+    root.style.setProperty('--bg-grad', 'none');
+    root.style.setProperty('--bg-primary', `rgb(${bgTriplet})`);
+    root.style.setProperty('--bg-secondary', `rgb(${surfaceTriplet})`);
   } else {
     root.style.removeProperty('--c-bg');
+    root.style.removeProperty('--c-bg2');
     root.style.removeProperty('--c-surface');
     root.style.removeProperty('--c-text');
+    root.style.removeProperty('--bg-grad');
+    root.style.removeProperty('--bg-primary');
+    root.style.removeProperty('--bg-secondary');
   }
 }

@@ -460,9 +460,9 @@ test('5. Google-only account + password login is rejected safely with OAuth guid
   assert.equal(h.getStoredSession(), null);
 });
 
-test('6. New email + valid details sends OTP without signing user in; correct OTP verifies account & profile', async () => {
+test('6. New email + valid details immediately logs user in (both with data.session and with !data.session signInWithPassword fallback)', async () => {
   const h = createAuthHarness();
-  h.setRequireEmailConfirmation(true);
+  h.setRequireEmailConfirmation(false);
 
   const reg = await h.manager.registerWithEmailPassword({
     username: 'New_User_99',
@@ -473,44 +473,106 @@ test('6. New email + valid details sends OTP without signing user in; correct OT
 
   assert.equal(reg.ok, true);
   if (reg.ok) {
-    assert.equal(reg.needsEmailVerification, true);
+    assert.equal(reg.needsEmailVerification, false);
     assert.equal(reg.email, 'newuser@7anime.example');
-  }
-  assert.equal(h.getStoredSession(), null);
-  assert.equal(h.getSupabaseSessionSync(), null);
-  assert.equal(h.authUsers.get('newuser@7anime.example')?.emailConfirmed, false);
-
-  // Attempting login before OTP verification fails
-  const prematureLogin = await h.manager.loginWithEmailPassword('newuser@7anime.example', 'Password123!');
-  assert.equal(prematureLogin.ok, false);
-  if (!prematureLogin.ok) {
-    assert.equal(prematureLogin.code, 'email_not_confirmed');
-  }
-
-  // Correct 6-digit OTP verifies email_confirmed_at, establishes session, and preserves chosen username without duplicates
-  const otpRes = await h.manager.verifySignupOtp('newuser@7anime.example', '482913');
-  assert.equal(otpRes.ok, true);
-  if (otpRes.ok) {
-    assert.ok(otpRes.meData.user.email_confirmed_at);
-    assert.equal(otpRes.meData.profile.username, 'New_User_99');
+    assert.equal(reg.meData.profile.username, 'New_User_99');
+    assert.ok(reg.session.access_token);
   }
   assert.equal(h.publicProfiles.size, 1);
   assert.ok(h.getStoredSession()?.access_token);
 
-  // Re-using the same OTP must be rejected
-  const replayOtp = await h.manager.verifySignupOtp('newuser@7anime.example', '482913');
-  assert.equal(replayOtp.ok, false);
+  // When signUp returns data.user with session: null, registerWithEmailPassword must immediately call signInWithPassword
+  let fallbackSignInCalls = 0;
+  const fallbackSession: AuthSessionLike = {
+    access_token: 'fallback_signup_jwt',
+    refresh_token: 'fallback_signup_rt',
+    expires_in: 3600,
+    token_type: 'bearer',
+    user: {
+      id: 'uuid-auto-fallback',
+      email: 'autosignin@7anime.example',
+      email_confirmed_at: null,
+      app_metadata: { provider: 'email' },
+      user_metadata: { username: 'InstantHero' },
+    },
+  };
+  const fallbackMgr = new EmailAuthManager({
+    async signInWithPassword(email, password) {
+      fallbackSignInCalls += 1;
+      assert.equal(email, 'autosignin@7anime.example');
+      assert.equal(password, 'Password123!');
+      return { data: { session: fallbackSession, user: fallbackSession.user }, error: null };
+    },
+    async signUp({ email }) {
+      return {
+        data: {
+          session: null,
+          user: { id: 'uuid-auto-fallback', email, email_confirmed_at: null, identities: [{ provider: 'email' }] },
+        },
+        error: null,
+      };
+    },
+    async verifyOtp() {
+      return { data: { session: null, user: null }, error: null };
+    },
+    async checkUsernameAvailability() {
+      return { available: true };
+    },
+    async resetPasswordForEmail() {
+      return { error: null };
+    },
+    async resendVerificationEmail() {
+      return { error: null };
+    },
+    async updateUserPassword() {
+      return { error: null };
+    },
+    async getSupabaseSession() {
+      return fallbackSession;
+    },
+    async refreshSupabaseSession() {
+      return null;
+    },
+    async signOutSupabase() {},
+    saveSession() {},
+    clearSession() {},
+    async verifyBackendSession() {
+      return null;
+    },
+    async restoreBackendSession() {
+      return null;
+    },
+  });
+
+  const autoRes = await fallbackMgr.registerWithEmailPassword({
+    username: 'InstantHero',
+    email: 'autosignin@7anime.example',
+    password: 'Password123!',
+    confirmPassword: 'Password123!',
+  });
+  assert.equal(fallbackSignInCalls, 1);
+  assert.equal(autoRes.ok, true);
+  if (autoRes.ok) {
+    assert.equal(autoRes.needsEmailVerification, false);
+    assert.equal(autoRes.session.access_token, 'fallback_signup_jwt');
+    assert.equal(autoRes.meData.profile.username, 'InstantHero');
+  }
 });
 
 test('6b. Concurrent duplicate verifySignupOtp requests deduplicate into a single verifyOtp call', async () => {
   const h = createAuthHarness();
-  h.setRequireEmailConfirmation(true);
-
-  await h.manager.registerWithEmailPassword({
-    username: 'DoubleClickUser',
+  h.seedUser({
+    id: 'uuid-double-click',
     email: 'double@7anime.example',
-    password: 'Password123!',
-    confirmPassword: 'Password123!',
+    passwordHash: 'Password123!',
+    provider: 'email',
+    emailConfirmed: false,
+    username: 'DoubleClickUser',
+  });
+  h.pendingOtps.set('double@7anime.example', {
+    code: '482913',
+    expiresAt: Date.now() + 10 * 60 * 1000,
+    used: false,
   });
 
   const [r1, r2] = await Promise.all([
@@ -525,13 +587,18 @@ test('6b. Concurrent duplicate verifySignupOtp requests deduplicate into a singl
 
 test('7. Wrong OTP and expired OTP are rejected and never activate account or session', async () => {
   const h = createAuthHarness();
-  h.setRequireEmailConfirmation(true);
-
-  await h.manager.registerWithEmailPassword({
-    username: 'OtpTester',
+  h.seedUser({
+    id: 'uuid-otp-tester',
     email: 'otptest@7anime.example',
-    password: 'Password123!',
-    confirmPassword: 'Password123!',
+    passwordHash: 'Password123!',
+    provider: 'email',
+    emailConfirmed: false,
+    username: 'OtpTester',
+  });
+  h.pendingOtps.set('otptest@7anime.example', {
+    code: '482913',
+    expiresAt: Date.now() + 10 * 60 * 1000,
+    used: false,
   });
 
   // Malformed OTP fails validation
@@ -609,13 +676,15 @@ test('8. Existing email signup, duplicate username (case-insensitive), and passw
   assert.equal(h.authUsers.size, 1);
 });
 
-test('9. Resend OTP works with masked email and surfaces rate limits cleanly', async () => {
+test('9. Resend verification helper works with masked email and surfaces rate limits cleanly', async () => {
   const h = createAuthHarness();
-  await h.manager.registerWithEmailPassword({
-    username: 'ResendUser',
+  h.seedUser({
+    id: 'uuid-resend-user',
     email: 'resend.test@7anime.example',
-    password: 'Password123!',
-    confirmPassword: 'Password123!',
+    passwordHash: 'Password123!',
+    provider: 'email',
+    emailConfirmed: false,
+    username: 'ResendUser',
   });
 
   const okResend = await h.manager.resendSignupVerification('resend.test@7anime.example');
@@ -691,7 +760,7 @@ test('10. Session restoration rejects unverified/invalid sessions and preserves 
   }
 });
 
-test('11. Email masking & static OTP UI/security checks', async () => {
+test('11. Email masking & instant-login signup UI checks (OTP gate removed from Dialogs.tsx)', async () => {
   assert.equal(maskEmailAddress('zoro.fan@domain.com'), 'z******n@d****n.com');
   assert.equal(maskEmailAddress('a@b.io'), 'a***@b***.io');
   assert.equal(maskEmailAddress('ab@xy.co'), 'a*@x*.co');
@@ -699,14 +768,14 @@ test('11. Email masking & static OTP UI/security checks', async () => {
   const dialogsSrc = await fs.readFile(path.resolve(__dirname, '../components/Dialogs.tsx'), 'utf8');
   const appContextSrc = await fs.readFile(path.resolve(__dirname, '../context/AppContext.tsx'), 'utf8');
 
-  // Email masking & static OTP UI/security checks
   assert.doesNotMatch(appContextSrc, /KuroViewer|ZenithPM|AniSyncer|`u-\$\{Date\.now\(\)\}`/);
   assert.doesNotMatch(dialogsSrc, /signIn\('email'/);
   assert.doesNotMatch(appContextSrc, /useState<UserProfile \| null>\(\(\)\s*=>/);
-  assert.match(dialogsSrc, /emailAuth\.verifySignupOtp/);
-  assert.match(dialogsSrc, /maskEmailAddress\(registeredEmail\)/);
-  assert.match(dialogsSrc, /one-time-code/);
-  assert.match(dialogsSrc, /handleOtpPaste/);
+  assert.doesNotMatch(dialogsSrc, /verify_email_notice/);
+  assert.doesNotMatch(dialogsSrc, /emailAuth\.verifySignupOtp/);
+  assert.doesNotMatch(dialogsSrc, /one-time-code/);
+  assert.match(dialogsSrc, /emailAuth\.registerWithEmailPassword/);
+  assert.match(dialogsSrc, /applyVerifiedAuthSession\(result\.meData,\s*'email'/);
 });
 
 test('12. Signup database error handling: 23505 username collision maps cleanly while unrelated DB errors do not blame username or leak SQL', async () => {
@@ -810,11 +879,11 @@ test('12. Signup database error handling: 23505 username collision maps cleanly 
   }
 });
 
-test('13. Form-CAPTCHA-free email login, signup, password recovery & updatePassword work while surfacing Supabase CAPTCHA mismatch cleanly', async () => {
+test('13. Direct email login, signup, password recovery & updatePassword work without challenge checks while surfacing 503 unavailability cleanly', async () => {
   let activePassword = 'OldPassword123!';
   let lastRedirectTo: string | undefined;
   let resetCalls = 0;
-  let simulateSupabaseCaptchaLeftEnabled = false;
+  let simulateAuthServiceUnavailable = false;
 
   const mockSession = (email: string) => ({
     access_token: `jwt_${email}`,
@@ -831,12 +900,12 @@ test('13. Form-CAPTCHA-free email login, signup, password recovery & updatePassw
 
   const mgr = new EmailAuthManager({
     async signInWithPassword(email, password) {
-      if (simulateSupabaseCaptchaLeftEnabled) {
+      if (simulateAuthServiceUnavailable) {
         return {
           data: { session: null, user: null },
           error: {
-            message: 'Supabase Dashboard CAPTCHA protection is still enabled.',
-            code: 'supabase_captcha_enabled',
+            message: 'Authentication service is temporarily unavailable.',
+            code: 'rate_limiter_unavailable',
             status: 503,
           },
         };
@@ -896,21 +965,21 @@ test('13. Form-CAPTCHA-free email login, signup, password recovery & updatePassw
     },
   });
 
-  // Login succeeds without per-form captchaToken
+  // Direct email login succeeds
   const validLogin = await mgr.loginWithEmailPassword('hero@7anime.example', activePassword);
   assert.equal(validLogin.ok, true);
 
-  // If Supabase Dashboard CAPTCHA was mistakenly left enabled, explicit auth_unavailable error is surfaced
-  simulateSupabaseCaptchaLeftEnabled = true;
-  const misconfiguredLogin = await mgr.loginWithEmailPassword('hero@7anime.example', activePassword);
-  assert.equal(misconfiguredLogin.ok, false);
-  if (!misconfiguredLogin.ok) {
-    assert.equal(misconfiguredLogin.code, 'auth_unavailable');
-    assert.match(misconfiguredLogin.error, /CAPTCHA/i);
+  // If the auth gateway returns 503 unavailability, explicit auth_unavailable error is surfaced
+  simulateAuthServiceUnavailable = true;
+  const unavailableLogin = await mgr.loginWithEmailPassword('hero@7anime.example', activePassword);
+  assert.equal(unavailableLogin.ok, false);
+  if (!unavailableLogin.ok) {
+    assert.equal(unavailableLogin.code, 'auth_unavailable');
+    assert.match(unavailableLogin.error, /unavailable/i);
   }
-  simulateSupabaseCaptchaLeftEnabled = false;
+  simulateAuthServiceUnavailable = false;
 
-  // Forgot Password works cleanly without form CAPTCHA and preserves non-enumeration
+  // Forgot Password works cleanly and preserves non-enumeration
   const resetKnown = await mgr.requestPasswordReset(
     'hero@7anime.example',
     'https://7anime-new.vercel.app/reset-password'

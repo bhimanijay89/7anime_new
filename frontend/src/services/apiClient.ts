@@ -417,15 +417,36 @@ class ApiClient {
   }
 
   /**
+   * Ensures `this.authToken` holds the active Supabase session access_token before an authenticated call.
+   */
+  private async ensureAuthToken(): Promise<void> {
+    if (this.authToken && !isJwtExpiredOrExpiring(this.authToken)) {
+      return;
+    }
+    try {
+      const { getSupabaseSession, hasStoredSupabaseSession } = await import('./supabase');
+      if (hasStoredSupabaseSession()) {
+        const sbSession = await getSupabaseSession();
+        if (sbSession?.access_token) {
+          this.saveSession(sbSession);
+        }
+      }
+    } catch {
+      // Non-blocking: safeAuthenticatedFetch handles 401 refresh retry if needed
+    }
+    if (this.authToken && isJwtExpiredOrExpiring(this.authToken)) {
+      await this.refreshSession().catch(() => false);
+    }
+  }
+
+  /**
    * Executes an authenticated fetch and transparently retries once if an expired 1-hour JWT returns 401.
    */
   public async safeAuthenticatedFetch(
     urlPath: string,
     options: RequestInit & { timeoutMs?: number } = {}
   ): Promise<Response> {
-    if (this.authToken && isJwtExpiredOrExpiring(this.authToken)) {
-      await this.refreshSession().catch(() => false);
-    }
+    await this.ensureAuthToken();
 
     let res = await this.safeFetch(urlPath, options);
     if (res.status === 401) {

@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { memo, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Captions, Mic, Star } from 'lucide-react';
 import type { AnimeTitle } from '@/src/types/anime';
@@ -9,6 +9,8 @@ import {
   getOptimizedCoverProps,
   handleOptimizedImageError,
 } from '@/src/utils/optimizeImage';
+import { useDominantColor } from '@/src/utils/colorExtract';
+import { useAnimeClearLogo } from '@/src/utils/logoCache';
 
 import type { UpcomingBadgeInfo } from '@/src/utils/homeSchedule';
 
@@ -20,7 +22,7 @@ interface AnimeCardProps {
 
 const POSTER_FALLBACK_SRC = '/assets/posters/f382e8b3b01044cf55c0.webp';
 
-export const AnimeCard: React.FC<AnimeCardProps> = ({ anime, variant = 'rail', anticipatedBadge }) => {
+export const AnimeCard: React.FC<AnimeCardProps> = memo(({ anime, variant = 'rail', anticipatedBadge }) => {
   const { contentPrefs } = useApp();
   const title = getDisplayTitle(anime, contentPrefs.titleLanguage === 'original');
   const primaryGenre = anime.genres[0] ?? anime.type ?? 'Anime';
@@ -44,9 +46,25 @@ export const AnimeCard: React.FC<AnimeCardProps> = ({ anime, variant = 'rail', a
     handleOptimizedImageError(e, rawPoster || rawCover || undefined, POSTER_FALLBACK_SRC);
   };
 
+  const cardMood = useDominantColor(optimizedCover.src || rawPoster || rawCover);
+  const resolvedClearLogo = useAnimeClearLogo(
+    Number(anime.anilistId ?? anime.id),
+    anime.logo
+  );
+  const [logoFailed, setLogoFailed] = useState(false);
+
+  useEffect(() => {
+    setLogoFailed(false);
+  }, [resolvedClearLogo]);
+
+  const showClearLogo = Boolean(resolvedClearLogo && !logoFailed);
+
   return (
     <article className={rootClass}>
-      <div className={posterClass}>
+      <div
+        className={posterClass}
+        style={{ ['--card-mood' as string]: cardMood }}
+      >
         <Link to={`/anime/${anime.routeId}`} className="poster-clip" aria-label={title}>
           <img
             src={optimizedCover.src || POSTER_FALLBACK_SRC}
@@ -67,9 +85,20 @@ export const AnimeCard: React.FC<AnimeCardProps> = ({ anime, variant = 'rail', a
             </div>
           )}
           <div className="cov-cap">
-            <span className="cov-title-clip">
-              <span className="cov-title">{title}</span>
-            </span>
+            {showClearLogo ? (
+              <img
+                src={resolvedClearLogo!}
+                alt={title}
+                className="cov-clearlogo"
+                loading="lazy"
+                decoding="async"
+                onError={() => setLogoFailed(true)}
+              />
+            ) : (
+              <span className="cov-title-clip">
+                <span className="cov-title">{title}</span>
+              </span>
+            )}
             <div className="cov-meta">
               <span className="cov-genre">{primaryGenre}</span>
               {!anticipatedBadge && (anime.subCount > 0 || anime.dubCount > 0) && (
@@ -105,4 +134,5 @@ export const AnimeCard: React.FC<AnimeCardProps> = ({ anime, variant = 'rail', a
       </div>
     </article>
   );
-};
+});
+AnimeCard.displayName = 'AnimeCard';

@@ -3,7 +3,9 @@ import { Link, useSearchParams } from 'react-router-dom';
 import {
   AlertTriangle,
   Bookmark,
+  Check,
   CheckCircle2,
+  ChevronDown,
   Clock,
   Folder,
   FolderPlus,
@@ -28,6 +30,13 @@ import {
   getOptimizedThumbProps,
   handleOptimizedImageError,
 } from '@/src/utils/optimizeImage';
+import {
+  GlassDropdownMenu,
+  GlassDropdownMenuContent,
+  GlassDropdownMenuItem,
+  GlassDropdownMenuSeparator,
+  GlassDropdownMenuTrigger,
+} from '@/src/components/liquid-glass';
 
 type StatusTab = WatchStatus;
 type CollectionTab = 'recent' | 'folders' | 'liked' | 'history' | 'watch_time' | 'import';
@@ -504,26 +513,36 @@ export const LibraryPage: React.FC = () => {
                       <div key={anime.routeId} className="library-card-item">
                         <AnimeCard anime={anime} variant="grid" />
                         <div className="library-card-status-bar">
-                          <select
-                            aria-label={`Change status for ${anime.title}`}
-                            className="library-status-select"
-                            value={entry.status}
-                            onChange={(e) => {
-                              const nextVal = e.target.value;
-                              if (nextVal === '__remove__') {
-                                removeAnimeFromLibrary(anime.routeId, anime);
-                              } else {
-                                setAnimeStatus(anime.routeId, nextVal as WatchStatus, anime);
-                              }
-                            }}
-                          >
-                            {STATUS_CATALOGS.map((opt) => (
-                              <option key={opt.status} value={opt.status}>
-                                {opt.label}
-                              </option>
-                            ))}
-                            <option value="__remove__">Remove from list</option>
-                          </select>
+                          <GlassDropdownMenu>
+                            <GlassDropdownMenuTrigger
+                              aria-label={`Change status for ${anime.title}`}
+                              className="library-status-select !h-8 !px-3 !text-xs w-full justify-between"
+                            >
+                              <span>
+                                {STATUS_CATALOGS.find((o) => o.status === entry.status)?.label ?? 'Watching'}
+                              </span>
+                              <ChevronDown size={13} />
+                            </GlassDropdownMenuTrigger>
+                            <GlassDropdownMenuContent align="start">
+                              {STATUS_CATALOGS.map((opt) => (
+                                <GlassDropdownMenuItem
+                                  key={opt.status}
+                                  onSelect={() => setAnimeStatus(anime.routeId, opt.status, anime)}
+                                >
+                                  <span className="flex-1">{opt.label}</span>
+                                  {entry.status === opt.status && <Check size={14} />}
+                                </GlassDropdownMenuItem>
+                              ))}
+                              <GlassDropdownMenuSeparator />
+                              <GlassDropdownMenuItem
+                                destructive
+                                onSelect={() => removeAnimeFromLibrary(anime.routeId, anime)}
+                              >
+                                <Trash2 size={14} />
+                                <span>Remove from list</span>
+                              </GlassDropdownMenuItem>
+                            </GlassDropdownMenuContent>
+                          </GlassDropdownMenu>
                         </div>
                       </div>
                     ))}

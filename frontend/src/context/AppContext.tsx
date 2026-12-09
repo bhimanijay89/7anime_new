@@ -53,6 +53,7 @@ import {
   toggleTitleLike,
 } from '@/src/utils/libraryStore';
 import { applyThemeToDocument } from '@/src/utils/themeUtils';
+import { emitDynamicIsland } from '@/src/utils/dynamicIslandBus';
 import {
   INITIAL_COMMUNITY_THREADS,
   INITIAL_WATCH_ROOMS,
@@ -410,6 +411,7 @@ interface AppContextValue {
   libraryError: string | null;
   refreshLibrary: () => Promise<void>;
   setAnimeStatus: (routeId: string, status: WatchStatus, anime?: AnimeTitle) => void;
+  commitAnimeStatus: (routeId: string, status: WatchStatus, anime?: AnimeTitle) => Promise<void>;
   removeAnimeFromLibrary: (routeId: string, anime?: AnimeTitle) => void;
   toggleAnimeInFolder: (folderId: string, routeId: string) => void;
   addLibraryFolder: (name: string, initialRouteId?: string) => void;
@@ -640,12 +642,20 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     document.documentElement.setAttribute('dir', dir);
   }, [locale]);
 
-  // Apply theme & accent to <html>
+  // Apply theme & accent to <html> (including live OS dark/light updates when Follow system is enabled)
   useEffect(() => {
     applyThemeToDocument(themePrefs);
     try {
       localStorage.setItem(STORAGE_KEYS.theme, JSON.stringify(themePrefs));
     } catch {}
+
+    if (!themePrefs.followSystem || typeof window === 'undefined' || !window.matchMedia) {
+      return;
+    }
+    const mq = window.matchMedia('(prefers-color-scheme: dark)');
+    const onSchemeChange = () => applyThemeToDocument(themePrefs);
+    mq.addEventListener?.('change', onSchemeChange);
+    return () => mq.removeEventListener?.('change', onSchemeChange);
   }, [themePrefs]);
 
   useEffect(() => {
@@ -1316,10 +1326,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   }, []);
 
   const executeSetAnimeStatus = useCallback(
-    async (rawRouteId: string, status: WatchStatus, animeHint?: AnimeTitle | null) => {
+    async (
+      rawRouteId: string,
+      status: WatchStatus,
+      animeHint?: AnimeTitle | null,
+      throwOnError = false
+    ) => {
       const resolved = resolveCatalogIdentity(rawRouteId, animeHint);
       if (resolved.animeId <= 0) {
-        showToast('Unable to save this title: missing valid anime ID.', 'error');
+        const err = new Error('Unable to save this title: missing valid anime ID.');
+        showToast(err.message, 'error');
+        if (throwOnError) throw err;
         return;
       }
 
@@ -1335,7 +1352,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           format: resolved.format,
         })
       );
-      showToast(`Saved to ${STATUS_LABELS[status] ?? status}`);
 
       try {
         await apiClient.updateWatchlist({
@@ -1344,6 +1360,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           posterUrl: resolved.posterUrl,
           format: resolved.format,
           status: watchStatusToDbStatus(status),
+        });
+        const savedLabel = STATUS_LABELS[status] ?? status;
+        showToast(`Saved to ${savedLabel}`);
+        emitDynamicIsland({
+          kind: 'library',
+          badge: savedLabel,
+          title: resolved.animeTitle || 'Library Updated',
+          subtitle: `Saved to ${savedLabel}`,
+          posterUrl: resolved.posterUrl,
+          to: `/anime/${resolved.routeId}`,
+          actionLabel: 'View',
         });
       } catch (err) {
         updateLibraryState((prev) => {
@@ -1359,6 +1386,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           setAuthOpenRaw(true);
         }
         showToast(err instanceof Error ? err.message : 'Unable to save list status right now.', 'error');
+        if (throwOnError) {
+          throw err;
+        }
       }
     },
     [showToast, updateLibraryState]
@@ -1376,7 +1406,24 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         );
         return;
       }
-      void executeSetAnimeStatus(routeId, status, anime);
+      void executeSetAnimeStatus(routeId, status, anime, false);
+    },
+    [executeSetAnimeStatus, queueAuthAction]
+  );
+
+  const commitAnimeStatus = useCallback(
+    async (routeId: string, status: WatchStatus, anime?: AnimeTitle) => {
+      if (anime) {
+        registerLiveAnimeTitles(anime);
+      }
+      if (!currentUserIdRef.current) {
+        queueAuthAction(
+          { type: 'set_status', routeId, status },
+          'Please sign in to save anime to your list.'
+        );
+        throw new Error('Sign in required to save anime.');
+      }
+      await executeSetAnimeStatus(routeId, status, anime, true);
     },
     [executeSetAnimeStatus, queueAuthAction]
   );
@@ -1940,6 +1987,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       libraryError,
       refreshLibrary,
       setAnimeStatus,
+      commitAnimeStatus,
       removeAnimeFromLibrary,
       toggleAnimeInFolder,
       addLibraryFolder,
@@ -2009,6 +2057,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       libraryError,
       refreshLibrary,
       setAnimeStatus,
+      commitAnimeStatus,
       removeAnimeFromLibrary,
       toggleAnimeInFolder,
       addLibraryFolder,

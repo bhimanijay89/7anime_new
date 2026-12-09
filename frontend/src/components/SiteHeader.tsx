@@ -7,7 +7,6 @@ import {
   Calendar,
   Check,
   ChevronDown,
-  ChevronLeft,
   ChevronRight,
   Clock,
   Dices,
@@ -24,12 +23,42 @@ import {
   ShieldCheck,
   Sparkles,
   Trophy,
+  Type,
   Video,
 } from 'lucide-react';
 import { useApp } from '@/src/context/AppContext';
 import { apiClient } from '@/src/services/apiClient';
+import {
+  FONT_OPTIONS,
+  applyFontPreference,
+  getFontOption,
+  getSavedFontChoice,
+  type FontChoiceId,
+} from '@/src/utils/fontPreferences';
 import type { EpisodeNotificationItem } from '@7anime/shared';
 import { AvatarBadge, BrandFooterLockup, BrandMark } from './BrandMark';
+import { emitDynamicIsland } from '@/src/utils/dynamicIslandBus';
+import { prefetchRoute } from '@/src/utils/routePrefetch';
+import {
+  CrystalGlassButton,
+  GlassDropdownMenu,
+  GlassDropdownMenuContent,
+  GlassDropdownMenuItem,
+  GlassDropdownMenuSeparator,
+  GlassDropdownMenuTrigger,
+  GlassMenu,
+  GlassMenuContent,
+  GlassMenuGroup,
+  GlassMenuGroupLabel,
+  GlassMenuItem,
+  GlassMenuRadioGroup,
+  GlassMenuRadioItem,
+  GlassMenuSeparator,
+  GlassMenuSub,
+  GlassMenuSubContent,
+  GlassMenuSubTrigger,
+  GlassMenuTrigger,
+} from '@/src/components/liquid-glass';
 
 interface SiteHeaderProps {
   scrolled: boolean;
@@ -69,10 +98,18 @@ export const SiteHeader: React.FC<SiteHeaderProps> = ({
 
   const [moreOpen, setMoreOpen] = useState(false);
   const [optionsOpen, setOptionsOpen] = useState(false);
-  const [langSubmenu, setLangSubmenu] = useState(false);
+  const [fontChoice, setFontChoice] = useState<FontChoiceId>(() => getSavedFontChoice());
   const [profileOpen, setProfileOpen] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
   const [notifications, setNotifications] = useState<EpisodeNotificationItem[]>([]);
+  const [subscribedIds, setSubscribedIds] = useState<number[]>(() =>
+    apiClient.getLocalSubscribedAlertIds()
+  );
+  const [activePill, setActivePill] = useState<{ left: number; width: number; visible: boolean }>({
+    left: 0,
+    width: 0,
+    visible: false,
+  });
   const [lastSeenNotifAt, setLastSeenNotifAt] = useState<number>(() => {
     try {
       return Number(localStorage.getItem('7anime:notif-seen-at:v1') || '0');
@@ -80,13 +117,15 @@ export const SiteHeader: React.FC<SiteHeaderProps> = ({
       return 0;
     }
   });
-  const [menuPos, setMenuPos] = useState<{ top: number; right: number }>({ top: 56, right: 16 });
-
-  const optionsBtnRef = useRef<HTMLButtonElement | null>(null);
-  const notifBtnRef = useRef<HTMLButtonElement | null>(null);
-  const profileBtnRef = useRef<HTMLButtonElement | null>(null);
-  const menuPanelRef = useRef<HTMLDivElement | null>(null);
-  const moreRef = useRef<HTMLDivElement | null>(null);
+  const navRef = useRef<HTMLElement | null>(null);
+  const headerRef = useRef<HTMLElement | null>(null);
+  const bellTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const moreTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const profileTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const [bellSideOffset, setBellSideOffset] = useState(14);
+  const [moreSideOffset, setMoreSideOffset] = useState(14);
+  const [profileSideOffset, setProfileSideOffset] = useState(14);
+  const announcedIslandIdsRef = useRef<Set<string>>(new Set());
 
   const path = location.pathname;
   const isNavActive = (prefix: string) => {
@@ -99,74 +138,125 @@ export const SiteHeader: React.FC<SiteHeaderProps> = ({
   useEffect(() => {
     setMoreOpen(false);
     setOptionsOpen(false);
-    setLangSubmenu(false);
     setProfileOpen(false);
     setNotifOpen(false);
   }, [location.pathname, location.search]);
 
   useEffect(() => {
+    const onFontChange = (e: Event) => {
+      const next = (e as CustomEvent<FontChoiceId | undefined>).detail;
+      if (next) setFontChoice(next);
+    };
+    window.addEventListener('7anime:font-change', onFontChange);
+    return () => window.removeEventListener('7anime:font-change', onFontChange);
+  }, []);
+
+  useEffect(() => {
+    const syncSubscribed = () => {
+      setSubscribedIds(apiClient.getLocalSubscribedAlertIds());
+    };
+    window.addEventListener('7anime:alert-synced', syncSubscribed);
+    window.addEventListener('storage', syncSubscribed);
+    return () => {
+      window.removeEventListener('7anime:alert-synced', syncSubscribed);
+      window.removeEventListener('storage', syncSubscribed);
+    };
+  }, []);
+
+  // Measure and animate the gliding Liquid Glass pill behind active navbar link
+  useEffect(() => {
+    const measure = () => {
+      const navEl = navRef.current;
+      if (!navEl) return;
+      const activeEl = navEl.querySelector<HTMLElement>('.sitebar__link[aria-current="page"]');
+      if (!activeEl || activeEl.offsetParent === null || activeEl.offsetWidth === 0) {
+        setActivePill((prev) => (prev.visible ? { ...prev, visible: false } : prev));
+        return;
+      }
+      setActivePill({
+        left: activeEl.offsetLeft,
+        width: activeEl.offsetWidth,
+        visible: true,
+      });
+    };
+
+    const rafId = window.requestAnimationFrame(measure);
+    window.addEventListener('resize', measure);
+    return () => {
+      window.cancelAnimationFrame(rafId);
+      window.removeEventListener('resize', measure);
+    };
+  }, [location.pathname, location.search, locale]);
+
+  useEffect(() => {
     onMenuOpenChange?.(moreOpen || optionsOpen || profileOpen || notifOpen);
   }, [moreOpen, optionsOpen, profileOpen, notifOpen, onMenuOpenChange]);
 
-  // Conservative background notification check (only after mount settles if subscribed, >= 5m interval)
+  // Subscription-only background notification check (ignores unsubscribed anime drops)
   useEffect(() => {
     let active = true;
-    const subscribed = apiClient.getLocalSubscribedAlertIds();
     const fetchNotifs = () => {
+      const currentSubscribed = apiClient.getLocalSubscribedAlertIds();
+      if (currentSubscribed.length === 0) {
+        if (active) setNotifications([]);
+        return;
+      }
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
       apiClient
-        .getRecentNotifications(15)
+        .getRecentNotifications(20)
         .then((items) => {
           if (active && Array.isArray(items)) {
-            setNotifications(items);
+            const filtered = items.filter((n) => currentSubscribed.includes(Number(n.anilistId)));
+            setNotifications(filtered);
+            const freshDrop = filtered.find(
+              (n) =>
+                new Date(n.availableAt).getTime() > lastSeenNotifAt &&
+                !announcedIslandIdsRef.current.has(n.id)
+            );
+            if (freshDrop) {
+              announcedIslandIdsRef.current.add(freshDrop.id);
+              emitDynamicIsland({
+                kind: 'episode',
+                badge: `EP ${freshDrop.episodeNumber}`,
+                title: freshDrop.animeTitle,
+                subtitle: 'New subscribed episode drop',
+                posterUrl: freshDrop.posterUrl,
+                to: `/anime/${freshDrop.routeId}?ep=${freshDrop.episodeNumber}`,
+                actionLabel: 'Watch',
+              });
+            }
           }
         })
         .catch(() => {});
     };
 
-    const bootTimer = subscribed.length > 0 ? setTimeout(fetchNotifs, 2500) : null;
+    const bootTimer = subscribedIds.length > 0 ? setTimeout(fetchNotifs, 1200) : null;
+    if (subscribedIds.length === 0) {
+      setNotifications([]);
+    }
     const pollTimer = setInterval(fetchNotifs, 5 * 60 * 1000);
     return () => {
       active = false;
       if (bootTimer) clearTimeout(bootTimer);
       clearInterval(pollTimer);
     };
-  }, []);
+  }, [subscribedIds]);
 
-  useEffect(() => {
-    const onDown = (e: MouseEvent) => {
-      const target = e.target as Node;
-      if (moreRef.current && !moreRef.current.contains(target)) {
-        setMoreOpen(false);
-      }
-      if (
-        (optionsOpen || profileOpen || notifOpen) &&
-        !menuPanelRef.current?.contains(target) &&
-        !optionsBtnRef.current?.contains(target) &&
-        !profileBtnRef.current?.contains(target) &&
-        !notifBtnRef.current?.contains(target)
-      ) {
-        setOptionsOpen(false);
-        setProfileOpen(false);
-        setNotifOpen(false);
-        setLangSubmenu(false);
-      }
-    };
-    document.addEventListener('mousedown', onDown);
-    return () => document.removeEventListener('mousedown', onDown);
-  }, [optionsOpen, profileOpen, notifOpen]);
+  // Handled by GlassDropdownMenu's WAI-ARIA dismiss & focus restoration
 
-  const openNotifications = () => {
-    const rect = notifBtnRef.current?.getBoundingClientRect();
-    if (rect) {
-      setMenuPos({
-        top: Math.round(rect.bottom + 8),
-        right: Math.max(12, Math.round(window.innerWidth - rect.right)),
-      });
+  const computeNavBottomOffset = (triggerEl: HTMLElement | null) => {
+    const navRect = headerRef.current?.getBoundingClientRect();
+    const triggerRect = triggerEl?.getBoundingClientRect();
+    if (navRect && triggerRect) {
+      return Math.max(14, Math.round(navRect.bottom - triggerRect.bottom + 14));
     }
-    setOptionsOpen(false);
-    setProfileOpen(false);
-    const nextOpen = !notifOpen;
+    return 14;
+  };
+
+  const handleNotifOpenChange = (nextOpen: boolean) => {
+    if (nextOpen) {
+      setBellSideOffset(computeNavBottomOffset(bellTriggerRef.current));
+    }
     setNotifOpen(nextOpen);
     if (nextOpen) {
       const now = Date.now();
@@ -174,38 +264,37 @@ export const SiteHeader: React.FC<SiteHeaderProps> = ({
       try {
         localStorage.setItem('7anime:notif-seen-at:v1', String(now));
       } catch {}
-      apiClient
-        .getRecentNotifications(15)
-        .then((items) => setNotifications(items))
-        .catch(() => {});
+      const currentSubscribed = apiClient.getLocalSubscribedAlertIds();
+      setSubscribedIds(currentSubscribed);
+      if (currentSubscribed.length === 0) {
+        setNotifications([]);
+      } else {
+        apiClient
+          .getRecentNotifications(20)
+          .then((items) =>
+            setNotifications(
+              Array.isArray(items)
+                ? items.filter((n) => currentSubscribed.includes(Number(n.anilistId)))
+                : []
+            )
+          )
+          .catch(() => {});
+      }
     }
   };
 
-  const openOptions = () => {
-    const rect = optionsBtnRef.current?.getBoundingClientRect();
-    if (rect) {
-      setMenuPos({
-        top: Math.round(rect.bottom + 8),
-        right: Math.max(12, Math.round(window.innerWidth - rect.right)),
-      });
+  const handleOptionsOpenChange = (nextOpen: boolean) => {
+    if (nextOpen) {
+      setMoreSideOffset(computeNavBottomOffset(moreTriggerRef.current));
     }
-    setProfileOpen(false);
-    setNotifOpen(false);
-    setLangSubmenu(false);
-    setOptionsOpen((prev) => !prev);
+    setOptionsOpen(nextOpen);
   };
 
-  const openProfileMenu = () => {
-    const rect = profileBtnRef.current?.getBoundingClientRect();
-    if (rect) {
-      setMenuPos({
-        top: Math.round(rect.bottom + 8),
-        right: Math.max(12, Math.round(window.innerWidth - rect.right)),
-      });
+  const handleProfileOpenChange = (nextOpen: boolean) => {
+    if (nextOpen) {
+      setProfileSideOffset(computeNavBottomOffset(profileTriggerRef.current));
     }
-    setOptionsOpen(false);
-    setNotifOpen(false);
-    setProfileOpen((prev) => !prev);
+    setProfileOpen(nextOpen);
   };
 
   const rollRandomAnime = () => {
@@ -225,17 +314,21 @@ export const SiteHeader: React.FC<SiteHeaderProps> = ({
     { to: '/latest', label: t('nav.latest'), tier: 1 },
     { to: '/genres', label: t('nav.genres'), tier: 2 },
     { to: '/library', label: t('nav.library'), tier: 1 },
-    { to: '/watch-together', label: t('nav.watchTogether'), tier: 3 },
     { to: '/anime?format=MOVIE', label: t('nav.movies'), tier: 3 },
   ];
+
+  const subscribedNotifications = notifications.filter((n) =>
+    subscribedIds.includes(Number(n.anilistId))
+  );
 
   const watchlistCount = Object.keys(library.entries).length;
   const historyCount = library.history.length;
 
-  const effectiveHidden = hidden && !pinnedOpen && !moreOpen && !optionsOpen && !profileOpen;
+  const effectiveHidden = hidden && !pinnedOpen && !moreOpen && !notifOpen && !optionsOpen && !profileOpen;
 
   return (
     <header
+      ref={headerRef}
       className="sitebar"
       data-scrolled={scrolled ? 'true' : 'false'}
       data-hidden={effectiveHidden ? 'true' : 'false'}
@@ -245,7 +338,16 @@ export const SiteHeader: React.FC<SiteHeaderProps> = ({
       <div className="sitebar__shade" aria-hidden="true" />
       <BrandMark />
 
-      <nav className="sitebar__nav" aria-label="Primary navigation">
+      <nav ref={navRef} className="sitebar__nav" aria-label="Primary navigation">
+        <span
+          className="sitebar__active-pill"
+          aria-hidden="true"
+          style={{
+            transform: `translate3d(${activePill.left}px, 0, 0)`,
+            width: `${activePill.width}px`,
+            opacity: activePill.visible ? 1 : 0,
+          }}
+        />
         {navLinks.map((item) => (
           <Link
             key={item.to}
@@ -253,37 +355,32 @@ export const SiteHeader: React.FC<SiteHeaderProps> = ({
             data-tier={item.tier}
             className="sitebar__link"
             aria-current={isNavActive(item.to) ? 'page' : undefined}
+            onMouseEnter={() => prefetchRoute(item.to)}
+            onFocus={() => prefetchRoute(item.to)}
           >
             {item.label}
           </Link>
         ))}
 
-        <div className="sitebar__more" ref={moreRef}>
-          <button
-            type="button"
-            className="sitebar__link"
-            aria-expanded={moreOpen}
-            onClick={() => setMoreOpen((p) => !p)}
-          >
-            <span>{t('nav.more')}</span>
-            <ChevronDown size={14} />
-          </button>
-          {moreOpen && (
-            <div className="sitebar__more-panel">
+        <div className="sitebar__more">
+          <GlassDropdownMenu tempo="quick" open={moreOpen} onOpenChange={setMoreOpen}>
+            <GlassDropdownMenuTrigger className="sitebar__link !bg-transparent !border-transparent !px-2.5 !h-9">
+              <span>{t('nav.more')}</span>
+              <ChevronDown size={14} />
+            </GlassDropdownMenuTrigger>
+            <GlassDropdownMenuContent side="bottom" align="start" sideOffset={14} collisionPadding={16}>
               {navLinks
                 .filter((x) => x.tier >= 2)
                 .map((item) => (
-                  <Link
+                  <GlassDropdownMenuItem
                     key={item.to}
-                    to={item.to}
-                    className="yt-mmenu__row"
-                    onClick={() => setMoreOpen(false)}
+                    onSelect={() => navigate(item.to)}
                   >
-                    <span className="yt-mmenu__label">{item.label}</span>
-                  </Link>
+                    <span>{item.label}</span>
+                  </GlassDropdownMenuItem>
                 ))}
-            </div>
-          )}
+            </GlassDropdownMenuContent>
+          </GlassDropdownMenu>
         </div>
       </nav>
 
@@ -301,325 +398,307 @@ export const SiteHeader: React.FC<SiteHeaderProps> = ({
       </button>
 
       <div className="sitebar__actions">
-        <button
-          ref={notifBtnRef}
-          type="button"
-          className="yt-icon-button"
-          aria-label="Episode notifications"
-          title="Episode notifications"
-          aria-expanded={notifOpen}
-          onClick={openNotifications}
-          style={{ position: 'relative' }}
-        >
-          <Bell size={18} />
-          {notifications.some((n) => new Date(n.availableAt).getTime() > lastSeenNotifAt) && (
-            <span
-              aria-hidden="true"
-              style={{
-                position: 'absolute',
-                top: 7,
-                right: 7,
-                width: 7,
-                height: 7,
-                borderRadius: '999px',
-                background: '#f43f5e',
-              }}
-            />
-          )}
-        </button>
-
-        <div className="yt-mmenu">
-          <button
-            ref={optionsBtnRef}
-            type="button"
-            className="yt-icon-button"
-            aria-label="More options"
-            title="More"
-            aria-expanded={optionsOpen}
-            onClick={openOptions}
+        <GlassMenu tempo="quick" open={notifOpen} onOpenChange={handleNotifOpenChange}>
+          <GlassMenuTrigger
+            ref={bellTriggerRef}
+            variant="clear"
+            transparency={0.18}
+            blur={18}
+            className="!w-[42px] !h-[42px] !min-w-[42px] !px-0"
+            aria-label="Episode notifications"
+            title="Episode notifications"
           >
-            <MoreVertical size={18} />
-          </button>
-        </div>
-
-        {user ? (
-          <button
-            ref={profileBtnRef}
-            type="button"
-            className="yt-pmenu__trigger"
-            aria-expanded={profileOpen}
-            onClick={openProfileMenu}
+            <Bell size={18} />
+            {subscribedNotifications.some((n) => new Date(n.availableAt).getTime() > lastSeenNotifAt) && (
+              <span
+                aria-hidden="true"
+                style={{
+                  position: 'absolute',
+                  top: 7,
+                  right: 7,
+                  width: 7,
+                  height: 7,
+                  borderRadius: '999px',
+                  background: '#f43f5e',
+                  boxShadow: '0 0 8px rgba(244, 63, 94, 0.85)',
+                }}
+              />
+            )}
+          </GlassMenuTrigger>
+          <GlassMenuContent
+            side="bottom"
+            align="end"
+            sideOffset={bellSideOffset}
+            collisionPadding={16}
+            scrollMode="full"
+            className="lg-bell-popover !p-2"
           >
-            <AvatarBadge
-              username={user.username}
-              avatar={user.avatar}
-              color={user.accentColor}
-              size={26}
-              frameStyle={user.frameStyle}
-            />
-            <span className="yt-pmenu__trigger-name">{user.username}</span>
-          </button>
-        ) : (
-          <button
-            type="button"
-            className="yt-signin"
-            onClick={() => setAuthOpen(true)}
-          >
-            <span className="yt-signin__glyph" aria-hidden="true">
-              <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true">
-                <path d="M12 1C5.925 1 1 5.925 1 12s4.925 11 11 11 11-4.925 11-11S18.075 1 12 1Zm0 2a9 9 0 016.447 15.276 7 7 0 00-12.895 0A9 9 0 0112 3Zm0 2a4 4 0 100 8 4 4 0 000-8Zm0 2a2 2 0 110 4 2 2 0 010-4Zm-.1 9.001L11.899 16a5 5 0 014.904 3.61A8.96 8.96 0 0112 21a8.96 8.96 0 01-4.804-1.391 5 5 0 014.704-3.608Z" />
-              </svg>
-            </span>
-            <span>{t('nav.signIn')}</span>
-          </button>
-        )}
-      </div>
-
-      {/* Episode Notifications Popover */}
-      {notifOpen &&
-        createPortal(
-          <>
-            <div className="sheet-mobile-scrim" onClick={() => setNotifOpen(false)} />
-            <div
-              ref={menuPanelRef}
-              className="yt-mmenu__panel"
-              style={{ top: menuPos.top, right: menuPos.right, minWidth: 300, maxWidth: 360 }}
-            >
-              <div className="yt-mmenu__section">
-                <div className="yt-mmenu__heading">Episode Releases</div>
-                {notifications.length === 0 ? (
-                  <p style={{ padding: '12px 14px', margin: 0, fontSize: 12.5, color: 'rgb(var(--c-text2))' }}>
-                    No new synced episode releases yet. Enable the bell on any anime page to follow drops.
-                  </p>
-                ) : (
-                  <div style={{ maxHeight: 340, overflowY: 'auto' }}>
-                    {notifications.map((n) => {
-                      const isSub = apiClient.isAnimeAlertSubscribed(n.anilistId);
-                      return (
-                        <Link
-                          key={n.id}
-                          to={`/anime/${n.routeId}?ep=${n.episodeNumber}`}
-                          className="yt-mmenu__row"
-                          onClick={() => setNotifOpen(false)}
-                          style={{ alignItems: 'center', gap: 10 }}
-                        >
-                          {n.posterUrl && (
-                            <img
-                              src={n.posterUrl}
-                              alt=""
-                              width={32}
-                              height={44}
-                              style={{ borderRadius: 4, objectFit: 'cover', flexShrink: 0 }}
-                              loading="lazy"
-                            />
-                          )}
-                          <div style={{ minWidth: 0, flex: 1 }}>
-                            <div style={{ fontSize: 12.5, fontWeight: 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                              {n.animeTitle}
-                            </div>
-                            <div style={{ fontSize: 11.5, color: 'rgb(var(--c-text2))' }}>
-                              Episode {n.episodeNumber} available
-                              {isSub ? ' · Following' : ''}
-                            </div>
-                          </div>
-                        </Link>
-                      );
-                    })}
-                  </div>
-                )}
-              </div>
-            </div>
-          </>,
-          document.body
-        )}
-
-      {/* Options Popover / Mobile Bottom Sheet */}
-      {optionsOpen &&
-        createPortal(
-          <>
-            <div className="sheet-mobile-scrim" onClick={() => setOptionsOpen(false)} />
-            <div
-              ref={menuPanelRef}
-              className="yt-mmenu__panel"
-              style={{ top: menuPos.top, right: menuPos.right }}
-            >
-              {langSubmenu ? (
-                <div>
-                  <div className="yt-mmenu__head">
-                    <button
-                      type="button"
-                      className="yt-mmenu__row yt-mmenu__back"
-                      aria-label="Back"
-                      onClick={() => setLangSubmenu(false)}
-                    >
-                      <ChevronLeft size={16} />
-                    </button>
-                    <span>{t('menu.chooseLanguage')}</span>
-                  </div>
-                  <div className="yt-mmenu__list">
-                    {locales.map((loc) => {
-                      const checked = loc.tag === locale;
-                      return (
-                        <button
-                          key={loc.tag}
-                          type="button"
-                          role="menuitemradio"
-                          aria-checked={checked}
-                          className="yt-mmenu__row yt-mmenu__row--choice"
-                          onClick={() => {
-                            setLocale(loc.tag);
-                            setLangSubmenu(false);
-                            setOptionsOpen(false);
-                          }}
-                        >
-                          <span className="yt-mmenu__tick">
-                            {checked ? <Check size={14} /> : null}
-                          </span>
-                          <span className="yt-mmenu__label">{loc.label}</span>
-                          <span className="yt-mmenu__value">{loc.tag}</span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                  <p className="yt-mmenu__count">{t('menu.languagesAvailable')}</p>
-                </div>
+            <div className="yt-mmenu__section">
+              <div className="yt-mmenu__heading">Subscribed Episode Alerts</div>
+              {subscribedNotifications.length === 0 ? (
+                <p className="lg-bell-popover__empty">
+                  {subscribedIds.length === 0
+                    ? 'No subscribed anime alerts yet. Click the Bell button on any anime to receive updates here.'
+                    : 'No new episode drops from your subscribed anime yet.'}
+                </p>
               ) : (
-                <div>
-                  <div className="yt-mmenu__section">
-                    <div className="yt-mmenu__heading">{t('menu.explore')}</div>
-                    <Link
-                      to="/schedule"
-                      className="yt-mmenu__row"
-                      onClick={() => setOptionsOpen(false)}
+                <div className="lg-menu-scroll-inner">
+                  {subscribedNotifications.map((n) => (
+                    <GlassMenuItem
+                      key={n.id}
+                      className="yt-mmenu__row lg-bell-popover__row !h-auto !py-2"
+                      onSelect={() => navigate(`/anime/${n.routeId}?ep=${n.episodeNumber}`)}
                     >
-                      <Calendar size={16} />
-                      <span className="yt-mmenu__label">{t('nav.schedule')}</span>
-                    </Link>
-                    <Link
-                      to="/genres"
-                      className="yt-mmenu__row"
-                      onClick={() => setOptionsOpen(false)}
-                    >
-                      <LayoutGrid size={16} />
-                      <span className="yt-mmenu__label">{t('nav.genres')}</span>
-                    </Link>
-                    <Link
-                      to="/leaderboard"
-                      className="yt-mmenu__row"
-                      onClick={() => setOptionsOpen(false)}
-                    >
-                      <Trophy size={16} />
-                      <span className="yt-mmenu__label">{t('nav.leaderboard')}</span>
-                    </Link>
-                    <button
-                      type="button"
-                      className="yt-mmenu__row"
-                      onClick={rollRandomAnime}
-                    >
-                      <Dices size={16} />
-                      <span className="yt-mmenu__label">{t('menu.rollRandom')}</span>
-                    </button>
-                  </div>
-
-                  <div className="yt-mmenu__section">
-                    <div className="yt-mmenu__heading">{t('menu.tools')}</div>
-                    <button
-                      type="button"
-                      className="yt-mmenu__row"
-                      onClick={() => {
-                        setOptionsOpen(false);
-                        showToast('Use your browser "Add to Home Screen" / Install App menu');
-                      }}
-                    >
-                      <Download size={16} />
-                      <span className="yt-mmenu__label">{t('menu.installApp')}</span>
-                    </button>
-                  </div>
-
-                  <div className="yt-mmenu__section">
-                    <div className="yt-mmenu__heading">{t('menu.preferences')}</div>
-                    <button
-                      type="button"
-                      className="yt-mmenu__row"
-                      onClick={() => setLangSubmenu(true)}
-                    >
-                      <Globe size={16} />
-                      <span className="yt-mmenu__label">{t('menu.language')}</span>
-                      <span className="yt-mmenu__value">
-                        <span>{localeEntry.label}</span>
-                        <ChevronRight size={14} />
-                      </span>
-                    </button>
-                    <Link
-                      to="/settings"
-                      className="yt-mmenu__row"
-                      onClick={() => setOptionsOpen(false)}
-                    >
-                      <Settings size={16} />
-                      <span className="yt-mmenu__label">{t('nav.settings')}</span>
-                    </Link>
-                  </div>
-
-                  <div className="yt-mmenu__section">
-                    <div className="yt-mmenu__heading">{t('menu.help')}</div>
-                    <button
-                      type="button"
-                      className="yt-mmenu__row"
-                      onClick={() => {
-                        setOptionsOpen(false);
-                        setReportOpen(true);
-                      }}
-                    >
-                      <Flag size={16} />
-                      <span className="yt-mmenu__label">{t('menu.report')}</span>
-                    </button>
-                    <button
-                      type="button"
-                      className="yt-mmenu__row"
-                      onClick={() => {
-                        setOptionsOpen(false);
-                        setRequestAnimeOpen(true);
-                      }}
-                    >
-                      <MessageSquarePlus size={16} />
-                      <span className="yt-mmenu__label">{t('menu.requestAnime')}</span>
-                    </button>
-                  </div>
-
-                  <div className="yt-mmenu__foot">
-                    <Link to="/about" onClick={() => setOptionsOpen(false)}>
-                      {t('menu.about')}
-                    </Link>
-                    <span className="yt-mmenu__dot" />
-                    <Link to="/terms" onClick={() => setOptionsOpen(false)}>
-                      {t('menu.terms')}
-                    </Link>
-                    <span className="yt-mmenu__dot" />
-                    <Link to="/privacy" onClick={() => setOptionsOpen(false)}>
-                      {t('menu.privacy')}
-                    </Link>
-                  </div>
+                      {n.posterUrl && (
+                        <img
+                          src={n.posterUrl}
+                          alt=""
+                          width={32}
+                          height={44}
+                          style={{ borderRadius: 4, objectFit: 'cover', flexShrink: 0 }}
+                          loading="lazy"
+                        />
+                      )}
+                      <div className="lg-bell-popover__text">
+                        <div className="lg-bell-popover__title">
+                          {n.animeTitle}
+                        </div>
+                        <div className="lg-bell-popover__sub">
+                          Episode {n.episodeNumber} available · Subscribed
+                        </div>
+                      </div>
+                    </GlassMenuItem>
+                  ))}
                 </div>
               )}
             </div>
-          </>,
-          document.body
-        )}
+          </GlassMenuContent>
+        </GlassMenu>
 
-      {/* Signed-in Profile Popover / Mobile Bottom Sheet */}
-      {profileOpen &&
-        user &&
-        createPortal(
-          <>
-            <div className="sheet-mobile-scrim" onClick={() => setProfileOpen(false)} />
-            <div
-              ref={menuPanelRef}
-              className="yt-pmenu__panel"
-              style={{
-                top: menuPos.top,
-                right: menuPos.right,
-                ['--pm-hue' as string]: user.accentColor || '#8ac4ff',
-              }}
+        <div className="yt-mmenu">
+          <GlassMenu tempo="quick" open={optionsOpen} onOpenChange={handleOptionsOpenChange}>
+            <GlassMenuTrigger
+              ref={moreTriggerRef}
+              variant="clear"
+              transparency={0.18}
+              blur={18}
+              className="!w-[42px] !h-[42px] !min-w-[42px] !px-0"
+              aria-label="More options"
+              title="More"
+            >
+              <MoreVertical size={20} />
+            </GlassMenuTrigger>
+            <GlassMenuContent
+              side="bottom"
+              align="end"
+              sideOffset={moreSideOffset}
+              collisionPadding={16}
+              scrollMode="full"
+              className="lg-glass-menu-panel !w-[288px] !p-2"
+            >
+              <GlassMenuGroup>
+                <GlassMenuGroupLabel>{t('menu.explore')}</GlassMenuGroupLabel>
+                <GlassMenuItem className="yt-mmenu__row" onSelect={() => navigate('/schedule')}>
+                  <Calendar size={16} />
+                  <span className="yt-mmenu__label">{t('nav.schedule')}</span>
+                </GlassMenuItem>
+                <GlassMenuItem className="yt-mmenu__row" onSelect={() => navigate('/genres')}>
+                  <LayoutGrid size={16} />
+                  <span className="yt-mmenu__label">{t('nav.genres')}</span>
+                </GlassMenuItem>
+                <GlassMenuItem className="yt-mmenu__row" onSelect={() => navigate('/leaderboard')}>
+                  <Trophy size={16} />
+                  <span className="yt-mmenu__label">{t('nav.leaderboard')}</span>
+                </GlassMenuItem>
+                <GlassMenuItem className="yt-mmenu__row" onSelect={rollRandomAnime}>
+                  <Dices size={16} />
+                  <span className="yt-mmenu__label">{t('menu.rollRandom')}</span>
+                </GlassMenuItem>
+              </GlassMenuGroup>
+
+              <GlassMenuSeparator />
+
+              <GlassMenuGroup>
+                <GlassMenuGroupLabel>{t('menu.tools')}</GlassMenuGroupLabel>
+                <GlassMenuItem
+                  className="yt-mmenu__row"
+                  onSelect={() => {
+                    showToast('Use your browser "Add to Home Screen" / Install App menu');
+                  }}
+                >
+                  <Download size={16} />
+                  <span className="yt-mmenu__label">{t('menu.installApp')}</span>
+                </GlassMenuItem>
+              </GlassMenuGroup>
+
+              <GlassMenuSeparator />
+
+              <GlassMenuGroup>
+                <GlassMenuGroupLabel>{t('menu.preferences')}</GlassMenuGroupLabel>
+                <GlassMenuSub>
+                  <GlassMenuSubTrigger className="yt-mmenu__row">
+                    <Globe size={16} />
+                    <span className="yt-mmenu__label">{t('menu.language')}</span>
+                    <span className="yt-mmenu__value">
+                      <span>{localeEntry.label}</span>
+                      <ChevronRight size={14} />
+                    </span>
+                  </GlassMenuSubTrigger>
+                  <GlassMenuSubContent
+                    side="left"
+                    align="start"
+                    sideOffset={10}
+                    collisionPadding={16}
+                    className="lg-menu-subcontent !p-2"
+                  >
+                    <div className="yt-mmenu__heading">{t('menu.chooseLanguage')}</div>
+                    <GlassMenuRadioGroup
+                      value={locale}
+                      onValueChange={(nextLocale) => {
+                        setLocale(nextLocale as typeof locale);
+                      }}
+                    >
+                      {locales.map((loc) => {
+                        const checked = loc.tag === locale;
+                        return (
+                          <GlassMenuRadioItem
+                            key={loc.tag}
+                            value={loc.tag}
+                            className="yt-mmenu__row yt-mmenu__row--choice"
+                          >
+                            <span className="yt-mmenu__tick">
+                              {checked ? <Check size={14} /> : null}
+                            </span>
+                            <span className="yt-mmenu__label">{loc.label}</span>
+                            <span className="yt-mmenu__value">{loc.tag}</span>
+                          </GlassMenuRadioItem>
+                        );
+                      })}
+                    </GlassMenuRadioGroup>
+                  </GlassMenuSubContent>
+                </GlassMenuSub>
+
+                <GlassMenuSub>
+                  <GlassMenuSubTrigger className="yt-mmenu__row">
+                    <Type size={16} />
+                    <span className="yt-mmenu__label">Font style</span>
+                    <span className="yt-mmenu__value">
+                      <span>{getFontOption(fontChoice).label.split('/')[0].trim()}</span>
+                      <ChevronRight size={14} />
+                    </span>
+                  </GlassMenuSubTrigger>
+                  <GlassMenuSubContent
+                    side="left"
+                    align="start"
+                    sideOffset={10}
+                    collisionPadding={16}
+                    className="lg-menu-subcontent !p-2"
+                  >
+                    <div className="yt-mmenu__heading">Font Style</div>
+                    <GlassMenuRadioGroup
+                      value={fontChoice}
+                      onValueChange={(nextFont) => {
+                        const fontId = nextFont as FontChoiceId;
+                        applyFontPreference(fontId);
+                        setFontChoice(fontId);
+                        showToast(`Font changed to ${getFontOption(fontId).label}`);
+                      }}
+                    >
+                      {FONT_OPTIONS.map((opt) => {
+                        const checked = opt.id === fontChoice;
+                        return (
+                          <GlassMenuRadioItem
+                            key={opt.id}
+                            value={opt.id}
+                            closeOnSelect={false}
+                            className="yt-mmenu__row yt-mmenu__row--choice"
+                          >
+                            <span className="yt-mmenu__tick">
+                              {checked ? <Check size={14} /> : null}
+                            </span>
+                            <span
+                              className="yt-mmenu__label"
+                              style={{ fontFamily: opt.fontFamily }}
+                            >
+                              {opt.label}
+                            </span>
+                          </GlassMenuRadioItem>
+                        );
+                      })}
+                    </GlassMenuRadioGroup>
+                  </GlassMenuSubContent>
+                </GlassMenuSub>
+
+                <GlassMenuItem className="yt-mmenu__row" onSelect={() => navigate('/settings')}>
+                  <Settings size={16} />
+                  <span className="yt-mmenu__label">{t('nav.settings')}</span>
+                </GlassMenuItem>
+              </GlassMenuGroup>
+
+              <GlassMenuSeparator />
+
+              <GlassMenuGroup>
+                <GlassMenuGroupLabel>{t('menu.help')}</GlassMenuGroupLabel>
+                <GlassMenuItem
+                  className="yt-mmenu__row"
+                  onSelect={() => setReportOpen(true)}
+                >
+                  <Flag size={16} />
+                  <span className="yt-mmenu__label">{t('menu.report')}</span>
+                </GlassMenuItem>
+                <GlassMenuItem
+                  className="yt-mmenu__row"
+                  onSelect={() => setRequestAnimeOpen(true)}
+                >
+                  <MessageSquarePlus size={16} />
+                  <span className="yt-mmenu__label">{t('menu.requestAnime')}</span>
+                </GlassMenuItem>
+              </GlassMenuGroup>
+
+              <div className="yt-mmenu__foot">
+                <Link to="/about" onClick={() => setOptionsOpen(false)}>
+                  {t('menu.about')}
+                </Link>
+                <span className="yt-mmenu__dot" />
+                <Link to="/terms" onClick={() => setOptionsOpen(false)}>
+                  {t('menu.terms')}
+                </Link>
+                <span className="yt-mmenu__dot" />
+                <Link to="/privacy" onClick={() => setOptionsOpen(false)}>
+                  {t('menu.privacy')}
+                </Link>
+              </div>
+            </GlassMenuContent>
+          </GlassMenu>
+        </div>
+
+        {user ? (
+          <GlassMenu tempo="quick" open={profileOpen} onOpenChange={handleProfileOpenChange}>
+            <GlassMenuTrigger
+              ref={profileTriggerRef}
+              variant="clear"
+              transparency={0.18}
+              blur={18}
+              className="yt-pmenu__trigger !h-[42px] !w-auto !pl-[6px] !pr-[14px] !py-0"
+              aria-label="Account menu"
+            >
+              <AvatarBadge
+                username={user.username}
+                avatar={user.avatar}
+                color={user.accentColor}
+                size={26}
+                frameStyle={user.frameStyle}
+              />
+              <span className="yt-pmenu__trigger-name">{user.username}</span>
+            </GlassMenuTrigger>
+            <GlassMenuContent
+              side="bottom"
+              align="end"
+              sideOffset={profileSideOffset}
+              collisionPadding={16}
+              scrollMode="full"
+              className="lg-glass-menu-panel !w-[288px] !p-2"
+              style={{ ['--pm-hue' as string]: user.accentColor || '#8ac4ff' }}
             >
               <div className="yt-pmenu__card">
                 <Link
@@ -689,57 +768,56 @@ export const SiteHeader: React.FC<SiteHeaderProps> = ({
               </div>
 
               <div className="yt-pmenu__group">
-                <Link
-                  to="/profile"
-                  className="yt-pmenu__row"
-                  onClick={() => setProfileOpen(false)}
-                >
+                <GlassMenuItem className="yt-pmenu__row" onSelect={() => navigate('/profile')}>
                   <Sparkles size={16} />
-                  <span>Profile & badges</span>
-                </Link>
-                <Link
-                  to="/settings"
-                  className="yt-pmenu__row"
-                  onClick={() => setProfileOpen(false)}
-                >
+                  <span>Profile &amp; badges</span>
+                </GlassMenuItem>
+                <GlassMenuItem className="yt-pmenu__row" onSelect={() => navigate('/settings')}>
                   <Settings size={16} />
                   <span>{t('nav.settings')}</span>
-                </Link>
-                <Link
-                  to="/leaderboard"
-                  className="yt-pmenu__row"
-                  onClick={() => setProfileOpen(false)}
-                >
+                </GlassMenuItem>
+                <GlassMenuItem className="yt-pmenu__row" onSelect={() => navigate('/leaderboard')}>
                   <Trophy size={16} />
                   <span>{t('nav.leaderboard')}</span>
-                </Link>
-                <Link
-                  to="/settings?section=account"
-                  className="yt-pmenu__row"
-                  onClick={() => setProfileOpen(false)}
-                >
+                </GlassMenuItem>
+                <GlassMenuItem className="yt-pmenu__row" onSelect={() => navigate('/settings?section=account')}>
                   <ShieldCheck size={16} />
-                  <span>Sync & privacy</span>
-                </Link>
+                  <span>Sync &amp; privacy</span>
+                </GlassMenuItem>
               </div>
 
+              <GlassMenuSeparator />
+
               <div className="yt-pmenu__group">
-                <button
-                  type="button"
+                <GlassMenuItem
+                  destructive
                   className="yt-pmenu__row yt-pmenu__row--danger"
-                  onClick={() => {
-                    setProfileOpen(false);
-                    signOut();
-                  }}
+                  onSelect={signOut}
                 >
                   <LogOut size={16} />
                   <span>Sign out</span>
-                </button>
+                </GlassMenuItem>
               </div>
-            </div>
-          </>,
-          document.body
+            </GlassMenuContent>
+          </GlassMenu>
+        ) : (
+          <CrystalGlassButton
+            type="button"
+            variant="clear"
+            transparency={0.18}
+            blur={18}
+            className="yt-signin !h-[42px] !px-4"
+            onClick={() => setAuthOpen(true)}
+          >
+            <span className="yt-signin__glyph" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true">
+                <path d="M12 1C5.925 1 1 5.925 1 12s4.925 11 11 11 11-4.925 11-11S18.075 1 12 1Zm0 2a9 9 0 016.447 15.276 7 7 0 00-12.895 0A9 9 0 0112 3Zm0 2a4 4 0 100 8 4 4 0 000-8Zm0 2a2 2 0 110 4 2 2 0 010-4Zm-.1 9.001L11.899 16a5 5 0 014.904 3.61A8.96 8.96 0 0112 21a8.96 8.96 0 01-4.804-1.391 5 5 0 014.704-3.608Z" />
+              </svg>
+            </span>
+            <span>{t('nav.signIn')}</span>
+          </CrystalGlassButton>
         )}
+      </div>
     </header>
   );
 };
@@ -767,6 +845,8 @@ export const MobileTabBar: React.FC = () => {
         to="/anime"
         className={`mobile-tabbar__btn ${isBrowse ? 'active' : ''}`}
         aria-current={isBrowse ? 'page' : undefined}
+        onMouseEnter={() => prefetchRoute('/anime')}
+        onFocus={() => prefetchRoute('/anime')}
       >
         <span className="mobile-tabbar__icon">
           <LayoutGrid size={20} strokeWidth={isBrowse ? 2.2 : 1.8} />
@@ -778,6 +858,8 @@ export const MobileTabBar: React.FC = () => {
         to="/latest"
         className={`mobile-tabbar__btn ${isLatest ? 'active' : ''}`}
         aria-current={isLatest ? 'page' : undefined}
+        onMouseEnter={() => prefetchRoute('/latest')}
+        onFocus={() => prefetchRoute('/latest')}
       >
         <span className="mobile-tabbar__icon">
           <Clock size={20} strokeWidth={isLatest ? 2.2 : 1.8} />
@@ -801,6 +883,8 @@ export const MobileTabBar: React.FC = () => {
         to="/library"
         className={`mobile-tabbar__btn ${isLibrary ? 'active' : ''}`}
         aria-current={isLibrary ? 'page' : undefined}
+        onMouseEnter={() => prefetchRoute('/library')}
+        onFocus={() => prefetchRoute('/library')}
       >
         <span className="mobile-tabbar__icon">
           <Bookmark size={20} strokeWidth={isLibrary ? 2.2 : 1.8} fill={isLibrary ? 'currentColor' : 'none'} />
@@ -836,7 +920,6 @@ export const SiteFooter: React.FC = () => {
             <Link to="/schedule">{t('nav.schedule')}</Link>
             <Link to="/latest">{t('nav.latest')}</Link>
             <Link to="/genres">{t('nav.genres')}</Link>
-            <Link to="/watch-together">{t('nav.watchTogether')}</Link>
             <Link to="/leaderboard">{t('nav.leaderboard')}</Link>
           </nav>
         </div>

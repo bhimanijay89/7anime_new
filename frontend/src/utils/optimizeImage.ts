@@ -134,11 +134,40 @@ export function handleOptimizedImageError(
   const currentSrc = img.currentSrc || img.getAttribute('src') || '';
   const hasProxy = currentSrc.includes('wsrv.nl') || (img.getAttribute('srcset') || '').includes('wsrv.nl');
 
+  const hasCorsAttr =
+    (typeof img.hasAttribute === 'function' && img.hasAttribute('crossorigin')) ||
+    Boolean(img.crossOrigin);
+
+  const clearCors = () => {
+    if (typeof img.removeAttribute === 'function') {
+      img.removeAttribute('crossorigin');
+    }
+    if ('crossOrigin' in img) {
+      img.crossOrigin = null;
+    }
+  };
+
   if (hasProxy && rawOriginalUrl && img.dataset.proxyFallbackApplied !== 'true') {
     img.dataset.proxyFallbackApplied = 'true';
     img.removeAttribute('srcset');
     img.removeAttribute('sizes');
+    if (hasCorsAttr) {
+      clearCors();
+    }
     img.src = rawOriginalUrl;
+    return;
+  }
+
+  if (hasCorsAttr && img.dataset.corsFallbackApplied !== 'true') {
+    img.dataset.corsFallbackApplied = 'true';
+    clearCors();
+    img.removeAttribute('srcset');
+    img.removeAttribute('sizes');
+    if (rawOriginalUrl) {
+      img.src = rawOriginalUrl;
+    } else if (currentSrc) {
+      img.src = currentSrc;
+    }
     return;
   }
 

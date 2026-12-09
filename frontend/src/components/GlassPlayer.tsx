@@ -41,6 +41,7 @@ interface GlassPlayerProps {
   anime: AnimeTitle;
   episode: EpisodeItem;
   audioMode: 'sub' | 'dub';
+  onToggleAudioMode?: (next: 'sub' | 'dub') => void;
   server: PlayerServerId;
   resolvedEmbed: ResolvedEmbedResult;
   onRetryResolve?: () => void;
@@ -61,6 +62,7 @@ export const GlassPlayer: React.FC<GlassPlayerProps> = ({
   anime,
   episode,
   audioMode,
+  onToggleAudioMode,
   server,
   resolvedEmbed,
   onRetryResolve,
@@ -295,9 +297,12 @@ export const GlassPlayer: React.FC<GlassPlayerProps> = ({
     const onPointerDown = (e: PointerEvent) => {
       const target = e.target as Node | null;
       if (!target) return;
+      const el = target instanceof Element ? target : null;
+      if (el?.closest('[data-glass-popup]')) {
+        return;
+      }
       if (containerRef.current && containerRef.current.contains(target)) {
-        const el = target instanceof Element ? target : null;
-        if (el?.closest('.glassplayer__menu, .gp-invideo-settings, .glassplayer__btn')) {
+        if (el?.closest('.glassplayer__menu, .gp-invideo-settings, .glassplayer__btn, .glassplayer__dock-pill')) {
           return;
         }
       }
@@ -1416,6 +1421,7 @@ export const GlassPlayer: React.FC<GlassPlayerProps> = ({
               audioState={audioState}
               onSelectAudioTrack={handleSelectAudioTrack}
               audioMode={audioMode}
+              onToggleAudioMode={onToggleAudioMode}
               supportsSubDub={serverMeta.capabilities.supportsSubDub}
               subtitleTracks={subtitleTracks}
               selectedSubtitleTrack={selectedSubtitleTrack}

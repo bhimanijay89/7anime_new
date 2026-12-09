@@ -18,6 +18,12 @@ import { AccountSection, ACCOUNT_SUBS, type AccountSub } from '@/src/components/
 import { useApp } from '@/src/context/AppContext';
 import { ACCENT_SWATCHES, THEME_OPTIONS } from '@/src/utils/themeUtils';
 import { ProfileStyleModal } from '@/src/components/profile/ProfileStyleModal';
+import {
+  GlassDropdownMenu,
+  GlassDropdownMenuContent,
+  GlassDropdownMenuItem,
+  GlassDropdownMenuTrigger,
+} from '@/src/components/liquid-glass';
 import { AmbientSettingsControls } from '@/src/components/AmbientSettingsControls';
 import { SubtitleSettingsControls } from '@/src/components/SubtitleSettingsControls';
 import { PushNotificationSettingsCard } from '@/src/components/settings/PushNotificationSettingsCard';
@@ -25,6 +31,12 @@ import { apiClient } from '@/src/services/apiClient';
 import { discordPresenceService, type PresenceState } from '@/src/services/discordPresenceService';
 import { cacheManager, imageTracker, type CacheMetrics } from '@/src/services/cache';
 import { COMMON_TIMEZONES, getTimeZoneDisplayLabel } from '@/src/utils/scheduleTimezone';
+import {
+  FONT_OPTIONS,
+  applyFontPreference,
+  getSavedFontChoice,
+  type FontChoiceId,
+} from '@/src/utils/fontPreferences';
 
 type SettingsSection =
   | 'account'
@@ -88,6 +100,15 @@ export const SettingsPage: React.FC = () => {
   const [accountSub, setAccountSub] = useState<AccountSub>('overview');
   const [filterQuery, setFilterQuery] = useState('');
   const [isStyleModalOpen, setIsStyleModalOpen] = useState(false);
+  const [fontChoice, setFontChoice] = useState<FontChoiceId>(() => getSavedFontChoice());
+  useEffect(() => {
+    const onFontChange = (e: Event) => {
+      const next = (e as CustomEvent<FontChoiceId | undefined>).detail;
+      if (next) setFontChoice(next);
+    };
+    window.addEventListener('7anime:font-change', onFontChange);
+    return () => window.removeEventListener('7anime:font-change', onFontChange);
+  }, []);
   const spyLockUntil = useRef(0);
 
   // Scroll-spy updates, ignored briefly after a sidebar click so short end sections stay selected.
@@ -381,26 +402,34 @@ export const SettingsPage: React.FC = () => {
                     </div>
                   </div>
 
-                  <select
-                    className="watch-panel__select settings-select"
-                    value={localePreference}
-                    onChange={(e) => {
-                      const next = e.target.value;
-                      if (next === 'auto') {
-                        resetLocaleToAuto();
-                      } else {
-                        setLocale(next as typeof locale);
-                      }
-                    }}
-                    aria-label="Interface language"
-                  >
-                    <option value="auto">Auto ({detectedLocaleLabel})</option>
-                    {locales.map((loc) => (
-                      <option key={loc.tag} value={loc.tag}>
-                        {loc.label}
-                      </option>
-                    ))}
-                  </select>
+                  <GlassDropdownMenu>
+                    <GlassDropdownMenuTrigger
+                      aria-label="Interface language"
+                      className="settings-select !h-9 !px-3.5 justify-between"
+                    >
+                      <span>
+                        {localePreference === 'auto'
+                          ? `Auto (${detectedLocaleLabel})`
+                          : locales.find((l) => l.tag === localePreference)?.label ?? localePreference}
+                      </span>
+                      <ChevronDown size={14} />
+                    </GlassDropdownMenuTrigger>
+                    <GlassDropdownMenuContent align="end">
+                      <GlassDropdownMenuItem onSelect={() => resetLocaleToAuto()}>
+                        <span className="flex-1">Auto ({detectedLocaleLabel})</span>
+                        {localePreference === 'auto' && <Check size={14} />}
+                      </GlassDropdownMenuItem>
+                      {locales.map((loc) => (
+                        <GlassDropdownMenuItem
+                          key={loc.tag}
+                          onSelect={() => setLocale(loc.tag as typeof locale)}
+                        >
+                          <span className="flex-1">{loc.label}</span>
+                          {localePreference === loc.tag && <Check size={14} />}
+                        </GlassDropdownMenuItem>
+                      ))}
+                    </GlassDropdownMenuContent>
+                  </GlassDropdownMenu>
                 </div>
 
                 <div className="settings-row">
@@ -414,22 +443,40 @@ export const SettingsPage: React.FC = () => {
                     </div>
                   </div>
 
-                  <select
-                    className="watch-panel__select settings-select"
-                    value={timeZonePreference}
-                    onChange={(e) => setTimeZonePreference(e.target.value)}
-                    aria-label="Schedule time zone"
-                  >
-                    <option value="auto">Auto ({detectedTimeZone})</option>
-                    {!COMMON_TIMEZONES.some((z) => z.id === timeZone) && (
-                      <option value={timeZone}>{timeZone}</option>
-                    )}
-                    {COMMON_TIMEZONES.map((tz) => (
-                      <option key={tz.id} value={tz.id}>
-                        {tz.label}
-                      </option>
-                    ))}
-                  </select>
+                  <GlassDropdownMenu>
+                    <GlassDropdownMenuTrigger
+                      aria-label="Schedule time zone"
+                      className="settings-select !h-9 !px-3.5 justify-between"
+                    >
+                      <span>
+                        {timeZonePreference === 'auto'
+                          ? `Auto (${detectedTimeZone})`
+                          : COMMON_TIMEZONES.find((z) => z.id === timeZonePreference)?.label ?? timeZonePreference}
+                      </span>
+                      <ChevronDown size={14} />
+                    </GlassDropdownMenuTrigger>
+                    <GlassDropdownMenuContent align="end">
+                      <GlassDropdownMenuItem onSelect={() => setTimeZonePreference('auto')}>
+                        <span className="flex-1">Auto ({detectedTimeZone})</span>
+                        {timeZonePreference === 'auto' && <Check size={14} />}
+                      </GlassDropdownMenuItem>
+                      {!COMMON_TIMEZONES.some((z) => z.id === timeZone) && (
+                        <GlassDropdownMenuItem onSelect={() => setTimeZonePreference(timeZone)}>
+                          <span className="flex-1">{timeZone}</span>
+                          {timeZonePreference === timeZone && <Check size={14} />}
+                        </GlassDropdownMenuItem>
+                      )}
+                      {COMMON_TIMEZONES.map((tz) => (
+                        <GlassDropdownMenuItem
+                          key={tz.id}
+                          onSelect={() => setTimeZonePreference(tz.id)}
+                        >
+                          <span className="flex-1">{tz.label}</span>
+                          {timeZonePreference === tz.id && <Check size={14} />}
+                        </GlassDropdownMenuItem>
+                      ))}
+                    </GlassDropdownMenuContent>
+                  </GlassDropdownMenu>
                 </div>
               </div>
 
@@ -566,6 +613,43 @@ export const SettingsPage: React.FC = () => {
 
               <div className="settings-card">
                 <AmbientSettingsControls variant="card" />
+              </div>
+
+              <div className="settings-card settings-card--stack" style={{ gap: 14 }}>
+                <div>
+                  <h3 style={{ margin: 0, fontSize: 15.5, fontWeight: 650 }}>Typography &amp; Font</h3>
+                  <div style={{ fontSize: 12.5, color: 'rgb(var(--c-text2))', marginTop: 4 }}>
+                    Preview and choose your preferred UI typeface
+                  </div>
+                </div>
+                <div className="lg-font-grid">
+                  {FONT_OPTIONS.map((opt) => {
+                    const active = fontChoice === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        className={`lg-font-card${active ? ' is-active' : ''}`}
+                        aria-pressed={active}
+                        onClick={() => {
+                          applyFontPreference(opt.id);
+                          setFontChoice(opt.id);
+                          showToast(`Font changed to ${opt.label}`);
+                        }}
+                      >
+                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', width: '100%' }}>
+                          <span style={{ fontFamily: opt.fontFamily, fontSize: 14, fontWeight: 700 }}>
+                            {opt.label}
+                          </span>
+                          {active && <Check size={14} />}
+                        </div>
+                        <span style={{ fontFamily: opt.fontFamily, fontSize: 12, opacity: 0.72 }}>
+                          {opt.description}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
 
               <div className="settings-card">

@@ -26,7 +26,7 @@ import { RichText } from '@/src/components/RichText';
 import { AniListService } from '@/src/services/anilist';
 import { apiClient } from '@/src/services/apiClient';
 import { ArtworkResolver } from '@/src/services/artworkResolver';
-import { ErrorState } from '@/src/components/Skeletons';
+import { ErrorState, WatchPageSkeleton } from '@/src/components/Skeletons';
 import {
   ORDERED_SERVER_IDS,
   SERVER_DESCRIPTORS,
@@ -446,13 +446,7 @@ export const WatchPage: React.FC = () => {
   const hasPrev = prevTargetEp !== null;
 
   if (isLoading) {
-    return (
-      <div className="watch-shell">
-        <div className="page-shell" style={{ padding: '60px 24px', display: 'flex', flexDirection: 'column', gap: 24 }}>
-          <div style={{ height: 480, borderRadius: 16, background: 'rgba(255,255,255,0.06)', animation: 'pulse 1.8s infinite' }} />
-        </div>
-      </div>
-    );
+    return <WatchPageSkeleton />;
   }
 
   if (error || !anime) {
@@ -485,6 +479,7 @@ export const WatchPage: React.FC = () => {
             anime={anime}
             episode={currentEpisode}
             audioMode={audioMode}
+            onToggleAudioMode={(nextMode) => setAudioMode(nextMode)}
             server={server}
             resolvedEmbed={resolvedEmbed}
             onRetryResolve={() => {

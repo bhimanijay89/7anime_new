@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import {
   ArrowDownUp,
   BookOpen,
+  Check,
   ChevronDown,
   Eye,
   EyeOff,
@@ -19,6 +20,12 @@ import { filterEpisodeList } from '@/src/utils/catalogFilter';
 import { useIsMobile } from '@/src/hooks/useMediaQuery';
 import { EpisodeThumbnail } from './EpisodeThumbnail';
 import { RichText } from './RichText';
+import {
+  GlassDropdownMenu,
+  GlassDropdownMenuContent,
+  GlassDropdownMenuItem,
+  GlassDropdownMenuTrigger,
+} from '@/src/components/liquid-glass';
 
 interface WatchPlaylistPanelProps {
   episodes: EpisodeItem[];
@@ -142,26 +149,37 @@ export const WatchPlaylistPanel: React.FC<WatchPlaylistPanelProps> = ({
     <aside className="watch-panel" aria-label="Episodes playlist">
       {/* SECTION A: SEASON SELECTOR */}
       {seasons.length > 1 && (
-        <div className="watch-select-wrap">
-          <Layers size={14} className="watch-select-wrap__icon" />
-          <select
-            className="watch-panel__select watch-panel__select--icon"
-            value={selectedSeason}
-            onChange={(e) => setSelectedSeason(e.target.value)}
-            aria-label="Filter by season"
-          >
-            <option value="all">All seasons · {episodes.length} episodes</option>
+        <GlassDropdownMenu>
+          <GlassDropdownMenuTrigger className="watch-pill !h-9 !px-3.5 w-full justify-between">
+            <span className="inline-flex items-center gap-2 truncate">
+              <Layers size={14} />
+              <span>
+                {selectedSeason === 'all'
+                  ? `All seasons · ${episodes.length} episodes`
+                  : `Season ${selectedSeason} · ${episodes.filter((ep) => String(ep.season) === selectedSeason).length} episodes`}
+              </span>
+            </span>
+            <ChevronDown size={14} />
+          </GlassDropdownMenuTrigger>
+          <GlassDropdownMenuContent align="start">
+            <GlassDropdownMenuItem onSelect={() => setSelectedSeason('all')}>
+              <span className="flex-1">All seasons · {episodes.length} episodes</span>
+              {selectedSeason === 'all' && <Check size={14} />}
+            </GlassDropdownMenuItem>
             {seasons.map((s) => {
               const count = episodes.filter((ep) => ep.season === s).length;
               return (
-                <option key={s} value={String(s)}>
-                  Season {s} · {count} episodes
-                </option>
+                <GlassDropdownMenuItem
+                  key={s}
+                  onSelect={() => setSelectedSeason(String(s))}
+                >
+                  <span className="flex-1">Season {s} · {count} episodes</span>
+                  {selectedSeason === String(s) && <Check size={14} />}
+                </GlassDropdownMenuItem>
               );
             })}
-          </select>
-          <ChevronDown size={14} className="watch-select-wrap__chev" />
-        </div>
+          </GlassDropdownMenuContent>
+        </GlassDropdownMenu>
       )}
 
       {/* SECTION B: EPISODE SEARCH */}
@@ -482,21 +500,23 @@ export const WatchPlaylistPanel: React.FC<WatchPlaylistPanelProps> = ({
                       <span className="watch-settings-group-title" style={{ display: 'block', marginBottom: 8 }}>
                         Story Arc
                       </span>
-                      <div className="watch-select-wrap">
-                        <BookOpen size={14} className="watch-select-wrap__icon" />
-                        <select
-                          className="watch-panel__select watch-panel__select--icon"
-                          value={selectedArc}
-                          onChange={(e) => setSelectedArc(e.target.value)}
-                        >
+                      <GlassDropdownMenu>
+                        <GlassDropdownMenuTrigger className="watch-pill !h-9 !px-3.5 w-full justify-between">
+                          <span className="inline-flex items-center gap-2 truncate">
+                            <BookOpen size={14} />
+                            <span>{selectedArc}</span>
+                          </span>
+                          <ChevronDown size={14} />
+                        </GlassDropdownMenuTrigger>
+                        <GlassDropdownMenuContent align="start">
                           {arcs.map((arc) => (
-                            <option key={arc} value={arc}>
-                              {arc}
-                            </option>
+                            <GlassDropdownMenuItem key={arc} onSelect={() => setSelectedArc(arc)}>
+                              <span className="flex-1">{arc}</span>
+                              {selectedArc === arc && <Check size={14} />}
+                            </GlassDropdownMenuItem>
                           ))}
-                        </select>
-                        <ChevronDown size={14} className="watch-select-wrap__chev" />
-                      </div>
+                        </GlassDropdownMenuContent>
+                      </GlassDropdownMenu>
                     </div>
                   )}
 
@@ -622,22 +642,23 @@ export const WatchPlaylistPanel: React.FC<WatchPlaylistPanelProps> = ({
 
             {arcs.length > 2 && (
               <div style={{ marginBottom: 10 }}>
-                <div className="watch-select-wrap">
-                  <BookOpen size={13} className="watch-select-wrap__icon" />
-                  <select
-                    className="watch-panel__select watch-panel__select--icon"
-                    value={selectedArc}
-                    onChange={(e) => setSelectedArc(e.target.value)}
-                    style={{ height: 32, fontSize: 12 }}
-                  >
+                <GlassDropdownMenu>
+                  <GlassDropdownMenuTrigger className="watch-pill !h-8 !px-3 !text-xs w-full justify-between">
+                    <span className="inline-flex items-center gap-1.5 truncate">
+                      <BookOpen size={13} />
+                      <span>{selectedArc}</span>
+                    </span>
+                    <ChevronDown size={13} />
+                  </GlassDropdownMenuTrigger>
+                  <GlassDropdownMenuContent align="start">
                     {arcs.map((arc) => (
-                      <option key={arc} value={arc}>
-                        {arc}
-                      </option>
+                      <GlassDropdownMenuItem key={arc} onSelect={() => setSelectedArc(arc)}>
+                        <span className="flex-1">{arc}</span>
+                        {selectedArc === arc && <Check size={13} />}
+                      </GlassDropdownMenuItem>
                     ))}
-                  </select>
-                  <ChevronDown size={13} className="watch-select-wrap__chev" />
-                </div>
+                  </GlassDropdownMenuContent>
+                </GlassDropdownMenu>
               </div>
             )}
 

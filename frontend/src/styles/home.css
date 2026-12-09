@@ -67,8 +67,9 @@
 .home {
   min-height: 100vh;
   min-height: 100dvh;
-  background: #000000;
-  color: #ffffff;
+  background: var(--bg-grad), rgb(var(--c-bg));
+  color: rgb(var(--c-text));
+  transition: background 0.35s ease, color 0.25s ease;
 }
 
 .spot {
@@ -82,7 +83,7 @@
   touch-action: pan-y;
   outline: 0;
   color: #ffffff;
-  background: #000000;
+  background: rgb(var(--c-bg));
 }
 
 .spot-visual {
@@ -185,6 +186,12 @@
   max-width: none;
   object-fit: cover;
   object-position: center 20%;
+}
+
+.spot-visual-art img.is-poster-fallback {
+  object-position: center 22%;
+  filter: blur(6px) saturate(1.18) brightness(0.76);
+  transform: scale(1.06) translateZ(0);
 }
 
 .spot-cinematic-grade {
@@ -312,15 +319,28 @@
 
 .spot .btn-play {
   padding: 0 40px;
-  border: 1px solid #ffffff;
-  background: #ffffff;
-  color: #0a0a0a;
+  border: 1px solid rgba(255, 255, 255, 0.3);
+  background: linear-gradient(
+    135deg,
+    rgba(255, 255, 255, 0.16) 0%,
+    rgba(255, 255, 255, 0.05) 100%
+  );
+  backdrop-filter: blur(18px) saturate(180%);
+  -webkit-backdrop-filter: blur(18px) saturate(180%);
+  color: #ffffff;
   font-size: 20px;
-  box-shadow: 0 10px 26px -12px rgba(0, 0, 0, 0.5);
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.45);
+  box-shadow:
+    inset 0 1px 1px rgba(255, 255, 255, 0.45),
+    0 8px 24px rgba(0, 0, 0, 0.25);
 }
 
 .spot .btn-play:hover {
-  background: #ececf1;
+  background: linear-gradient(
+    135deg,
+    rgba(255, 255, 255, 0.24) 0%,
+    rgba(255, 255, 255, 0.09) 100%
+  );
 }
 
 .spot .btn-ghost,
@@ -333,17 +353,28 @@
   aspect-ratio: 1 / 1;
   padding: 0;
   border-radius: 50%;
-  border: 1px solid rgba(255, 255, 255, 0.16);
-  background: rgba(12, 15, 22, 0.58);
-  backdrop-filter: var(--glassfx-gate) saturate(145%) brightness(1.04) blur(10px);
-  -webkit-backdrop-filter: var(--glassfx-gate) saturate(145%) brightness(1.04) blur(10px);
+  border: 1px solid rgba(255, 255, 255, 0.3);
+  background: linear-gradient(
+    135deg,
+    rgba(255, 255, 255, 0.16) 0%,
+    rgba(255, 255, 255, 0.05) 100%
+  );
+  backdrop-filter: blur(18px) saturate(180%);
+  -webkit-backdrop-filter: blur(18px) saturate(180%);
   color: #ffffff;
+  box-shadow:
+    inset 0 1px 1px rgba(255, 255, 255, 0.45),
+    0 8px 24px rgba(0, 0, 0, 0.25);
 }
 
 .spot .btn-ghost:hover,
 .hero-library-status-trigger:not(.in):hover {
-  background: rgba(44, 48, 58, 0.85);
-  border-color: rgba(255, 255, 255, 0.34);
+  background: linear-gradient(
+    135deg,
+    rgba(255, 255, 255, 0.24) 0%,
+    rgba(255, 255, 255, 0.09) 100%
+  );
+  border-color: rgba(255, 255, 255, 0.45);
 }
 
 .spot-nav {
@@ -368,19 +399,30 @@
   padding: 0;
   display: grid;
   place-items: center;
-  border: 1px solid rgba(255, 255, 255, 0.16);
+  border: 1px solid rgba(255, 255, 255, 0.3);
   border-radius: 50%;
-  background: rgba(12, 15, 22, 0.58);
-  backdrop-filter: var(--glassfx-gate) saturate(145%) blur(10px);
-  -webkit-backdrop-filter: var(--glassfx-gate) saturate(145%) blur(10px);
+  background: linear-gradient(
+    135deg,
+    rgba(255, 255, 255, 0.16) 0%,
+    rgba(255, 255, 255, 0.05) 100%
+  );
+  backdrop-filter: blur(18px) saturate(180%);
+  -webkit-backdrop-filter: blur(18px) saturate(180%);
   color: #ffffff;
   cursor: pointer;
-  transition: background-color 0.2s ease, border-color 0.2s ease, transform 0.15s ease;
+  box-shadow:
+    inset 0 1px 1px rgba(255, 255, 255, 0.45),
+    0 8px 24px rgba(0, 0, 0, 0.25);
+  transition: background-color 0.2s ease, border-color 0.2s ease, transform 0.22s ease;
 }
 
 .spot-nav .spot-nav-btn:hover {
-  background: rgba(44, 48, 58, 0.85);
-  border-color: rgba(255, 255, 255, 0.34);
+  background: linear-gradient(
+    135deg,
+    rgba(255, 255, 255, 0.24) 0%,
+    rgba(255, 255, 255, 0.09) 100%
+  );
+  border-color: rgba(255, 255, 255, 0.45);
 }
 
 /* ==========================================================================
@@ -407,6 +449,15 @@
 .row.centered-carousel {
   width: min(100%, var(--poster-shelf-width, 1984px));
   margin-inline: auto;
+  contain: layout style;
+}
+
+.home > .rows > .row:nth-of-type(n + 2),
+.lg-upcoming,
+.community-section,
+.home-latest-feed {
+  content-visibility: auto;
+  contain-intrinsic-size: 0 320px;
 }
 
 .row-head {
@@ -571,6 +622,8 @@
   scroll-snap-type: x mandatory;
   scrollbar-width: none;
   padding: 4px 2px 16px;
+  contain: layout style;
+  transform: translateZ(0);
 }
 
 .row-track.embla-viewport.native-shelf::-webkit-scrollbar {
@@ -869,8 +922,7 @@
   height: 22px;
   padding: 0 8px;
   border-radius: 999px;
-  background: rgba(12, 13, 18, 0.72);
-  backdrop-filter: blur(8px);
+  background: rgba(12, 13, 18, 0.84);
   color: #ffffff;
   font-size: 10px;
   font-weight: 700;

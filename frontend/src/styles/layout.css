@@ -67,9 +67,10 @@ button {
   width: 100%;
   height: 100vh;
   height: 100dvh;
-  background: #000000;
+  background: var(--bg-grad), rgb(var(--c-bg));
   color: rgb(var(--c-text));
   overflow: hidden;
+  transition: background 0.35s ease, color 0.25s ease;
 }
 
 .content.browse-scroll {
@@ -81,7 +82,8 @@ button {
   overscroll-behavior-y: contain;
   scrollbar-width: thin;
   scrollbar-color: rgba(255, 255, 255, 0.18) transparent;
-  background: #000000;
+  background: var(--bg-grad), rgb(var(--c-bg));
+  transition: background 0.35s ease;
 }
 
 .content.browse-scroll[data-page]:not([data-page='home']) {
@@ -124,8 +126,8 @@ button {
   padding: 0 10px;
   border-radius: 9999px;
   background: rgba(12, 12, 18, 0.48);
-  backdrop-filter: blur(22px) saturate(180%);
-  -webkit-backdrop-filter: blur(22px) saturate(180%);
+  backdrop-filter: blur(18px) saturate(180%);
+  -webkit-backdrop-filter: blur(18px) saturate(180%);
   border: 1px solid rgba(255, 255, 255, 0.11);
   box-shadow:
     0 16px 36px -4px rgba(0, 0, 0, 0.45),
@@ -332,12 +334,12 @@ button {
   width: clamp(190px, 16vw, 240px);
   height: 36px;
   padding: 0 6px 0 12px;
-  border: 1px solid rgba(255, 255, 255, 0.12);
+  border: 1px solid rgba(255, 255, 255, 0.25);
   border-radius: 9999px;
-  background: rgba(255, 255, 255, 0.05);
-  backdrop-filter: var(--glassfx-gate) blur(14px);
-  -webkit-backdrop-filter: var(--glassfx-gate) blur(14px);
-  color: rgba(255, 255, 255, 0.74);
+  background: rgba(255, 255, 255, 0.1);
+  backdrop-filter: blur(18px) saturate(180%);
+  -webkit-backdrop-filter: blur(18px) saturate(180%);
+  color: #ffffff;
   font-size: 13px;
   font-weight: 480;
   cursor: pointer;
@@ -345,8 +347,8 @@ button {
 }
 
 .sitebar__search:hover {
-  border-color: rgba(255, 255, 255, 0.26);
-  background: rgba(255, 255, 255, 0.09);
+  border-color: rgba(255, 255, 255, 0.38);
+  background: rgba(255, 255, 255, 0.18);
   color: #ffffff;
 }
 
@@ -364,10 +366,10 @@ button {
   align-items: center;
   gap: 3px;
   padding: 2px 7px;
-  border: 1px solid rgba(255, 255, 255, 0.15);
+  border: 1px solid rgba(255, 255, 255, 0.25);
   border-radius: 9999px;
-  background: rgba(255, 255, 255, 0.07);
-  color: rgba(255, 255, 255, 0.72);
+  background: rgba(255, 255, 255, 0.12);
+  color: #ffffff;
   font-family: inherit;
   font-size: 11px;
   font-weight: 560;
@@ -380,7 +382,7 @@ button {
 .sitebar__actions {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 6px;
   flex: 0 0 auto;
 }
 
@@ -391,13 +393,15 @@ button {
   width: 40px;
   height: 40px;
   padding: 0;
-  border: 0;
+  border: 1px solid rgba(255, 255, 255, 0.25);
   border-radius: 50%;
-  background: transparent;
-  color: rgba(255, 255, 255, 0.88);
+  background: rgba(255, 255, 255, 0.1);
+  backdrop-filter: blur(18px) saturate(180%);
+  -webkit-backdrop-filter: blur(18px) saturate(180%);
+  color: #ffffff;
   cursor: pointer;
   touch-action: manipulation;
-  transition: background-color 0.15s ease, color 0.15s ease;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
 }
 
 @media (pointer: coarse), (max-width: 768px) {
@@ -457,22 +461,18 @@ button {
 }
 
 .yt-mmenu__panel {
-  position: fixed;
-  z-index: 2200;
+  z-index: 2450;
   box-sizing: border-box;
-  width: 284px;
-  max-width: calc(100vw - 16px);
+  width: 288px;
+  max-width: calc(100vw - 32px);
   padding: 8px;
-  border: 1px solid var(--menu-frost-border);
-  border-radius: var(--menu-frost-radius);
-  background: var(--menu-surface);
-  box-shadow: var(--menu-shadow);
+  border: 1px solid rgba(255, 255, 255, 0.26);
+  border-radius: 24px;
+  background: rgba(18, 22, 34, 0.42);
+  box-shadow:
+    inset 0 1px 1px rgba(255, 255, 255, 0.35),
+    0 20px 48px rgba(0, 0, 0, 0.45);
   color: #ffffff;
-  overflow-y: auto;
-  overflow-x: hidden;
-  overscroll-behavior: contain;
-  scrollbar-width: thin;
-  animation: yt-mmenu-in 0.22s var(--ease-out-expo) both;
 }
 
 @keyframes yt-mmenu-in {
@@ -670,21 +670,24 @@ button {
   gap: 7px;
   height: 36px;
   padding: 0 15px 0 12px;
-  border: 0;
+  border: 1px solid rgba(255, 255, 255, 0.25);
   border-radius: 999px;
-  background: #ffffff;
-  color: #0e0e10;
+  background: rgba(255, 255, 255, 0.1);
+  backdrop-filter: blur(18px) saturate(180%);
+  -webkit-backdrop-filter: blur(18px) saturate(180%);
+  color: #ffffff;
   font: inherit;
   font-size: 13.5px;
   font-weight: 650;
   letter-spacing: -0.01em;
   white-space: nowrap;
   cursor: pointer;
-  transition: background-color 0.15s ease, transform 0.15s ease;
+  transition: background-color 0.15s ease, border-color 0.15s ease, transform 0.15s ease;
 }
 
 .yt-signin:hover {
-  background: #ececf1;
+  background: rgba(255, 255, 255, 0.2);
+  border-color: rgba(255, 255, 255, 0.38);
 }
 
 .yt-signin:active {
@@ -706,11 +709,13 @@ button {
   display: inline-flex;
   align-items: center;
   gap: 7px;
-  height: 34px;
+  height: 36px;
   padding: 2px 10px 2px 3px;
-  border: 1px solid rgba(255, 255, 255, 0.14);
+  border: 1px solid rgba(255, 255, 255, 0.25);
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.08);
+  background: rgba(255, 255, 255, 0.1);
+  backdrop-filter: blur(18px) saturate(180%);
+  -webkit-backdrop-filter: blur(18px) saturate(180%);
   color: #ffffff;
   font-size: 13px;
   font-weight: 600;
@@ -718,25 +723,24 @@ button {
 }
 
 .yt-pmenu__trigger:hover {
-  background: rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.2);
+  border-color: rgba(255, 255, 255, 0.38);
 }
 
 .yt-pmenu__panel {
   --pm-hue: #8ac4ff;
-  position: fixed;
-  z-index: 2200;
+  z-index: 2450;
   box-sizing: border-box;
-  width: 304px;
-  max-width: calc(100vw - 16px);
+  width: 288px;
+  max-width: calc(100vw - 32px);
   padding: 8px;
-  border: 1px solid var(--menu-frost-border);
-  border-radius: var(--menu-frost-radius);
-  background: var(--menu-surface);
-  box-shadow: var(--menu-shadow);
+  border: 1px solid rgba(255, 255, 255, 0.26);
+  border-radius: 24px;
+  background: rgba(18, 22, 34, 0.42);
+  box-shadow:
+    inset 0 1px 1px rgba(255, 255, 255, 0.35),
+    0 20px 48px rgba(0, 0, 0, 0.45);
   color: #ffffff;
-  overflow-y: auto;
-  overflow-x: hidden;
-  animation: yt-mmenu-in 0.22s var(--ease-out-expo) both;
 }
 
 .yt-pmenu__card {
@@ -896,6 +900,8 @@ button {
   position: relative;
   isolation: isolate;
   color: #ffffff;
+  content-visibility: auto;
+  contain-intrinsic-size: 0 320px;
 }
 
 .site-footer__inner {
@@ -1294,28 +1300,10 @@ button {
 
   .yt-mmenu__panel,
   .yt-pmenu__panel {
-    top: auto !important;
-    right: 0 !important;
-    left: 0 !important;
-    bottom: 0 !important;
-    width: 100% !important;
-    max-width: 100% !important;
-    max-height: 82dvh;
-    padding: 10px 14px calc(18px + var(--sa-bottom));
-    border-radius: 22px 22px 0 0;
-    border-bottom: 0;
-    animation: sheet-up 0.24s var(--ease-out-expo) both;
-  }
-
-  .yt-mmenu__panel::before,
-  .yt-pmenu__panel::before {
-    content: '';
-    display: block;
-    width: 36px;
-    height: 4px;
-    margin: 2px auto 12px;
-    border-radius: 999px;
-    background: rgba(255, 255, 255, 0.24);
+    width: min(320px, calc(100vw - 24px)) !important;
+    max-width: calc(100vw - 24px) !important;
+    max-height: calc(100dvh - 88px);
+    padding: 8px;
   }
 
   .yt-mmenu__row,

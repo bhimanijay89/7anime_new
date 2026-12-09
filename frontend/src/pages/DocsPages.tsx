@@ -1,6 +1,12 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { Code2, Mic, Play, Search, X } from 'lucide-react';
+import { Check, ChevronDown, Code2, Mic, Play, Search, X } from 'lucide-react';
+import {
+  GlassDropdownMenu,
+  GlassDropdownMenuContent,
+  GlassDropdownMenuItem,
+  GlassDropdownMenuTrigger,
+} from '@/src/components/liquid-glass';
 import { AnimeCard } from '@/src/components/AnimeCard';
 import { apiClient } from '@/src/services/apiClient';
 import { AniListService } from '@/src/services/anilist';
@@ -149,15 +155,38 @@ export const DevelopersPage: React.FC = () => {
       <div className="settings-card" style={{ marginTop: 24, display: 'flex', flexDirection: 'column', gap: 12 }}>
         <div style={{ fontSize: 13, fontWeight: 700, color: '#9cc3ff' }}>Interactive Endpoint Tester</div>
         <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
-          <select value={slug} onChange={(e) => setSlug(e.target.value)} className="ytdlg-field" style={{ flex: 1 }}>
-            <option value="health">GET /api/health (Backend Service Diagnostics)</option>
-            <option value="21">GET /api/anime/21 (One Piece)</option>
-            <option value="16498">GET /api/anime/16498 (Attack on Titan)</option>
-            <option value="1535">GET /api/anime/1535 (Death Note)</option>
-            <option value="99147">GET /api/anime/99147 (Jujutsu Kaisen)</option>
-            <option value="5114">GET /api/anime/5114 (Fullmetal Alchemist: Brotherhood)</option>
-            <option value="154587">GET /api/anime/154587 (Frieren: Beyond Journey's End)</option>
-          </select>
+          <GlassDropdownMenu>
+            <GlassDropdownMenuTrigger className="ytdlg-field flex items-center justify-between flex-1 min-w-[260px] !h-10 !px-3.5 text-left">
+              <span className="truncate">
+                {[
+                  { value: 'health', label: 'GET /api/health (Backend Service Diagnostics)' },
+                  { value: '21', label: 'GET /api/anime/21 (One Piece)' },
+                  { value: '16498', label: 'GET /api/anime/16498 (Attack on Titan)' },
+                  { value: '1535', label: 'GET /api/anime/1535 (Death Note)' },
+                  { value: '99147', label: 'GET /api/anime/99147 (Jujutsu Kaisen)' },
+                  { value: '5114', label: 'GET /api/anime/5114 (Fullmetal Alchemist: Brotherhood)' },
+                  { value: '154587', label: 'GET /api/anime/154587 (Frieren: Beyond Journey\'s End)' },
+                ].find((o) => o.value === slug)?.label ?? slug}
+              </span>
+              <ChevronDown size={15} className="opacity-70 shrink-0" />
+            </GlassDropdownMenuTrigger>
+            <GlassDropdownMenuContent align="start" className="min-w-[320px]">
+              {[
+                { value: 'health', label: 'GET /api/health (Backend Service Diagnostics)' },
+                { value: '21', label: 'GET /api/anime/21 (One Piece)' },
+                { value: '16498', label: 'GET /api/anime/16498 (Attack on Titan)' },
+                { value: '1535', label: 'GET /api/anime/1535 (Death Note)' },
+                { value: '99147', label: 'GET /api/anime/99147 (Jujutsu Kaisen)' },
+                { value: '5114', label: 'GET /api/anime/5114 (Fullmetal Alchemist: Brotherhood)' },
+                { value: '154587', label: 'GET /api/anime/154587 (Frieren: Beyond Journey\'s End)' },
+              ].map((opt) => (
+                <GlassDropdownMenuItem key={opt.value} onSelect={() => setSlug(opt.value)}>
+                  <span className="flex-1">{opt.label}</span>
+                  {slug === opt.value && <Check size={14} />}
+                </GlassDropdownMenuItem>
+              ))}
+            </GlassDropdownMenuContent>
+          </GlassDropdownMenu>
           <button type="button" className="watch-pill" aria-pressed="true" onClick={runSample}>
             <Play size={13} />
             <span>Run request</span>

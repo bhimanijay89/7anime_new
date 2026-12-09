@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { memo, useCallback, useEffect, useRef, useState } from 'react';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { useApp } from '@/src/context/AppContext';
@@ -12,7 +12,7 @@ interface MediaCarouselProps {
   className?: string;
 }
 
-export const MediaCarousel: React.FC<MediaCarouselProps> = ({
+export const MediaCarousel: React.FC<MediaCarouselProps> = memo(({
   title,
   viewAllTo,
   viewAllAriaLabel,
@@ -44,12 +44,12 @@ export const MediaCarousel: React.FC<MediaCarouselProps> = ({
     };
   }, [syncButtons, children]);
 
-  const scrollByPage = (dir: -1 | 1) => {
+  const scrollByPage = useCallback((dir: -1 | 1) => {
     const el = trackRef.current;
     if (!el) return;
     const step = Math.max(320, el.clientWidth * 0.82);
     el.scrollBy({ left: dir * step, behavior: 'smooth' });
-  };
+  }, []);
 
   return (
     <section className={`row centered-carousel ${className}`}>
@@ -95,4 +95,5 @@ export const MediaCarousel: React.FC<MediaCarouselProps> = ({
       </div>
     </section>
   );
-};
+});
+MediaCarousel.displayName = 'MediaCarousel';

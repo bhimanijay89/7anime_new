@@ -34,7 +34,7 @@ export const WatchSettingsSheet: React.FC<WatchSettingsSheetProps> = ({
   qualityState,
   onSelectQuality,
   autoSkipAvailable = false,
-  serverLabel = 'MegaPlay',
+  serverLabel = 'Server 1',
 }) => {
   const { playerPrefs, setPlayerPrefs } = useApp();
   const [activeTab, setActiveTab] = useState<SettingsTabId>(initialTab);
