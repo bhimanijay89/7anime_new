@@ -6,18 +6,24 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { Request, Response } from 'express';
 import { extractCookie, isUserEmailVerified, optionalAuth, requireAuth } from '../middleware/auth.middleware.js';
+import { config, parseCorsOrigins } from '../config/env.js';
 import {
   authStore,
   checkUsernameAvailability,
+  decodeOriginFromOAuthState,
   emailPasswordLogin,
   emailSignup,
   emailVerifyOtp,
   emailResendOtp,
   exchangeAuthTicket,
+  getGoogleOAuthUrl,
   getMe,
   getSessionState,
   getWatchlist,
+  handleGoogleOAuthCallback,
+  initiateGoogleOAuth,
   logout,
+  resolveClientRedirectOrigin,
   sendPasswordReset,
   updateProfile,
   updateWatchlist,
@@ -1025,5 +1031,286 @@ test('Server-enforced email auth gateway observes GoTrue outcomes, enforces 429 
   } finally {
     supabaseService.createEphemeralAuthClient = origCreateEphemeral;
     supabaseService.ensureProfileForVerifiedUser = origEnsure;
+  }
+});
+
+test('14. Backend CORS origins and Google OAuth state round-trip preserve custom domains alongside Vercel & localhost', async () => {
+  const prodOrigins = parseCorsOrigins(undefined, undefined, 'production');
+  assert.ok(prodOrigins.includes('https://www.7anime.qd.je'));
+  assert.ok(prodOrigins.includes('https://7anime.qd.je'));
+  assert.ok(prodOrigins.includes('https://7anime-new.pages.dev'));
+  assert.ok(prodOrigins.includes('https://7anime-new.vercel.app'));
+  assert.equal(prodOrigins.includes('http://localhost:5173'), false);
+
+  const devOrigins = parseCorsOrigins(
+    'https://preview.example.com/',
+    'https://alt.example.org, https://www.7anime.qd.je/',
+    'development'
+  );
+  assert.ok(devOrigins.includes('https://www.7anime.qd.je'));
+  assert.ok(devOrigins.includes('https://7anime.qd.je'));
+  assert.ok(devOrigins.includes('https://7anime-new.vercel.app'));
+  assert.ok(devOrigins.includes('http://localhost:5173'));
+  assert.ok(devOrigins.includes('https://preview.example.com'));
+  assert.ok(devOrigins.includes('https://alt.example.org'));
+
+  const origAuthClientId = config.googleAuthClientId;
+  const origAuthSecret = config.googleAuthClientSecret;
+  config.googleAuthClientId = 'test-google-client-id.apps.googleusercontent.com';
+  config.googleAuthClientSecret = 'test-google-client-secret';
+
+  try {
+    // Whitelisted origins (custom domain www, apex, Vercel, dev localhost) are encoded in state and preserved
+    for (const origin of [
+      'https://www.7anime.qd.je',
+      'https://7anime.qd.je',
+      'https://7anime-new.pages.dev',
+      'https://7anime-new.vercel.app',
+      'http://localhost:5173',
+    ]) {
+      let redirectedTo = '';
+      let stateCookie = '';
+      await initiateGoogleOAuth(
+        {
+          protocol: 'https',
+          headers: {},
+          query: { redirect: origin },
+          get: () => 'sevenanime-new.onrender.com',
+        } as unknown as Request,
+        {
+          cookie(_name: string, val: string) {
+            stateCookie = val;
+            return this;
+          },
+          redirect(url: string) {
+            redirectedTo = url;
+          },
+          status() {
+            return this;
+          },
+          json() {
+            return this;
+          },
+        } as unknown as Response
+      );
+
+      const authUrl = new URL(redirectedTo);
+      const stateParam = authUrl.searchParams.get('state') || '';
+      assert.equal(stateParam, stateCookie);
+      assert.equal(decodeOriginFromOAuthState(stateParam), origin);
+
+      // Even if cookie is missing on callback error, validated initiating origin is recovered from state
+      let errRedirect = '';
+      await handleGoogleOAuthCallback(
+        {
+          protocol: 'https',
+          headers: {},
+          query: { error: 'access_denied', state: stateParam },
+          get: () => 'sevenanime-new.onrender.com',
+        } as unknown as Request,
+        {
+          clearCookie() {
+            return this;
+          },
+          redirect(url: string) {
+            errRedirect = url;
+          },
+          status() {
+            return this;
+          },
+          json() {
+            return this;
+          },
+        } as unknown as Response
+      );
+      assert.ok(errRedirect.startsWith(`${origin}/?auth_error=`), `Expected ${errRedirect} to start with ${origin}`);
+
+      // Valid callback with error=access_denied and matching cookie also returns to initiating origin
+      let urlJson: any = null;
+      await getGoogleOAuthUrl(
+        {
+          protocol: 'https',
+          headers: { referer: `${origin}/anime` },
+          query: {},
+          get: (h: string) => (h.toLowerCase() === 'host' ? 'sevenanime-new.onrender.com' : undefined),
+        } as unknown as Request,
+        {
+          cookie() {
+            return this;
+          },
+          status() {
+            return this;
+          },
+          json(body: any) {
+            urlJson = body;
+            return this;
+          },
+        } as unknown as Response
+      );
+      const jsonState = new URL(urlJson.url).searchParams.get('state');
+      assert.equal(decodeOriginFromOAuthState(jsonState), origin);
+    }
+
+    // Untrusted external redirect target must be rejected
+    const fallback = resolveClientRedirectOrigin({
+      protocol: 'https',
+      headers: {},
+      query: { redirect: 'https://evil-phishing.example/steal' },
+      get: () => 'sevenanime-new.onrender.com',
+    } as unknown as Request);
+    assert.notEqual(fallback, 'https://evil-phishing.example');
+    assert.ok(config.corsOrigins.includes(fallback));
+    assert.equal(decodeOriginFromOAuthState(`nonce.${Buffer.from('https://evil-phishing.example').toString('base64url')}`), null);
+
+    // Production cookies must set sameSite='none', secure=true across ticket exchange & logout for cross-origin Cloudflare Pages -> Render
+    const origNodeEnv = config.nodeEnv;
+    config.nodeEnv = 'production';
+    try {
+      const prodTicket = `prod-cookie-${Date.now()}`;
+      await authStore.saveAuthTicket(prodTicket, {
+        ticket: prodTicket,
+        session: {
+          access_token: 'prod-jwt',
+          refresh_token: 'prod-rt',
+          expires_in: 3600,
+          token_type: 'bearer',
+          user: { id: 'u-prod', email: 'prod@7anime.example' },
+        },
+        createdAt: Date.now(),
+      });
+      const setCookies: Array<{ name: string; opts: any }> = [];
+      const clearedCookies: Array<{ name: string; opts: any }> = [];
+      await exchangeAuthTicket(
+        { body: { ticket: prodTicket } } as unknown as Request,
+        {
+          cookie(name: string, _val: string, opts: any) {
+            setCookies.push({ name, opts });
+            return this;
+          },
+          status() {
+            return this;
+          },
+          json() {
+            return this;
+          },
+        } as unknown as Response
+      );
+      await logout(
+        { headers: {} } as unknown as Request,
+        {
+          clearCookie(name: string, opts: any) {
+            clearedCookies.push({ name, opts });
+            return this;
+          },
+          json() {
+            return this;
+          },
+        } as unknown as Response
+      );
+      const tokenSet = setCookies.find((c) => c.name === 'sevenanime_token');
+      const tokenCleared = clearedCookies.find((c) => c.name === 'sevenanime_token');
+      assert.equal(tokenSet?.opts?.sameSite, 'none');
+      assert.equal(tokenSet?.opts?.secure, true);
+      assert.equal(tokenSet?.opts?.httpOnly, true);
+      assert.equal(tokenSet?.opts?.path, '/');
+      assert.equal(tokenCleared?.opts?.sameSite, 'none');
+      assert.equal(tokenCleared?.opts?.secure, true);
+      assert.equal(tokenCleared?.opts?.path, '/');
+
+      // Email password login & OTP verification in production must also issue cross-origin SameSite=None; Secure cookies
+      const origCreateEphemeral = supabaseService.createEphemeralAuthClient.bind(supabaseService);
+      const origEnsure = supabaseService.ensureProfileForVerifiedUser;
+      supabaseService.createEphemeralAuthClient = () =>
+        ({
+          auth: {
+            async signInWithPassword({ email }: any) {
+              return {
+                data: {
+                  session: {
+                    access_token: 'prod-email-jwt',
+                    refresh_token: 'prod-email-rt',
+                    expires_in: 3600,
+                    token_type: 'bearer',
+                    user: { id: 'u-email', email, email_confirmed_at: '2026-01-01T00:00:00Z', app_metadata: { provider: 'email' } },
+                  },
+                  user: { id: 'u-email', email, email_confirmed_at: '2026-01-01T00:00:00Z', app_metadata: { provider: 'email' } },
+                },
+                error: null,
+              };
+            },
+            async verifyOtp({ email }: any) {
+              return {
+                data: {
+                  session: {
+                    access_token: 'prod-otp-jwt',
+                    refresh_token: 'prod-otp-rt',
+                    expires_in: 3600,
+                    token_type: 'bearer',
+                    user: { id: 'u-otp', email, email_confirmed_at: '2026-01-01T00:00:00Z', app_metadata: { provider: 'email' } },
+                  },
+                  user: { id: 'u-otp', email, email_confirmed_at: '2026-01-01T00:00:00Z', app_metadata: { provider: 'email' } },
+                },
+                error: null,
+              };
+            },
+          },
+        }) as any;
+      supabaseService.ensureProfileForVerifiedUser = async () => ({ success: true });
+      try {
+        const emailSetCookies: Array<{ name: string; opts: any }> = [];
+        await emailPasswordLogin(
+          { ip: `198.51.100.${(Date.now() % 180) + 10}`, body: { email: 'prod-email@7anime.example', password: 'Password!123' } } as unknown as Request,
+          {
+            setHeader() {
+              return this;
+            },
+            cookie(name: string, _val: string, opts: any) {
+              emailSetCookies.push({ name, opts });
+              return this;
+            },
+            status() {
+              return this;
+            },
+            json() {
+              return this;
+            },
+          } as unknown as Response
+        );
+        const otpSetCookies: Array<{ name: string; opts: any }> = [];
+        await emailVerifyOtp(
+          { ip: `198.51.100.${((Date.now() + 7) % 180) + 10}`, body: { email: 'prod-otp@7anime.example', token: '123456' } } as unknown as Request,
+          {
+            setHeader() {
+              return this;
+            },
+            cookie(name: string, _val: string, opts: any) {
+              otpSetCookies.push({ name, opts });
+              return this;
+            },
+            status() {
+              return this;
+            },
+            json() {
+              return this;
+            },
+          } as unknown as Response
+        );
+        for (const list of [emailSetCookies, otpSetCookies]) {
+          const c = list.find((item) => item.name === 'sevenanime_token');
+          assert.equal(c?.opts?.httpOnly, true);
+          assert.equal(c?.opts?.secure, true);
+          assert.equal(c?.opts?.sameSite, 'none');
+          assert.equal(c?.opts?.path, '/');
+        }
+      } finally {
+        supabaseService.createEphemeralAuthClient = origCreateEphemeral;
+        supabaseService.ensureProfileForVerifiedUser = origEnsure;
+      }
+    } finally {
+      config.nodeEnv = origNodeEnv;
+    }
+  } finally {
+    config.googleAuthClientId = origAuthClientId;
+    config.googleAuthClientSecret = origAuthSecret;
   }
 });

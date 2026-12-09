@@ -99,25 +99,39 @@ export interface AppConfig {
 
 /**
  * Safely parses and normalizes CORS origins.
- * Ensures the primary production frontend domain is always allowed,
- * normalizes trailing slashes, and validates protocol.
+ * Always permits primary production frontend domains (custom domain + Vercel),
+ * adds localhost:5173 in non-production environments, normalizes trailing slashes,
+ * and supports comma-separated origins from CORS_ORIGIN and FRONTEND_URL.
  */
-export function parseCorsOrigins(rawEnv?: string): string[] {
+export function parseCorsOrigins(
+  rawEnv?: string,
+  frontendUrlEnv?: string,
+  nodeEnv: string = process.env.NODE_ENV || 'development'
+): string[] {
   const allowed = new Set<string>();
 
-  // Always permit the primary production frontend domain
+  // Always permit primary production frontend domains (Cloudflare Pages custom domain + pages.dev + Vercel)
+  allowed.add('https://www.7anime.qd.je');
+  allowed.add('https://7anime.qd.je');
+  allowed.add('https://7anime-new.pages.dev');
   allowed.add('https://7anime-new.vercel.app');
 
-  if (rawEnv && rawEnv.trim()) {
-    const rawList = rawEnv.split(',').map((s) => s.trim().replace(/\/+$/, '')).filter(Boolean);
-    for (const item of rawList) {
-      try {
-        const parsed = new URL(item);
-        if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
-          allowed.add(parsed.origin);
+  if (nodeEnv !== 'production') {
+    allowed.add('http://localhost:5173');
+  }
+
+  for (const envSource of [rawEnv, frontendUrlEnv]) {
+    if (envSource && envSource.trim()) {
+      const rawList = envSource.split(',').map((s) => s.trim().replace(/\/+$/, '')).filter(Boolean);
+      for (const item of rawList) {
+        try {
+          const parsed = new URL(item);
+          if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+            allowed.add(parsed.origin);
+          }
+        } catch {
+          // Ignore unparseable entries
         }
-      } catch {
-        // Ignore unparseable entries
       }
     }
   }
@@ -128,7 +142,7 @@ export function parseCorsOrigins(rawEnv?: string): string[] {
 export const config: AppConfig = {
   port: parseInt(process.env.PORT || process.env.BACKEND_PORT || '5000', 10),
   nodeEnv: process.env.NODE_ENV || 'development',
-  corsOrigins: parseCorsOrigins(process.env.CORS_ORIGIN),
+  corsOrigins: parseCorsOrigins(process.env.CORS_ORIGIN, process.env.FRONTEND_URL),
 
   // Supabase
   supabaseUrl: cleanEnvVal(process.env.SUPABASE_URL),

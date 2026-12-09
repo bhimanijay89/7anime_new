@@ -1,16 +1,17 @@
 # 7Anime
 
 > An anime discovery, seasonal schedule, watchlist tracking, and HD streaming platform powered by AniList metadata and curated community features.
+> Domains: [https://www.7anime.qd.je/](https://www.7anime.qd.je/) (primary), [https://7anime.qd.je/](https://7anime.qd.je/), and [https://7anime-new.vercel.app/](https://7anime-new.vercel.app/).
 
 ## Public Pages
 
-- [Home](https://7anime-new.vercel.app/): Trending spotlight carousel, top anime/movie/genre rails, latest aired episodes, and daily schedule preview.
-- [Browse Anime](https://7anime-new.vercel.app/anime): Filter anime by genre, format (TV, Movie, OVA), airing status, season, studio, score, and language.
-- [Release Schedule](https://7anime-new.vercel.app/schedule): Weekly broadcast calendar localized to the viewer's time zone.
-- [Latest Episodes](https://7anime-new.vercel.app/latest): Recently aired subbed and dubbed episode feed.
-- [Genres](https://7anime-new.vercel.app/genres): Browse anime catalog by genre categories.
-- [Leaderboard](https://7anime-new.vercel.app/leaderboard): Top-ranked and popular anime charts.
-- [Watch Together](https://7anime-new.vercel.app/watch-together): Synchronized watch room browser and room view.
-- [About](https://7anime-new.vercel.app/about): Platform overview and metadata attribution.
-- [Developers](https://7anime-new.vercel.app/developers): Public API gateway overview.
-- [Privacy Policy](https://7anime-new.vercel.app/privacy) & [Terms](https://7anime-new.vercel.app/terms): Legal and privacy documentation.
+- [Home](https://www.7anime.qd.je/): Trending spotlight carousel, top anime/movie/genre rails, latest aired episodes, and daily schedule preview ([Vercel mirror](https://7anime-new.vercel.app/)).
+- [Browse Anime](https://www.7anime.qd.je/anime): Filter anime by genre, format (TV, Movie, OVA), airing status, season, studio, score, and language ([Vercel mirror](https://7anime-new.vercel.app/anime)).
+- [Release Schedule](https://www.7anime.qd.je/schedule): Weekly broadcast calendar localized to the viewer's time zone ([Vercel mirror](https://7anime-new.vercel.app/schedule)).
+- [Latest Episodes](https://www.7anime.qd.je/latest): Recently aired subbed and dubbed episode feed.
+- [Genres](https://www.7anime.qd.je/genres): Browse anime catalog by genre categories.
+- [Leaderboard](https://www.7anime.qd.je/leaderboard): Top-ranked and popular anime charts.
+- [Watch Together](https://www.7anime.qd.je/watch-together): Synchronized watch room browser and room view.
+- [About](https://www.7anime.qd.je/about): Platform overview and metadata attribution.
+- [Developers](https://www.7anime.qd.je/developers): Public API gateway overview.
+- [Privacy Policy](https://www.7anime.qd.je/privacy) & [Terms](https://www.7anime.qd.je/terms): Legal and privacy documentation.

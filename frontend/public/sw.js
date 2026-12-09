@@ -136,7 +136,7 @@ self.addEventListener('activate', (event) => {
 });
 
 self.addEventListener('push', (event) => {
-  const origin = self.location && self.location.origin ? self.location.origin : 'https://7anime-new.vercel.app';
+  const origin = self.location && self.location.origin ? self.location.origin : 'https://www.7anime.qd.je';
   const parsed = parsePushPayload(event && event.data, origin);
   event.waitUntil(self.registration.showNotification(parsed.title, parsed.options));
 });
@@ -146,7 +146,7 @@ self.addEventListener('notificationclick', (event) => {
     event.notification.close();
   }
 
-  const origin = self.location && self.location.origin ? self.location.origin : 'https://7anime-new.vercel.app';
+  const origin = self.location && self.location.origin ? self.location.origin : 'https://www.7anime.qd.je';
   const rawUrl = event && event.notification && event.notification.data ? event.notification.data.url : '/';
   const safeRelativePath = sanitizeNotificationPath(rawUrl, origin);
   const targetUrl = `${origin}${safeRelativePath}`;

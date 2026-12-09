@@ -72,7 +72,7 @@ export async function signInWithDiscord(): Promise<{
   const redirectTo =
     typeof window !== 'undefined' && window.location.origin
       ? `${window.location.origin}/`
-      : 'https://7anime-new.vercel.app/';
+      : 'https://www.7anime.qd.je/';
 
   const client = await getSupabaseClient();
   const { data, error } = await client.auth.signInWithOAuth({

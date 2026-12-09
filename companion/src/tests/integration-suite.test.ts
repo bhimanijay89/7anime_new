@@ -82,7 +82,7 @@ test('Comprehensive 17-Point Discord Presence Integration Suite', async () => {
   assert.equal(ipcMock.activities[0]?.assets?.small_image, undefined);
   assert.equal(ipcMock.activities[0]?.timestamps?.start, 1700000000000);
   assert.deepEqual(ipcMock.activities[0]?.buttons, [
-    { label: 'Visit 7Anime', url: 'https://7anime-new.vercel.app' },
+    { label: 'Visit 7Anime', url: 'https://www.7anime.qd.je' },
     { label: 'Join Discord', url: 'https://discord.gg/TpqgaXjDQC' },
   ]);
 

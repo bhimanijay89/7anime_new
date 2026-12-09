@@ -121,9 +121,22 @@ class ApiClient {
       this.baseUrl = clean.endsWith('/api') ? clean : `${clean}/api`;
       this.directGoogleOAuthUrl = `${this.baseUrl}/auth/google`;
     } else {
-      // Production browser API requests MUST use same-origin `/api` (Vercel rewrite proxy to Render)
-      // so HttpOnly cookies remain strictly first-party.
-      this.baseUrl = '/api';
+      // On Vercel (`7anime-new.vercel.app` / `*.vercel.app`), keep first-party `/api` rewrite proxy.
+      // On custom domains / Cloudflare Pages (`www.7anime.qd.je`, `7anime.qd.je`), honor explicit
+      // VITE_API_BASE_URL / VITE_API_URL or route directly to the Render backend API origin.
+      const configuredApi = String(env.VITE_API_BASE_URL || env.VITE_API_URL || '').trim();
+      const hostname = typeof window !== 'undefined' ? window.location.hostname.toLowerCase() : '';
+      const isVercelHost = hostname === '7anime-new.vercel.app' || hostname.endsWith('.vercel.app');
+
+      if (configuredApi && !isVercelHost) {
+        const clean = configuredApi.replace(/\/+$/, '');
+        this.baseUrl = clean.endsWith('/api') ? clean : `${clean}/api`;
+      } else if (isVercelHost || !hostname) {
+        this.baseUrl = '/api';
+      } else {
+        this.baseUrl = 'https://sevenanime-new.onrender.com/api';
+      }
+
       // Direct Google OAuth initiation/callback remains anchored on Render (`GOOGLE_AUTH_REDIRECT_URI`).
       const explicitOrigin = String(
         env.VITE_GOOGLE_AUTH_ORIGIN ||
@@ -305,20 +318,29 @@ class ApiClient {
   }
 
   /**
-   * Returns the direct backend entrypoint for Google OAuth initiation.
-   * Direct top-level navigation allows the backend to set the oauth_state cookie
-   * in a first-party context, preventing third-party cookie blocks across all browsers.
+   * Returns the direct backend entrypoint for Google OAuth initiation,
+   * preserving the initiating frontend origin (`window.location.origin`) so the backend
+   * redirects back to the exact domain (`www.7anime.qd.je`, `7anime.qd.je`, `7anime-new.vercel.app`, or localhost).
    */
   getGoogleLoginUrl(): string {
+    if (typeof window !== 'undefined' && window.location?.origin) {
+      const params = new URLSearchParams({ redirect: window.location.origin });
+      return `${this.directGoogleOAuthUrl}?${params.toString()}`;
+    }
     return this.directGoogleOAuthUrl;
   }
 
   /**
-   * Fetches the Google OAuth authorization redirect URL from backend.
+   * Fetches the Google OAuth authorization redirect URL from backend,
+   * passing the initiating frontend origin explicitly.
    */
   async getGoogleOAuthUrl(): Promise<{ success: boolean; url?: string; error?: string }> {
     try {
-      const res = await fetch(`${this.baseUrl}/auth/google/url`, {
+      const qs =
+        typeof window !== 'undefined' && window.location?.origin
+          ? `?${new URLSearchParams({ redirect: window.location.origin }).toString()}`
+          : '';
+      const res = await fetch(`${this.baseUrl}/auth/google/url${qs}`, {
         headers: this.getHeaders(),
         credentials: 'include',
       });

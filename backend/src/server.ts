@@ -41,7 +41,7 @@ const corsOptions: cors.CorsOptions = {
         origin.startsWith('http://127.0.0.1:')
       );
 
-    // In production, permit only configured production origins (e.g. https://7anime-new.vercel.app, CORS_ORIGIN)
+    // In production, permit only configured production origins (e.g. https://www.7anime.qd.je, https://7anime.qd.je, https://7anime-new.vercel.app, CORS_ORIGIN, FRONTEND_URL)
     const isAllowed = isDevOrigin || config.corsOrigins.includes(origin);
 
     if (isAllowed) {

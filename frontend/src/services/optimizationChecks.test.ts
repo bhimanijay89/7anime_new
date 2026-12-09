@@ -14,24 +14,27 @@ test('SEO & Agentic Discovery files (robots.txt, llms.txt, sitemap.xml, .well-kn
   assert.match(robots, /User-agent:\s*\*/);
   assert.match(robots, /Allow:\s*\//);
   assert.match(robots, /Disallow:\s*\/api\//);
+  assert.match(robots, /Sitemap:\s*https:\/\/www\.7anime\.qd\.je\/sitemap\.xml/);
   assert.match(robots, /Sitemap:\s*https:\/\/7anime-new\.vercel\.app\/sitemap\.xml/);
 
   const llms = await fs.readFile(path.join(FRONTEND_DIR, 'public/llms.txt'), 'utf8');
   assert.ok(llms.startsWith('# 7Anime'));
-  assert.match(llms, /https:\/\/7anime-new\.vercel\.app\/anime/);
-  assert.match(llms, /https:\/\/7anime-new\.vercel\.app\/schedule/);
+  assert.match(llms, /https:\/\/www\.7anime\.qd\.je\/anime/);
+  assert.match(llms, /https:\/\/www\.7anime\.qd\.je\/schedule/);
+  assert.match(llms, /https:\/\/7anime-new\.vercel\.app\//);
 
   const sitemap = await fs.readFile(path.join(FRONTEND_DIR, 'public/sitemap.xml'), 'utf8');
   assert.match(sitemap, /<urlset xmlns="http:\/\/www\.sitemaps\.org\/schemas\/sitemap\/0\.9">/);
+  assert.match(sitemap, /<loc>https:\/\/www\.7anime\.qd\.je\/<\/loc>/);
   assert.match(sitemap, /<loc>https:\/\/7anime-new\.vercel\.app\/<\/loc>/);
 
   const ardRaw = await fs.readFile(path.join(FRONTEND_DIR, 'public/.well-known/ard.json'), 'utf8');
   const ard = JSON.parse(ardRaw);
   assert.equal(ard.specVersion, '0.91');
-  assert.equal(ard.host.identifier, '7anime-new.vercel.app');
+  assert.equal(ard.host.identifier, 'www.7anime.qd.je');
   assert.ok(Array.isArray(ard.entries));
   for (const entry of ard.entries) {
-    assert.match(entry.identifier, /^urn:air:7anime-new\.vercel\.app:/);
+    assert.match(entry.identifier, /^urn:air:www\.7anime\.qd\.je:/);
     assert.ok(Boolean(entry.url) !== Boolean(entry.data), 'Entry must specify exactly one of url or data');
   }
 });
@@ -161,4 +164,8 @@ test('Direct entry without Cloudflare Turnstile, Vercel API proxy, ResetPassword
   assert.match(appCtx, /hashParams/);
   assert.match(appCtx, /otp_expired/);
   assert.match(appCtx, /setRecoveryError/);
+
+  const apiClientSrc = await fs.readFile(path.join(FRONTEND_DIR, 'src/services/apiClient.ts'), 'utf8');
+  assert.match(apiClientSrc, /new URLSearchParams\(\{\s*redirect:\s*window\.location\.origin\s*\}\)/);
+  assert.match(apiClientSrc, /https:\/\/sevenanime-new\.onrender\.com\/api/);
 });

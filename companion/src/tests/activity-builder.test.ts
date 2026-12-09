@@ -26,7 +26,7 @@ test('ActivityBuilder: builds required Watching Bleach · Episode 12 / On 7Anime
   assert.equal(activity.assets?.small_image, undefined);
   assert.equal(activity.timestamps?.start, 1700000000000);
   assert.deepEqual(activity.buttons, [
-    { label: 'Visit 7Anime', url: 'https://7anime-new.vercel.app' },
+    { label: 'Visit 7Anime', url: 'https://www.7anime.qd.je' },
     { label: 'Join Discord', url: 'https://discord.gg/TpqgaXjDQC' },
   ]);
 });

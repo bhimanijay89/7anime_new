@@ -127,6 +127,63 @@ export function resolveGoogleAuthRedirectUri(req: Request): string {
 // Backward-compatible alias for existing imports
 export const resolveGoogleRedirectUri = resolveGoogleAuthRedirectUri;
 
+export function isAllowedClientOrigin(origin: string): boolean {
+  if (config.corsOrigins.includes(origin)) return true;
+  if (
+    config.nodeEnv !== 'production' &&
+    (origin.startsWith('http://localhost:') || origin.startsWith('http://127.0.0.1:'))
+  ) {
+    return true;
+  }
+  return false;
+}
+
+function extractValidatedOrigin(candidate?: string | null): string | null {
+  if (!candidate || typeof candidate !== 'string') return null;
+  const trimmed = candidate.trim();
+  if (!trimmed) return null;
+  try {
+    const origin = new URL(trimmed).origin;
+    return isAllowedClientOrigin(origin) ? origin : null;
+  } catch {
+    return null;
+  }
+}
+
+export function encodeOAuthState(nonce: string, clientOrigin: string): string {
+  const encodedOrigin = Buffer.from(clientOrigin, 'utf8').toString('base64url');
+  return `${nonce}.${encodedOrigin}`;
+}
+
+export function decodeOriginFromOAuthState(stateParam?: string | null): string | null {
+  if (!stateParam || typeof stateParam !== 'string') return null;
+  const trimmed = stateParam.trim();
+  if (!trimmed) return null;
+
+  // 1. Direct URL value (e.g. legacy test or explicit origin query)
+  const direct = extractValidatedOrigin(trimmed);
+  if (direct) return direct;
+
+  // 2. `<nonce>.<base64url(origin)>` format set by initiateGoogleOAuth / getGoogleOAuthUrl
+  const dotIdx = trimmed.lastIndexOf('.');
+  if (dotIdx > 0 && dotIdx < trimmed.length - 1) {
+    try {
+      const decoded = Buffer.from(trimmed.slice(dotIdx + 1), 'base64url').toString('utf8');
+      const fromSuffix = extractValidatedOrigin(decoded);
+      if (fromSuffix) return fromSuffix;
+      const parsed = JSON.parse(decoded) as { origin?: unknown };
+      if (typeof parsed?.origin === 'string') {
+        const fromJson = extractValidatedOrigin(parsed.origin);
+        if (fromJson) return fromJson;
+      }
+    } catch {
+      // Ignore malformed state suffix
+    }
+  }
+
+  return null;
+}
+
 /**
  * Validates a client redirect URI against allowed origins (CORS origins & localhost in dev)
  * to prevent open-redirect vulnerabilities.
@@ -134,27 +191,27 @@ export const resolveGoogleRedirectUri = resolveGoogleAuthRedirectUri;
 export function resolveClientRedirectOrigin(req: Request): string {
   const query = req.query as Record<string, unknown> | undefined;
   const referer =
-    typeof req.get === 'function'
-      ? req.get('referer')
-      : typeof req.headers?.referer === 'string'
-        ? req.headers.referer
+    typeof req.headers?.referer === 'string'
+      ? req.headers.referer
+      : typeof req.get === 'function'
+        ? req.get('referer')
         : undefined;
   const originHeader = typeof req.headers?.origin === 'string' ? req.headers.origin : undefined;
-  const candidate =
-    (typeof query?.state === 'string' ? query.state : undefined) ||
-    (typeof query?.redirect === 'string' ? query.redirect : undefined) ||
-    referer ||
-    originHeader;
-  if (candidate) {
-    try {
-      const origin = new URL(candidate).origin;
-      if (config.corsOrigins.includes(origin)) return origin;
-      if (config.nodeEnv === 'development' && (origin.startsWith('http://localhost:') || origin.startsWith('http://127.0.0.1:'))) {
-        return origin;
-      }
-    } catch {}
+
+  const candidates = [
+    typeof query?.redirect === 'string' ? query.redirect : undefined,
+    typeof query?.origin === 'string' ? query.origin : undefined,
+    typeof query?.state === 'string' ? decodeOriginFromOAuthState(query.state) || query.state : undefined,
+    referer,
+    originHeader,
+  ];
+
+  for (const candidate of candidates) {
+    const validated = extractValidatedOrigin(candidate);
+    if (validated) return validated;
   }
-  return config.corsOrigins[0] || 'https://7anime-new.vercel.app';
+
+  return config.corsOrigins[0] || 'https://www.7anime.qd.je';
 }
 
 /**
@@ -175,14 +232,15 @@ export async function initiateGoogleOAuth(req: Request, res: Response) {
   }
 
   const nonce = crypto.randomBytes(32).toString('hex');
+  const stateToken = encodeOAuthState(nonce, clientOrigin);
   const record: OAuthStateRecord = {
-    nonce,
+    nonce: stateToken,
     clientOrigin,
     createdAt: Date.now(),
   };
 
   try {
-    await authStore.saveOAuthState(nonce, record, STATE_TTL_SECONDS);
+    await authStore.saveOAuthState(stateToken, record, STATE_TTL_SECONDS);
   } catch (err) {
     console.error('[GoogleOAuth] Failed to persist OAuth state to Redis:', (err as Error).message);
     const errMsg = 'Authentication service temporarily unavailable.';
@@ -193,7 +251,7 @@ export async function initiateGoogleOAuth(req: Request, res: Response) {
   }
 
   const isProd = config.nodeEnv === 'production';
-  res.cookie('oauth_state', nonce, {
+  res.cookie('oauth_state', stateToken, {
     httpOnly: true,
     secure: isProd,
     sameSite: isProd ? 'none' : 'lax',
@@ -214,7 +272,7 @@ export async function initiateGoogleOAuth(req: Request, res: Response) {
       'https://www.googleapis.com/auth/userinfo.profile',
       'https://www.googleapis.com/auth/userinfo.email',
     ].join(' '),
-    state: nonce,
+    state: stateToken,
   };
 
   const qs = new URLSearchParams(options).toString();
@@ -237,15 +295,16 @@ export async function getGoogleOAuthUrl(req: Request, res: Response) {
   const redirectUri = resolveGoogleRedirectUri(req);
   const clientOrigin = resolveClientRedirectOrigin(req);
   const nonce = crypto.randomBytes(32).toString('hex');
+  const stateToken = encodeOAuthState(nonce, clientOrigin);
 
   const record: OAuthStateRecord = {
-    nonce,
+    nonce: stateToken,
     clientOrigin,
     createdAt: Date.now(),
   };
 
   try {
-    await authStore.saveOAuthState(nonce, record, STATE_TTL_SECONDS);
+    await authStore.saveOAuthState(stateToken, record, STATE_TTL_SECONDS);
   } catch (err) {
     console.error('[GoogleOAuth] Failed to persist OAuth state to Redis:', (err as Error).message);
     return res.status(503).json({
@@ -255,7 +314,7 @@ export async function getGoogleOAuthUrl(req: Request, res: Response) {
   }
 
   const isProd = config.nodeEnv === 'production';
-  res.cookie('oauth_state', nonce, {
+  res.cookie('oauth_state', stateToken, {
     httpOnly: true,
     secure: isProd,
     sameSite: isProd ? 'none' : 'lax',
@@ -275,7 +334,7 @@ export async function getGoogleOAuthUrl(req: Request, res: Response) {
       'https://www.googleapis.com/auth/userinfo.profile',
       'https://www.googleapis.com/auth/userinfo.email',
     ].join(' '),
-    state: nonce,
+    state: stateToken,
   };
 
   const qs = new URLSearchParams(options).toString();
@@ -296,7 +355,10 @@ export async function getGoogleOAuthUrl(req: Request, res: Response) {
  */
 export async function handleGoogleOAuthCallback(req: Request, res: Response) {
   const { code, error, error_description, state } = req.query;
-  const fallbackOrigin = config.corsOrigins[0] || 'https://7anime-new.vercel.app';
+  const stateParam = typeof state === 'string' ? state.trim() : null;
+  const fallbackOrigin =
+    decodeOriginFromOAuthState(stateParam) ||
+    resolveClientRedirectOrigin(req);
   const isProd = config.nodeEnv === 'production';
   const cookieClearOpts = {
     httpOnly: true,
@@ -306,7 +368,6 @@ export async function handleGoogleOAuthCallback(req: Request, res: Response) {
   };
 
   // 1. Strict State & Cookie Validation (CSRF & Replay Defense)
-  const stateParam = typeof state === 'string' ? state.trim() : null;
   const cookieState = extractCookie(req, 'oauth_state');
 
   // Strict Requirement 1: oauth_state cookie MUST be present
@@ -367,7 +428,8 @@ export async function handleGoogleOAuthCallback(req: Request, res: Response) {
     return res.redirect(`${fallbackOrigin}/?auth_error=${encodeURIComponent(errMsg)}`);
   }
 
-  const targetOrigin = stateRecord.clientOrigin || fallbackOrigin;
+  const targetOrigin =
+    extractValidatedOrigin(stateRecord.clientOrigin) || fallbackOrigin;
 
   // 3. Handle OAuth Provider Error (e.g. user denied consent: access_denied)
   if (error) {
@@ -581,10 +643,11 @@ export async function exchangeAuthTicket(req: Request, res: Response) {
   }
 
   if (entry.session.access_token && typeof res.cookie === 'function') {
+    const isProd = config.nodeEnv === 'production';
     res.cookie('sevenanime_token', entry.session.access_token, {
       httpOnly: true,
-      secure: config.nodeEnv === 'production',
-      sameSite: 'lax',
+      secure: isProd,
+      sameSite: isProd ? 'none' : 'lax',
       maxAge: (entry.session.expires_in || 3600) * 1000,
       path: '/',
     });
@@ -619,10 +682,11 @@ export async function refreshSession(req: Request, res: Response) {
       return res.status(401).json({ success: false, error: error?.message || 'Failed to refresh Supabase session.' });
     }
 
+    const isProd = config.nodeEnv === 'production';
     res.cookie('sevenanime_token', data.session.access_token, {
       httpOnly: true,
-      secure: config.nodeEnv === 'production',
-      sameSite: 'lax',
+      secure: isProd,
+      sameSite: isProd ? 'none' : 'lax',
       path: '/',
       maxAge: (data.session.expires_in && data.session.expires_in > 0 ? data.session.expires_in : 3600) * 1000,
     });
@@ -649,16 +713,22 @@ export async function refreshSession(req: Request, res: Response) {
 export async function logout(req: Request, res: Response) {
   const token = extractBearerToken(req);
 
+  const isProd = config.nodeEnv === 'production';
   const cookieOptions = {
     httpOnly: true,
-    secure: config.nodeEnv === 'production',
-    sameSite: 'lax' as const,
+    secure: isProd,
+    sameSite: (isProd ? 'none' : 'lax') as 'none' | 'lax',
     path: '/',
   };
 
   res.clearCookie('sevenanime_token', cookieOptions);
   res.clearCookie('sb-access-token', cookieOptions);
-  res.clearCookie('oauth_state', { path: '/api/auth' });
+  res.clearCookie('oauth_state', {
+    httpOnly: true,
+    secure: isProd,
+    sameSite: (isProd ? 'none' : 'lax') as 'none' | 'lax',
+    path: '/api/auth',
+  });
 
   if (token) {
     supabaseService.invalidateUserToken(token);
@@ -1297,7 +1367,7 @@ function setHttpOnlySessionCookie(res: Response, accessToken: string, expiresInS
   res.cookie('sevenanime_token', accessToken, {
     httpOnly: true,
     secure: isProd,
-    sameSite: 'lax',
+    sameSite: isProd ? 'none' : 'lax',
     maxAge: (expiresInSec && expiresInSec > 0 ? expiresInSec : 3600) * 1000,
     path: '/',
   });

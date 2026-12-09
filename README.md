@@ -20,7 +20,8 @@
 </p>
 
 <p align="center">
-  <a href="https://7anime-new.vercel.app">Website</a> •
+  <a href="https://www.7anime.qd.je">Website</a> •
+  <a href="https://7anime-new.vercel.app">Vercel Mirror</a> •
   <a href="#-features">Features</a> •
   <a href="#-technology-stack">Tech Stack</a> •
   <a href="#-getting-started">Getting Started</a> •
@@ -242,7 +243,8 @@ Open `backend/.env` and configure the credentials you need.
 |---|---|
 | `PORT` | Backend server port |
 | `NODE_ENV` | Application environment |
-| `CORS_ORIGIN` | Allowed frontend origins |
+| `CORS_ORIGIN` | Comma-separated allowed frontend origins |
+| `FRONTEND_URL` | Primary/additional allowed frontend URL(s) |
 | `SUPABASE_URL` | Supabase project URL |
 | `SUPABASE_PUBLISHABLE_KEY` | Supabase publishable key |
 | `UPSTASH_REDIS_REST_URL` | Upstash Redis URL |
@@ -418,8 +420,11 @@ Built with passion for anime and technology.
   <a href="https://github.com/bhimanijay89/7anime_new">
     <img src="https://img.shields.io/badge/GitHub-7Anime-181717?style=for-the-badge&logo=github" alt="GitHub repository"/>
   </a>
-  <a href="https://7anime-new.vercel.app">
+  <a href="https://www.7anime.qd.je">
     <img src="https://img.shields.io/badge/Visit-7Anime-8B5CF6?style=for-the-badge&logo=vercel&logoColor=white" alt="Visit 7Anime"/>
+  </a>
+  <a href="https://7anime-new.vercel.app">
+    <img src="https://img.shields.io/badge/Mirror-Vercel-000000?style=for-the-badge&logo=vercel&logoColor=white" alt="7Anime Vercel Mirror"/>
   </a>
 </p>
 

@@ -94,6 +94,9 @@ export const COMPANION_CONFIG = {
     'http://localhost:3000',
     'http://127.0.0.1:5173',
     'http://127.0.0.1:3000',
+    'https://www.7anime.qd.je',
+    'https://7anime.qd.je',
+    'https://7anime-new.pages.dev',
     'https://7anime-new.vercel.app',
     'https://7anime.to',
     'https://www.7anime.to',
@@ -102,8 +105,8 @@ export const COMPANION_CONFIG = {
       : []),
   ]),
 
-  PUBLIC_BASE_URL: process.env.PUBLIC_BASE_URL || 'https://7anime-new.vercel.app',
-  WEBSITE_URL: 'https://7anime-new.vercel.app',
+  PUBLIC_BASE_URL: process.env.PUBLIC_BASE_URL || 'https://www.7anime.qd.je',
+  WEBSITE_URL: 'https://www.7anime.qd.je',
   DISCORD_INVITE_URL: 'https://discord.gg/TpqgaXjDQC',
 };
 

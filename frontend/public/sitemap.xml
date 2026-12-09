@@ -1,6 +1,36 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
   <url>
+    <loc>https://www.7anime.qd.je/</loc>
+  </url>
+  <url>
+    <loc>https://www.7anime.qd.je/anime</loc>
+  </url>
+  <url>
+    <loc>https://www.7anime.qd.je/schedule</loc>
+  </url>
+  <url>
+    <loc>https://www.7anime.qd.je/latest</loc>
+  </url>
+  <url>
+    <loc>https://www.7anime.qd.je/genres</loc>
+  </url>
+  <url>
+    <loc>https://www.7anime.qd.je/leaderboard</loc>
+  </url>
+  <url>
+    <loc>https://www.7anime.qd.je/about</loc>
+  </url>
+  <url>
+    <loc>https://www.7anime.qd.je/developers</loc>
+  </url>
+  <url>
+    <loc>https://www.7anime.qd.je/privacy</loc>
+  </url>
+  <url>
+    <loc>https://www.7anime.qd.je/terms</loc>
+  </url>
+  <url>
     <loc>https://7anime-new.vercel.app/</loc>
   </url>
   <url>

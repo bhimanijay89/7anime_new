@@ -67,6 +67,12 @@ test('single-instance: probeCompanionEndpoint detects companion_running, port_co
   assert.equal(healthRes.status, 200);
   assert.equal(healthRes.headers.get('access-control-allow-origin'), 'https://7anime-new.vercel.app');
 
+  const customDomainHealth = await fetch(`http://127.0.0.1:${companionPort}/health`, {
+    headers: { Origin: 'https://www.7anime.qd.je' },
+  });
+  assert.equal(customDomainHealth.status, 200);
+  assert.equal(customDomainHealth.headers.get('access-control-allow-origin'), 'https://www.7anime.qd.je');
+
   await server.close();
   coordinator.shutdown();
 

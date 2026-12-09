@@ -5,4 +5,5 @@ Disallow: /settings
 Disallow: /library
 Disallow: /profile
 
+Sitemap: https://www.7anime.qd.je/sitemap.xml
 Sitemap: https://7anime-new.vercel.app/sitemap.xml
