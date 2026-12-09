@@ -738,37 +738,30 @@ export const AnimeDetailPage: React.FC = () => {
               ))}
             </div>
 
-            <RichText
-              text={anime.synopsis}
-              mode={expandedSyn ? 'blocks' : 'compact'}
-              collapseBreaks={!expandedSyn}
-              as={expandedSyn ? 'div' : 'p'}
-              className="detail-hero-synopsis"
-              style={{
-                display: expandedSyn ? 'block' : '-webkit-box',
-                WebkitBoxOrient: 'vertical',
-                WebkitLineClamp: expandedSyn ? undefined : 3,
-                overflow: 'hidden',
-              }}
-            />
-            {toPlainText(anime.synopsis, true).length > 160 && (
-              <button
-                type="button"
-                onClick={() => setExpandedSyn((p) => !p)}
+            <div className="detail-hero-synopsis-wrap">
+              <RichText
+                text={anime.synopsis}
+                mode={expandedSyn ? 'blocks' : 'compact'}
+                collapseBreaks={!expandedSyn}
+                as={expandedSyn ? 'div' : 'p'}
+                className="detail-hero-synopsis"
                 style={{
-                  marginTop: 6,
-                  padding: 0,
-                  border: 0,
-                  background: 'transparent',
-                  color: '#ffffff',
-                  fontSize: 13,
-                  fontWeight: 600,
-                  cursor: 'pointer',
+                  display: expandedSyn ? 'block' : '-webkit-box',
+                  WebkitBoxOrient: 'vertical',
+                  WebkitLineClamp: expandedSyn ? undefined : 3,
+                  overflow: 'hidden',
                 }}
-              >
-                {expandedSyn ? 'Show less' : 'More'}
-              </button>
-            )}
+              />
+              {toPlainText(anime.synopsis, true).length > 160 && (
+                <button
+                  type="button"
+                  className="detail-hero-syn-toggle"
+                  onClick={() => setExpandedSyn((p) => !p)}
+                >
+                  {expandedSyn ? 'Show less' : 'More'}
+                </button>
+              )}
+            </div>
 
             <div className="detail-hero-actions">
               <CrystalGlassButton
@@ -882,7 +875,7 @@ export const AnimeDetailPage: React.FC = () => {
                 size="lg"
                 transparency={0.18}
                 blur={18}
-                className="watch-pill detail-hero-like-pill !h-[46px] !px-3.5"
+                className="watch-pill detail-hero-like-pill !h-[46px] !px-[18px]"
                 aria-pressed={isLiked}
                 aria-busy={isLiking}
                 aria-label={isLiked ? 'Unlike this anime' : 'Like this anime'}
@@ -995,10 +988,10 @@ export const AnimeDetailPage: React.FC = () => {
                     )}
                   </div>
 
-                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
+                  <div className="ep-toolbar" style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
                     <GlassDropdownMenu>
                       <GlassDropdownMenuTrigger
-                        className="watch-pill !h-8 !px-3 !text-xs"
+                        className="watch-pill !px-3 !text-xs"
                         aria-label={`Sort episodes: ${sortOrder === 'oldest' ? 'Oldest first' : 'Newest first'}`}
                       >
                         <ArrowDownUp size={13} />
@@ -1121,13 +1114,13 @@ export const AnimeDetailPage: React.FC = () => {
                     )}
                   </div>
 
-                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, fontSize: 11.5, color: 'rgb(var(--c-text2))', paddingTop: 2 }}>
+                  <div className="ep-canon-filters" style={{ display: 'flex', flexWrap: 'wrap', gap: 8, fontSize: 11.5, color: 'rgb(var(--c-text2))', paddingTop: 2 }}>
                     <button
                       type="button"
                       className="watch-pill"
                       aria-pressed={classificationFilter === 'all'}
                       onClick={() => setClassificationFilter('all')}
-                      style={{ padding: '0 10px', height: 28 }}
+                      style={{ padding: '0 12px' }}
                     >
                       <span>All</span>
                     </button>
@@ -1136,7 +1129,7 @@ export const AnimeDetailPage: React.FC = () => {
                       className="watch-pill"
                       aria-pressed={classificationFilter === 'canon'}
                       onClick={() => setClassificationFilter((p) => (p === 'canon' ? 'all' : 'canon'))}
-                      style={{ padding: '0 10px', height: 28 }}
+                      style={{ padding: '0 12px' }}
                     >
                       <i style={{ color: '#4ade80' }}>●</i>
                       <span>Canon: Main story</span>
@@ -1147,7 +1140,7 @@ export const AnimeDetailPage: React.FC = () => {
                       className="watch-pill"
                       aria-pressed={classificationFilter === 'mixed'}
                       onClick={() => setClassificationFilter((p) => (p === 'mixed' ? 'all' : 'mixed'))}
-                      style={{ padding: '0 10px', height: 28 }}
+                      style={{ padding: '0 12px' }}
                     >
                       <i style={{ color: '#facc15' }}>●</i>
                       <span>Mixed: Canon + filler</span>
@@ -1166,7 +1159,7 @@ export const AnimeDetailPage: React.FC = () => {
                           return next;
                         });
                       }}
-                      style={{ padding: '0 10px', height: 28 }}
+                      style={{ padding: '0 12px' }}
                     >
                       <i style={{ color: '#fb7185' }}>●</i>
                       <span>Filler: Anime-original</span>

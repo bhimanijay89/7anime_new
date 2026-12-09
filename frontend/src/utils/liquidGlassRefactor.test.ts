@@ -173,7 +173,12 @@ test('Navbar GlassMenu & Hero triggers strip black WebGL canvas, render via Crys
   assert.doesNotMatch(triggerSrc, /statusMeta\.label\} ✓|Saved ✓|Failed, retry/);
   assert.doesNotMatch(triggerSrc, /!w-\[264px\]/);
   assert.match(triggerSrc, /destructive/);
+  assert.match(detailSrc, /detail-hero-synopsis-wrap[\s\S]*?detail-hero-syn-toggle[\s\S]*?<\/div>[\s\S]*?detail-hero-actions/);
   assert.match(detailSrc, /<CrystalGlassButton[\s\S]*?className="detail-hero-watch-btn/);
+  assert.match(detailSrc, /className="ep-toolbar"/);
+  assert.match(detailSrc, /className="ep-canon-filters"/);
+  assert.match(pagesCss, /\.detail-hero-syn-toggle[\s\S]*?display:\s*block;\s*width:\s*fit-content;\s*margin:\s*6px 0 16px 0;/);
+  assert.match(pagesCss, /\.ep-toolbar \.watch-pill[\s\S]*?height:\s*36px !important/);
   assert.match(pagesCss, /\.detail-sidebar-meta[\s\S]*?border-radius:\s*16px/);
   assert.match(pagesCss, /border-bottom:\s*1px solid rgba\(255,\s*255,\s*255,\s*0\.08\)/);
   assert.match(browseSrc, /<GlassDropdownMenu>/);
@@ -183,7 +188,7 @@ test('Navbar GlassMenu & Hero triggers strip black WebGL canvas, render via Crys
   assert.match(overlaySrc, /<GlassDropdownMenu/);
 });
 
-test('Footer removes Watch Together, HomePage locks Newest Comments, and UpcomingCarousel renders tall cinematic banner', async () => {
+test('Footer removes Watch Together, HomePage locks Newest Comments, UpcomingCarousel uses compact hero spotlight, and mobile navbar floats as capsule', async () => {
   const headerSrc = await fs.readFile(path.join(FRONTEND_SRC, 'components/SiteHeader.tsx'), 'utf8');
   const footerIdx = headerSrc.indexOf('export const SiteFooter');
   assert.ok(footerIdx >= 0);
@@ -196,9 +201,17 @@ test('Footer removes Watch Together, HomePage locks Newest Comments, and Upcomin
 
   const upcomingSrc = await fs.readFile(path.join(FRONTEND_SRC, 'components/UpcomingCarousel.tsx'), 'utf8');
   const lgCss = await fs.readFile(path.join(FRONTEND_SRC, 'styles/liquid-glass.css'), 'utf8');
+  const layoutCss = await fs.readFile(path.join(FRONTEND_SRC, 'styles/layout.css'), 'utf8');
   assert.match(upcomingSrc, /useAnimeClearLogo/);
   assert.match(upcomingSrc, /lg-upcoming__clearlogo/);
-  assert.match(lgCss, /min-height:\s*396px/);
+  assert.match(upcomingSrc, /<CrystalGlassButton/);
+  assert.match(upcomingSrc, /onTouchStart/);
+  assert.match(lgCss, /height:\s*clamp\(270px,\s*34vw,\s*370px\)/);
+  assert.match(lgCss, /height:\s*clamp\(240px,\s*56vw,\s*310px\)/);
+  assert.match(lgCss, /width:\s*38px !important;\s*height:\s*38px !important/);
+  assert.match(layoutCss, /@media \(max-width:\s*768px\)/);
+  assert.match(layoutCss, /width:\s*min\(92vw,\s*440px\);\s*height:\s*60px/);
+  assert.match(layoutCss, /padding-bottom:\s*calc\(88px \+ env\(safe-area-inset-bottom,\s*0px\)\)/);
 });
 
 test('Luminous glass buttons, hidden-scrollbar dropdowns, 2.2s splash, hero fallback, and zero native selects are enforced', async () => {
