@@ -33,6 +33,8 @@
     "typecheck:frontend": "npm run build --prefix frontend",
     "typecheck:backend": "npm run typecheck --prefix backend",
     "typecheck:companion": "npm run typecheck --prefix companion",
-    "typecheck": "npm run typecheck:backend && npm run typecheck:frontend && npm run typecheck:companion"
+    "typecheck": "npm run typecheck:backend && npm run typecheck:frontend && npm run typecheck:companion",
+    "db:migrate": "npx supabase db push",
+    "db:link": "npx supabase link"
   }
 }

@@ -926,7 +926,7 @@ test('Server-enforced email auth gateway observes GoTrue outcomes, enforces 429 
   );
   assert.equal(authRouteSrc.includes('/rate-limit/outcome'), false, 'Client-spoofable outcome route must stay removed');
   assert.equal(authRouteSrc.includes('/rate-limit/check'), false, 'Voluntary check route must stay removed');
-  assert.equal(authRouteSrc.includes('requireClearance'), false, 'Turnstile clearance middleware must stay removed');
+  assert.equal(authRouteSrc.includes('requireClearance'), false, 'Entry clearance middleware must stay removed');
   assert.match(authRouteSrc, /authRouter\.post\('\/email\/login',\s*emailPasswordLogin\)/);
   assert.match(authRouteSrc, /authRouter\.post\('\/email\/signup',\s*emailSignup\)/);
   assert.match(authRouteSrc, /authRouter\.post\('\/email\/verify-otp',\s*emailVerifyOtp\)/);
@@ -936,15 +936,11 @@ test('Server-enforced email auth gateway observes GoTrue outcomes, enforces 429 
   const origCreateEphemeral = supabaseService.createEphemeralAuthClient.bind(supabaseService);
   const origEnsure = supabaseService.ensureProfileForVerifiedUser;
   let badCredentialGoTrueCalls = 0;
-  let forceSupabaseCaptchaMisconfig = false;
 
   supabaseService.createEphemeralAuthClient = () =>
     ({
       auth: {
         async signInWithPassword({ email, password }: any) {
-          if (forceSupabaseCaptchaMisconfig) {
-            return { data: { session: null, user: null }, error: { code: 'captcha_failed', message: 'captcha verification process failed', status: 400 } };
-          }
           if (password === 'CorrectPass!123') {
             return {
               data: {
@@ -979,17 +975,6 @@ test('Server-enforced email auth gateway observes GoTrue outcomes, enforces 429 
     const attackerIp = `198.51.100.${(Date.now() % 180) + 10}`;
     const otherIp = `203.0.113.${(Date.now() % 180) + 10}`;
 
-    // If Supabase Dashboard CAPTCHA is mistakenly left enabled, backend surfaces explicit 503 configuration error without burning credential attempts
-    forceSupabaseCaptchaMisconfig = true;
-    const misconfigRes = createMockRes();
-    await emailPasswordLogin(
-      { ip: attackerIp, body: { email, password: 'Wrong!' } } as unknown as Request,
-      misconfigRes.res
-    );
-    assert.equal(misconfigRes.getStatus(), 503);
-    assert.equal(misconfigRes.getBody()?.errorCode, 'supabase_captcha_enabled');
-    forceSupabaseCaptchaMisconfig = false;
-
     // Server observes 5 bad credentials from GoTrue and blocks attempt 6 BEFORE reaching GoTrue (HTTP 429 + Retry-After)
     const attemptStatuses: number[] = [];
     let finalHeaders: Record<string, string> = {};
@@ -1016,7 +1001,7 @@ test('Server-enforced email auth gateway observes GoTrue outcomes, enforces 429 
     assert.equal(validRes.getBody()?.success, true);
     assert.equal(validRes.getBody()?.session?.access_token, 'gw-jwt-1');
 
-    // Gateway signup/otp/resend reject malformed input cleanly without needing form CAPTCHA tokens
+    // Gateway signup/otp/resend reject malformed input cleanly without extra verification tokens
     const badSignup = createMockRes();
     await emailSignup({ ip: attackerIp, body: { email: 'bad', username: 'a', password: '123' } } as unknown as Request, badSignup.res);
     assert.equal(badSignup.getStatus(), 400);

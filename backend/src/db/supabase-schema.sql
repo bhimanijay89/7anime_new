@@ -37,20 +37,62 @@ CREATE POLICY "Users can update their own profile."
 
 -- 3. Automatic Profile Creation on User Signup (GoTrue Trigger)
 CREATE OR REPLACE FUNCTION public.handle_new_user()
-RETURNS TRIGGER AS $$
+RETURNS TRIGGER
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = ''
+AS $$
+DECLARE
+  v_requested_username TEXT;
+  v_base_username TEXT;
+  v_candidate_username TEXT;
+  v_display_name TEXT;
+  v_avatar_url TEXT;
 BEGIN
+  v_requested_username := NULLIF(pg_catalog.btrim(NEW.raw_user_meta_data->>'username'), '');
+  v_base_username := COALESCE(
+    v_requested_username,
+    NULLIF(pg_catalog.btrim(pg_catalog.split_part(COALESCE(NEW.email, ''), '@', 1)), ''),
+    'user'
+  );
+  v_display_name := COALESCE(
+    NULLIF(pg_catalog.btrim(NEW.raw_user_meta_data->>'displayName'), ''),
+    NULLIF(pg_catalog.btrim(NEW.raw_user_meta_data->>'full_name'), ''),
+    v_base_username
+  );
+  v_avatar_url := COALESCE(
+    NULLIF(pg_catalog.btrim(NEW.raw_user_meta_data->>'avatar_url'), ''),
+    NULLIF(pg_catalog.btrim(NEW.raw_user_meta_data->>'picture'), ''),
+    NULL
+  );
+
+  v_candidate_username := v_base_username;
+  IF EXISTS (
+    SELECT 1 FROM public.profiles p
+    WHERE pg_catalog.lower(pg_catalog.btrim(p.username)) = pg_catalog.lower(pg_catalog.btrim(v_candidate_username))
+      AND p.id <> NEW.id
+  ) THEN
+    v_candidate_username := pg_catalog.left(v_base_username, 23) || '_' || pg_catalog.substr(pg_catalog.replace(NEW.id::TEXT, '-', ''), 1, 6);
+  END IF;
+
   INSERT INTO public.profiles (id, email, username, display_name, avatar_url)
   VALUES (
     NEW.id,
-    NEW.email,
-    COALESCE(NEW.raw_user_meta_data->>'username', split_part(NEW.email, '@', 1)),
-    COALESCE(NEW.raw_user_meta_data->>'displayName', NEW.raw_user_meta_data->>'full_name', split_part(NEW.email, '@', 1)),
-    COALESCE(NEW.raw_user_meta_data->>'avatar_url', NEW.raw_user_meta_data->>'picture', NULL)
+    COALESCE(NEW.email, ''),
+    v_candidate_username,
+    v_display_name,
+    v_avatar_url
   )
-  ON CONFLICT (id) DO NOTHING;
+  ON CONFLICT (id) DO UPDATE SET
+    email = COALESCE(NULLIF(EXCLUDED.email, ''), public.profiles.email),
+    username = COALESCE(public.profiles.username, EXCLUDED.username),
+    display_name = COALESCE(public.profiles.display_name, EXCLUDED.display_name),
+    avatar_url = COALESCE(public.profiles.avatar_url, EXCLUDED.avatar_url),
+    updated_at = pg_catalog.now();
+
   RETURN NEW;
 END;
-$$ LANGUAGE plpgsql SECURITY DEFINER;
+$$;
 
 DROP TRIGGER IF EXISTS on_auth_user_created ON auth.users;
 CREATE TRIGGER on_auth_user_created

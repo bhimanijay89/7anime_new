@@ -1373,12 +1373,6 @@ function setHttpOnlySessionCookie(res: Response, accessToken: string, expiresInS
   });
 }
 
-function isSupabaseCaptchaError(err: { code?: string; message?: string } | null | undefined): boolean {
-  const code = String(err?.code || '').toLowerCase();
-  const msg = String(err?.message || '').toLowerCase();
-  return code === 'captcha_failed' || msg.includes('captcha');
-}
-
 function applyRateLimitResponseHeaders(
   res: Response,
   result: { limit: number; remaining: number; resetAtMs: number; retryAfterSec?: number }
@@ -1462,14 +1456,6 @@ export async function emailPasswordLogin(req: Request, res: Response) {
     });
 
     if (error) {
-      if (isSupabaseCaptchaError(error)) {
-        return res.status(503).json({
-          success: false,
-          errorCode: 'supabase_captcha_enabled',
-          error: 'Password login failed because CAPTCHA is still enabled in Supabase Auth settings.',
-        });
-      }
-
       if (error.code === 'over_request_rate_limit' || error.status === 429) {
         return res.status(429).json({
           success: false,
@@ -1597,27 +1583,45 @@ export async function emailSignup(req: Request, res: Response) {
     });
 
     if (error) {
-      if (isSupabaseCaptchaError(error)) {
-        return res.status(503).json({
+      const errMsg = String(error.message || '').trim();
+      const lower = errMsg.toLowerCase();
+      if (lower.includes('uq_profiles_username_lower') || lower.includes('profiles_username_key') || (lower.includes('duplicate key') && lower.includes('username'))) {
+        return res.status(409).json({
           success: false,
-          errorCode: 'supabase_captcha_enabled',
-          error: 'Registration failed because CAPTCHA is still enabled in Supabase Auth settings.',
+          errorCode: 'username_taken',
+          error: 'This username is already taken. Please choose a different username.',
         });
       }
-      const status = error.status === 429 || error.code === 'over_request_rate_limit' ? 429 : 400;
+      if (lower.includes('user already registered') || error.code === 'user_already_exists' || error.code === 'email_exists') {
+        return res.status(409).json({
+          success: false,
+          errorCode: 'user_already_exists',
+          error: 'Email already registered — try signing in or resetting your password.',
+        });
+      }
+      const status =
+        error.status === 429 || error.code === 'over_request_rate_limit' || error.code === 'over_email_send_rate_limit'
+          ? 429
+          : error.status === 500 || lower.includes('database error saving new user')
+            ? 500
+            : 400;
       return res.status(status).json({
         success: false,
         errorCode: error.code || 'signup_failed',
-        error: error.message || 'Unable to register account.',
+        error: errMsg || 'Unable to register account.',
       });
     }
 
     if (data.session?.access_token && data.user && isUserEmailVerified(data.user)) {
+      await supabaseService.ensureProfileForVerifiedUser(data.user, data.session.access_token).catch((err) => {
+        console.warn('[EmailSignup] Non-blocking profile ensure warning:', (err as Error)?.message || err);
+      });
       setHttpOnlySessionCookie(res, data.session.access_token, data.session.expires_in);
     }
 
     return res.json({
       success: true,
+      needsEmailVerification: !data.session,
       session: data.session
         ? {
             access_token: data.session.access_token,
@@ -1720,13 +1724,6 @@ export async function emailResendOtp(req: Request, res: Response) {
     });
 
     if (error) {
-      if (isSupabaseCaptchaError(error)) {
-        return res.status(503).json({
-          success: false,
-          errorCode: 'supabase_captcha_enabled',
-          error: 'Resend failed because CAPTCHA is still enabled in Supabase Auth settings.',
-        });
-      }
       const status = error.status === 429 || error.code === 'over_request_rate_limit' ? 429 : 400;
       return res.status(status).json({
         success: false,
@@ -1766,14 +1763,6 @@ export async function sendPasswordReset(req: Request, res: Response) {
     const { error } = await sb.auth.resetPasswordForEmail(cleanEmail, {
       redirectTo: `${redirectOrigin}/reset-password`,
     });
-
-    if (error && isSupabaseCaptchaError(error)) {
-      return res.status(503).json({
-        success: false,
-        errorCode: 'supabase_captcha_enabled',
-        error: 'Password reset failed because CAPTCHA is still enabled in Supabase Auth settings.',
-      });
-    }
 
     if (error && (error.code === 'over_request_rate_limit' || error.status === 429)) {
       return res.status(429).json({

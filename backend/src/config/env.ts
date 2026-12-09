@@ -145,8 +145,18 @@ export const config: AppConfig = {
   corsOrigins: parseCorsOrigins(process.env.CORS_ORIGIN, process.env.FRONTEND_URL),
 
   // Supabase
-  supabaseUrl: cleanEnvVal(process.env.SUPABASE_URL),
-  supabasePublishableKey: cleanEnvVal(process.env.SUPABASE_PUBLISHABLE_KEY),
+  supabaseUrl: cleanEnvVal(
+    process.env.SUPABASE_URL ||
+      process.env.NEXT_PUBLIC_SUPABASE_URL ||
+      process.env.VITE_SUPABASE_URL
+  ),
+  supabasePublishableKey: cleanEnvVal(
+    process.env.SUPABASE_PUBLISHABLE_KEY ||
+      process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY ||
+      process.env.SUPABASE_ANON_KEY ||
+      process.env.VITE_SUPABASE_ANON_KEY ||
+      process.env.VITE_SUPABASE_PUBLISHABLE_KEY
+  ),
   supabaseServiceRoleKey: cleanEnvVal(process.env.SUPABASE_SERVICE_ROLE_KEY),
 
   // Schedule-driven Episode Synchronization
