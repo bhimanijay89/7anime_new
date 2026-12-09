@@ -679,7 +679,7 @@ export const SiteHeader: React.FC<SiteHeaderProps> = ({
               variant="clear"
               transparency={0.18}
               blur={18}
-              className="yt-pmenu__trigger !h-[42px] !w-auto !pl-[6px] !pr-[14px] !py-0"
+              className="yt-pmenu__trigger !h-[42px] !w-[42px] !p-0 md:!w-auto md:!pl-[6px] md:!pr-[14px]"
               aria-label="Account menu"
             >
               <AvatarBadge

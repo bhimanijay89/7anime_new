@@ -224,6 +224,10 @@ test('Luminous glass buttons, hidden-scrollbar dropdowns, 2.2s splash, hero fall
   const searchSrc = await fs.readFile(path.join(FRONTEND_SRC, 'components/SearchModal.tsx'), 'utf8');
   const appSrc = await fs.readFile(path.join(FRONTEND_SRC, 'App.tsx'), 'utf8');
   const layoutCss = await fs.readFile(path.join(FRONTEND_SRC, 'styles/layout.css'), 'utf8');
+  const playerSrc = await fs.readFile(path.join(FRONTEND_SRC, 'components/GlassPlayer.tsx'), 'utf8');
+  const playerCss = await fs.readFile(path.join(FRONTEND_SRC, 'styles/glassplayer.css'), 'utf8');
+  const cardSrc = await fs.readFile(path.join(FRONTEND_SRC, 'components/AnimeCard.tsx'), 'utf8');
+  const colorSrc = await fs.readFile(path.join(FRONTEND_SRC, 'utils/colorExtract.ts'), 'utf8');
   const skeletonsSrc = await fs.readFile(path.join(FRONTEND_SRC, 'components/Skeletons.tsx'), 'utf8');
   const splashSrc = await fs.readFile(path.join(FRONTEND_SRC, 'components/liquid-glass/LiquidSplash.tsx'), 'utf8');
   const emailAuthSrc = await fs.readFile(path.join(FRONTEND_SRC, 'services/emailAuth.ts'), 'utf8');
@@ -259,4 +263,20 @@ test('Luminous glass buttons, hidden-scrollbar dropdowns, 2.2s splash, hero fall
   assert.match(emailAuthSrc, /client\.auth\.signInWithPassword/);
   assert.match(emailAuthSrc, /client\.auth\.signUp/);
   assert.match(emailAuthSrc, /client\.auth\.resetPasswordForEmail/);
+
+  // Adaptive fit-to-video player & compact mobile controls
+  assert.match(playerSrc, /--player-aspect-ratio/);
+  assert.match(playerSrc, /videoElement\.videoWidth/);
+  assert.match(playerCss, /aspect-ratio:\s*var\(--player-aspect-ratio,\s*16 \/ 9\)/);
+  assert.match(playerCss, /max-height:\s*min\(80vh,\s*760px\)/);
+  assert.match(playerCss, /width:\s*42px;\s*height:\s*42px/);
+  assert.match(playerCss, /width:\s*28px;\s*height:\s*28px/);
+
+  // Centered 42px mobile profile circle + zero per-card network colorExtract sampling
+  assert.match(lgCss, /\.sitebar \.yt-pmenu__trigger \.avatar-badge-container[\s\S]*?width:\s*30px !important;\s*height:\s*30px !important/);
+  assert.doesNotMatch(cardSrc, /useDominantColor/);
+  assert.match(cardSrc, /getDeterministicMoodRgb/);
+  assert.match(homeSrc, /useDominantColor\(currentBanner,\s*true\)/);
+  assert.match(colorSrc, /failedMoodUrls/);
+  assert.match(colorSrc, /sessionStorage/);
 });

@@ -10,11 +10,50 @@ export interface OptimizedImageResult {
 export const CARD_COVER_SIZES = '(max-width: 767px) 169px, (max-width: 1200px) 185px, 223px';
 export const HERO_BANNER_SIZES = '(max-width: 768px) 100vw, 1280px';
 
+/** Global circuit breaker preventing repeated requests to image URLs that already failed once. */
+export const failedImageUrls = new Set<string>();
+
+export function markImageUrlFailed(rawUrl?: string | null): void {
+  const trimmed = rawUrl?.trim();
+  if (!trimmed) return;
+  if (failedImageUrls.size >= 1000) {
+    const oldest = failedImageUrls.values().next().value;
+    if (oldest) failedImageUrls.delete(oldest);
+  }
+  failedImageUrls.add(trimmed);
+}
+
+export function isImageUrlFailed(rawUrl?: string | null): boolean {
+  const trimmed = rawUrl?.trim();
+  return Boolean(trimmed && failedImageUrls.has(trimmed));
+}
+
+export function isValidHttpImageUrl(rawUrl?: string | null): rawUrl is string {
+  if (!rawUrl || typeof rawUrl !== 'string') return false;
+  const trimmed = rawUrl.trim();
+  if (!trimmed || /\s/.test(trimmed)) return false;
+  if (
+    trimmed.startsWith('data:') ||
+    trimmed.startsWith('blob:') ||
+    trimmed.startsWith('/') ||
+    trimmed.includes('/api/image-proxy') ||
+    trimmed.includes('?url=')
+  ) {
+    return false;
+  }
+  try {
+    const parsed = new URL(trimmed);
+    return (parsed.protocol === 'http:' || parsed.protocol === 'https:') && Boolean(parsed.hostname);
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Returns true strictly for official AniList CDN image URLs eligible for `wsrv.nl` WebP resizing.
  */
 export function isAniListCdnUrl(rawUrl?: string | null): rawUrl is string {
-  if (!rawUrl || typeof rawUrl !== 'string') return false;
+  if (!isValidHttpImageUrl(rawUrl)) return false;
   const trimmed = rawUrl.trim();
   if (!trimmed.startsWith('https://')) return false;
   try {
@@ -27,6 +66,7 @@ export function isAniListCdnUrl(rawUrl?: string | null): rawUrl is string {
 
 /**
  * Builds a responsive `wsrv.nl` WebP proxy URL for an `s4.anilist.co` asset.
+ * Never double-wraps already-proxied, `data:`, `blob:`, local `/assets`, or failed URLs.
  */
 export function buildWsrvWebpUrl(rawUrl: string, width: number, quality = 80): string {
   if (!isAniListCdnUrl(rawUrl)) {
@@ -34,12 +74,16 @@ export function buildWsrvWebpUrl(rawUrl: string, width: number, quality = 80): s
   }
   const safeWidth = Math.max(40, Math.round(width));
   const safeQuality = Math.min(95, Math.max(40, Math.round(quality)));
-  return `https://wsrv.nl/?url=${encodeURIComponent(rawUrl)}&w=${safeWidth}&output=webp&q=${safeQuality}`;
+  const proxied = `https://wsrv.nl/?url=${encodeURIComponent(rawUrl)}&w=${safeWidth}&output=webp&q=${safeQuality}`;
+  if (isImageUrlFailed(proxied)) {
+    return rawUrl;
+  }
+  return proxied;
 }
 
 /**
  * Optimizes anime card cover artwork via `wsrv.nl` WebP (`240w` / `360w`, default `w=320`)
- * while preserving the raw `s4.anilist.co` URL as a clean fallback.
+ * while preserving the raw `s4.anilist.co` URL as a clean fallback and respecting failed URLs.
  */
 export function getOptimizedCoverProps(
   posterUrl?: string | null,
@@ -48,23 +92,34 @@ export function getOptimizedCoverProps(
 ): OptimizedImageResult {
   const rawPoster = posterUrl?.trim() || '';
   const rawCover = coverUrl?.trim() || '';
-  const bestAniList = isAniListCdnUrl(rawCover)
-    ? rawCover
-    : isAniListCdnUrl(rawPoster)
-      ? rawPoster
+  const safePoster = rawPoster && !isImageUrlFailed(rawPoster) ? rawPoster : '';
+  const safeCover = rawCover && !isImageUrlFailed(rawCover) ? rawCover : '';
+  const bestAniList = isAniListCdnUrl(safeCover)
+    ? safeCover
+    : isAniListCdnUrl(safePoster)
+      ? safePoster
       : '';
 
   if (bestAniList) {
+    const src320 = buildWsrvWebpUrl(bestAniList, 320, 80);
+    const src240 = buildWsrvWebpUrl(bestAniList, 240, 80);
+    const src360 = buildWsrvWebpUrl(bestAniList, 360, 80);
+    if (src320 === bestAniList || isImageUrlFailed(src320)) {
+      return {
+        src: safePoster || safeCover || localFallback,
+        fallbackSrc: localFallback || undefined,
+      };
+    }
     return {
-      src: buildWsrvWebpUrl(bestAniList, 320, 80),
-      srcSet: `${buildWsrvWebpUrl(bestAniList, 240, 80)} 240w, ${buildWsrvWebpUrl(bestAniList, 360, 80)} 360w`,
+      src: src320,
+      srcSet: `${src240} 240w, ${src360} 360w`,
       sizes: CARD_COVER_SIZES,
-      fallbackSrc: rawPoster || rawCover || localFallback || undefined,
+      fallbackSrc: safePoster || safeCover || localFallback || undefined,
     };
   }
 
   return {
-    src: rawPoster || rawCover || localFallback,
+    src: safePoster || safeCover || localFallback,
     fallbackSrc: localFallback || undefined,
   };
 }
@@ -74,14 +129,22 @@ export function getOptimizedCoverProps(
  */
 export function getOptimizedBannerProps(rawBannerUrl?: string | null): OptimizedImageResult {
   const trimmed = rawBannerUrl?.trim() || '';
-  if (!trimmed) {
+  if (!trimmed || isImageUrlFailed(trimmed)) {
     return { src: '' };
   }
 
   if (isAniListCdnUrl(trimmed)) {
+    const src1280 = buildWsrvWebpUrl(trimmed, 1280, 80);
+    const src640 = buildWsrvWebpUrl(trimmed, 640, 80);
+    if (src1280 === trimmed || isImageUrlFailed(src1280)) {
+      return {
+        src: trimmed,
+        fallbackSrc: trimmed,
+      };
+    }
     return {
-      src: buildWsrvWebpUrl(trimmed, 1280, 80),
-      srcSet: `${buildWsrvWebpUrl(trimmed, 640, 80)} 640w, ${buildWsrvWebpUrl(trimmed, 1280, 80)} 1280w`,
+      src: src1280,
+      srcSet: `${src640} 640w, ${src1280} 1280w`,
       sizes: HERO_BANNER_SIZES,
       fallbackSrc: trimmed,
     };
@@ -102,13 +165,20 @@ export function getOptimizedThumbProps(
   localFallback = ''
 ): OptimizedImageResult {
   const trimmed = rawUrl?.trim() || '';
-  if (!trimmed) {
+  if (!trimmed || isImageUrlFailed(trimmed)) {
     return { src: localFallback };
   }
 
   if (isAniListCdnUrl(trimmed)) {
+    const proxied = buildWsrvWebpUrl(trimmed, width, 80);
+    if (proxied === trimmed || isImageUrlFailed(proxied)) {
+      return {
+        src: trimmed,
+        fallbackSrc: localFallback || undefined,
+      };
+    }
     return {
-      src: buildWsrvWebpUrl(trimmed, width, 80),
+      src: proxied,
       fallbackSrc: trimmed,
     };
   }
@@ -121,8 +191,9 @@ export function getOptimizedThumbProps(
 
 /**
  * Handles `<img>` load failure safely:
- * 1. If a `wsrv.nl` proxy URL failed, strips `srcset`/`sizes` and reverts to `rawOriginalUrl` (`s4.anilist.co`).
- * 2. If the raw URL also fails (or was never proxied), applies `localFallbackSrc` / `onExhausted`.
+ * 1. Records the failing URL in `failedImageUrls` so it is never re-requested.
+ * 2. If a `wsrv.nl` proxy URL failed, strips `srcset`/`sizes` and reverts to `rawOriginalUrl` (`s4.anilist.co`) if not also failed.
+ * 3. Otherwise applies `localFallbackSrc` / `onExhausted`.
  */
 export function handleOptimizedImageError(
   e: React.SyntheticEvent<HTMLImageElement>,
@@ -132,6 +203,9 @@ export function handleOptimizedImageError(
 ): void {
   const img = e.currentTarget;
   const currentSrc = img.currentSrc || img.getAttribute('src') || '';
+  if (currentSrc) {
+    markImageUrlFailed(currentSrc);
+  }
   const hasProxy = currentSrc.includes('wsrv.nl') || (img.getAttribute('srcset') || '').includes('wsrv.nl');
 
   const hasCorsAttr =
@@ -147,7 +221,7 @@ export function handleOptimizedImageError(
     }
   };
 
-  if (hasProxy && rawOriginalUrl && img.dataset.proxyFallbackApplied !== 'true') {
+  if (hasProxy && rawOriginalUrl && !isImageUrlFailed(rawOriginalUrl) && img.dataset.proxyFallbackApplied !== 'true') {
     img.dataset.proxyFallbackApplied = 'true';
     img.removeAttribute('srcset');
     img.removeAttribute('sizes');
@@ -163,22 +237,16 @@ export function handleOptimizedImageError(
     clearCors();
     img.removeAttribute('srcset');
     img.removeAttribute('sizes');
-    if (rawOriginalUrl) {
+    if (rawOriginalUrl && !isImageUrlFailed(rawOriginalUrl)) {
       img.src = rawOriginalUrl;
-    } else if (currentSrc) {
-      img.src = currentSrc;
+      return;
     }
-    return;
-  }
-
-  if (img.getAttribute('srcset')) {
-    img.removeAttribute('srcset');
-    img.removeAttribute('sizes');
-    return;
   }
 
   if (localFallbackSrc && img.dataset.localFallbackApplied !== 'true') {
     img.dataset.localFallbackApplied = 'true';
+    img.removeAttribute('srcset');
+    img.removeAttribute('sizes');
     img.src = localFallbackSrc;
     return;
   }

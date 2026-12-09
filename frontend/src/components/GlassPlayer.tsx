@@ -90,6 +90,7 @@ export const GlassPlayer: React.FC<GlassPlayerProps> = ({
   const hlsControllerRef = useRef<HlsPlaybackControllerHandle | null>(null);
 
   const [videoElement, setVideoElement] = useState<HTMLVideoElement | null>(null);
+  const [videoAspectRatio, setVideoAspectRatio] = useState<string>('16 / 9');
   const [activeSubtitleCues, setActiveSubtitleCues] = useState<string[]>([]);
   const [subtitleTracks, setSubtitleTracks] = useState<SubtitleTrackOption[]>([]);
   const [selectedSubtitleTrack, setSelectedSubtitleTrack] = useState<number>(-1);
@@ -565,7 +566,17 @@ export const GlassPlayer: React.FC<GlassPlayerProps> = ({
       if (!videoElement.paused) setIsBuffering(true);
     };
     const onCanPlay = () => setIsBuffering(false);
+    const syncAspectRatio = () => {
+      const vw = videoElement.videoWidth;
+      const vh = videoElement.videoHeight;
+      if (!Number.isFinite(vw) || !Number.isFinite(vh) || vw <= 0 || vh <= 0) return;
+      const ratio = vw / vh;
+      const clamped = Math.max(4 / 3, Math.min(2.45, ratio));
+      setVideoAspectRatio(`${clamped.toFixed(4)} / 1`);
+    };
+
     const onLoadedMeta = () => {
+      syncAspectRatio();
       const dur =
         Number.isFinite(videoElement.duration) && videoElement.duration > 0
           ? videoElement.duration
@@ -575,6 +586,8 @@ export const GlassPlayer: React.FC<GlassPlayerProps> = ({
         refreshBuffer(dur);
       }
     };
+    const onVideoResize = () => syncAspectRatio();
+    syncAspectRatio();
     const onProgress = () => {
       const dur =
         Number.isFinite(videoElement.duration) && videoElement.duration > 0
@@ -600,6 +613,7 @@ export const GlassPlayer: React.FC<GlassPlayerProps> = ({
     videoElement.addEventListener('stalled', onWaiting);
     videoElement.addEventListener('canplay', onCanPlay);
     videoElement.addEventListener('loadedmetadata', onLoadedMeta);
+    videoElement.addEventListener('resize', onVideoResize);
     videoElement.addEventListener('progress', onProgress);
     videoElement.addEventListener('timeupdate', onTimeUpdate);
     videoElement.addEventListener('ended', onEnded);
@@ -612,9 +626,11 @@ export const GlassPlayer: React.FC<GlassPlayerProps> = ({
       videoElement.removeEventListener('stalled', onWaiting);
       videoElement.removeEventListener('canplay', onCanPlay);
       videoElement.removeEventListener('loadedmetadata', onLoadedMeta);
+      videoElement.removeEventListener('resize', onVideoResize);
       videoElement.removeEventListener('progress', onProgress);
       videoElement.removeEventListener('timeupdate', onTimeUpdate);
       videoElement.removeEventListener('ended', onEnded);
+      setVideoAspectRatio('16 / 9');
     };
   }, [
     videoElement,
@@ -1204,6 +1220,7 @@ export const GlassPlayer: React.FC<GlassPlayerProps> = ({
           className={`glassplayer${playerPrefs.theaterMode ? ' is-theater' : ''}${
             isFullscreen ? ' is-fullscreen' : ''
           }${effectiveControlsVisible ? ' is-controls-visible' : ''}`}
+          style={{ ['--player-aspect-ratio' as string]: videoAspectRatio } as React.CSSProperties}
           tabIndex={0}
           aria-label={`${anime.title} Episode ${episode.number} video player`}
           onMouseMove={() => {

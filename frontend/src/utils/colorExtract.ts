@@ -1,16 +1,66 @@
 import { useEffect, useState } from 'react';
 
 const MAX_CACHE_SIZE = 240;
+const SESSION_CACHE_KEY = '7anime:mood-rgb-cache:v1';
 const DEFAULT_RGB = '178, 156, 224';
 const rgbCache = new Map<string, string>();
+const failedMoodUrls = new Set<string>();
 const inFlight = new Map<string, Promise<string>>();
+let sessionHydrated = false;
 
-function setCachedRgb(url: string, rgb: string) {
+function hydrateSessionCache(): void {
+  if (sessionHydrated || typeof window === 'undefined') return;
+  sessionHydrated = true;
+  try {
+    const raw = window.sessionStorage.getItem(SESSION_CACHE_KEY);
+    if (!raw) return;
+    const parsed = JSON.parse(raw) as { ok?: Record<string, string>; failed?: string[] };
+    if (parsed && typeof parsed === 'object') {
+      if (parsed.ok && typeof parsed.ok === 'object') {
+        for (const [k, v] of Object.entries(parsed.ok)) {
+          if (typeof v === 'string' && v) rgbCache.set(k, v);
+        }
+      }
+      if (Array.isArray(parsed.failed)) {
+        for (const f of parsed.failed) {
+          if (typeof f === 'string' && f) failedMoodUrls.add(f);
+        }
+      }
+    }
+  } catch {
+    // Ignore storage quota or malformed cache entries
+  }
+}
+
+function persistSessionCache(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const ok: Record<string, string> = {};
+    for (const [k, v] of rgbCache.entries()) {
+      ok[k] = v;
+    }
+    const failed = Array.from(failedMoodUrls).slice(-MAX_CACHE_SIZE);
+    window.sessionStorage.setItem(SESSION_CACHE_KEY, JSON.stringify({ ok, failed }));
+  } catch {
+    // Ignore sessionStorage write errors
+  }
+}
+
+function setCachedRgb(url: string, rgb: string, isFailure = false): void {
+  hydrateSessionCache();
   if (rgbCache.size >= MAX_CACHE_SIZE) {
     const oldest = rgbCache.keys().next().value;
     if (oldest) rgbCache.delete(oldest);
   }
   rgbCache.set(url, rgb);
+  if (isFailure) {
+    if (failedMoodUrls.size >= MAX_CACHE_SIZE) {
+      const oldestFailed = failedMoodUrls.values().next().value;
+      if (oldestFailed) failedMoodUrls.delete(oldestFailed);
+    }
+    failedMoodUrls.add(url);
+  }
+  persistSessionCache();
 }
 
 /**
@@ -53,17 +103,25 @@ function boostSaturation(r: number, g: number, b: number): [number, number, numb
   return [cr, cg, cb];
 }
 
-function toSamplingUrl(rawUrl: string): string {
-  if (!rawUrl || rawUrl.startsWith('data:') || rawUrl.startsWith('/')) {
-    return rawUrl;
+function isValidDirectSamplingUrl(rawUrl: string): boolean {
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return false;
+  if (
+    trimmed.startsWith('data:') ||
+    trimmed.startsWith('blob:') ||
+    trimmed.startsWith('/') ||
+    trimmed.includes('/api/image-proxy') ||
+    trimmed.includes('?url=') ||
+    trimmed.includes('wsrv.nl')
+  ) {
+    return false;
   }
-  if (rawUrl.startsWith('https://wsrv.nl/')) {
-    return rawUrl;
+  try {
+    const parsed = new URL(trimmed);
+    return (parsed.protocol === 'http:' || parsed.protocol === 'https:') && Boolean(parsed.hostname);
+  } catch {
+    return false;
   }
-  if (/^https?:\/\//i.test(rawUrl)) {
-    return `https://wsrv.nl/?url=${encodeURIComponent(rawUrl)}&w=32&output=webp&q=60`;
-  }
-  return rawUrl;
 }
 
 export async function extractDominantRgb(rawUrl: string): Promise<string> {
@@ -72,8 +130,20 @@ export async function extractDominantRgb(rawUrl: string): Promise<string> {
   }
   if (!rawUrl) return DEFAULT_RGB;
 
+  hydrateSessionCache();
+  const fallbackRgb = getDeterministicMoodRgb(rawUrl);
+
+  if (failedMoodUrls.has(rawUrl)) {
+    return rgbCache.get(rawUrl) ?? fallbackRgb;
+  }
+
   const cached = rgbCache.get(rawUrl);
   if (cached) return cached;
+
+  if (!isValidDirectSamplingUrl(rawUrl)) {
+    setCachedRgb(rawUrl, fallbackRgb);
+    return fallbackRgb;
+  }
 
   const pending = inFlight.get(rawUrl);
   if (pending) return pending;
@@ -81,17 +151,18 @@ export async function extractDominantRgb(rawUrl: string): Promise<string> {
   const promise = new Promise<string>((resolve) => {
     const img = new Image();
     img.crossOrigin = 'anonymous';
+    img.referrerPolicy = 'no-referrer';
     img.decoding = 'async';
 
-    const finish = (rgb: string) => {
-      setCachedRgb(rawUrl, rgb);
+    const finish = (rgb: string, isFailure = false) => {
+      setCachedRgb(rawUrl, rgb, isFailure);
       inFlight.delete(rawUrl);
       resolve(rgb);
     };
 
     const timer = window.setTimeout(() => {
-      finish(getDeterministicMoodRgb(rawUrl));
-    }, 2800);
+      finish(fallbackRgb, true);
+    }, 2200);
 
     img.onload = () => {
       window.clearTimeout(timer);
@@ -102,7 +173,7 @@ export async function extractDominantRgb(rawUrl: string): Promise<string> {
         canvas.height = size;
         const ctx = canvas.getContext('2d', { willReadFrequently: true });
         if (!ctx) {
-          finish(getDeterministicMoodRgb(rawUrl));
+          finish(fallbackRgb, true);
           return;
         }
         ctx.drawImage(img, 0, 0, size, size);
@@ -135,7 +206,7 @@ export async function extractDominantRgb(rawUrl: string): Promise<string> {
         }
 
         if (weightSum <= 0) {
-          finish(getDeterministicMoodRgb(rawUrl));
+          finish(fallbackRgb);
           return;
         }
 
@@ -144,39 +215,48 @@ export async function extractDominantRgb(rawUrl: string): Promise<string> {
           gSum / weightSum,
           bSum / weightSum
         );
-        finish(`${br}, ${bg}, ${bb}`);
+        finish(`${br}, ${bg}, ${bb}`, false);
       } catch {
-        finish(getDeterministicMoodRgb(rawUrl));
+        finish(fallbackRgb, true);
       }
     };
 
     img.onerror = () => {
       window.clearTimeout(timer);
-      finish(getDeterministicMoodRgb(rawUrl));
+      finish(fallbackRgb, true);
     };
 
-    img.src = toSamplingUrl(rawUrl);
+    img.src = rawUrl.trim();
   });
 
   inFlight.set(rawUrl, promise);
   return promise;
 }
 
-export function useDominantColor(url?: string | null, enabled = true): string {
+export function useDominantColor(url?: string | null, enabled = false): string {
+  hydrateSessionCache();
   const [rgb, setRgb] = useState<string>(() => {
     if (!url) return DEFAULT_RGB;
     return rgbCache.get(url) ?? getDeterministicMoodRgb(url);
   });
 
   useEffect(() => {
-    if (!enabled || !url) return;
-    let active = true;
+    if (!url) {
+      setRgb(DEFAULT_RGB);
+      return;
+    }
+    hydrateSessionCache();
     const cached = rgbCache.get(url);
     if (cached) {
       setRgb(cached);
       return;
     }
-    setRgb(getDeterministicMoodRgb(url));
+    const instantFallback = getDeterministicMoodRgb(url);
+    setRgb(instantFallback);
+    if (!enabled || failedMoodUrls.has(url)) {
+      return;
+    }
+    let active = true;
     extractDominantRgb(url).then((next) => {
       if (active) setRgb(next);
     });

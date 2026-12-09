@@ -9,7 +9,7 @@ import {
   getOptimizedCoverProps,
   handleOptimizedImageError,
 } from '@/src/utils/optimizeImage';
-import { useDominantColor } from '@/src/utils/colorExtract';
+import { getDeterministicMoodRgb } from '@/src/utils/colorExtract';
 import { useAnimeClearLogo } from '@/src/utils/logoCache';
 
 import type { UpcomingBadgeInfo } from '@/src/utils/homeSchedule';
@@ -46,7 +46,7 @@ export const AnimeCard: React.FC<AnimeCardProps> = memo(({ anime, variant = 'rai
     handleOptimizedImageError(e, rawPoster || rawCover || undefined, POSTER_FALLBACK_SRC);
   };
 
-  const cardMood = useDominantColor(optimizedCover.src || rawPoster || rawCover);
+  const cardMood = getDeterministicMoodRgb(rawPoster || rawCover || anime.routeId);
   const resolvedClearLogo = useAnimeClearLogo(
     Number(anime.anilistId ?? anime.id),
     anime.logo
@@ -75,6 +75,7 @@ export const AnimeCard: React.FC<AnimeCardProps> = memo(({ anime, variant = 'rai
             height={345}
             loading="lazy"
             decoding="async"
+            referrerPolicy="no-referrer"
             onError={handlePosterError}
           />
           <div className={fadeClass} />

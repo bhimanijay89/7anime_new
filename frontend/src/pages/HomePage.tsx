@@ -276,7 +276,7 @@ export const HomePage: React.FC = () => {
       ? (activeSlide.poster || activeSlide.cover)
       : (activeSlide.banner ?? activeSlide.poster ?? activeSlide.cover)
     : undefined;
-  const heroMood = useDominantColor(currentBanner);
+  const heroMood = useDominantColor(currentBanner, true);
 
   const prevSlide = useCallback(() => {
     if (slides.length <= 1) return;

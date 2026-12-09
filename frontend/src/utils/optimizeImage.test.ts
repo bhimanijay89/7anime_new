@@ -2,11 +2,13 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   buildWsrvWebpUrl,
+  failedImageUrls,
   getOptimizedBannerProps,
   getOptimizedCoverProps,
   getOptimizedThumbProps,
   handleOptimizedImageError,
   isAniListCdnUrl,
+  isValidHttpImageUrl,
 } from './optimizeImage.ts';
 
 test('isAniListCdnUrl detects only https://s4.anilist.co URLs safely', () => {
@@ -107,4 +109,19 @@ test('handleOptimizedImageError reverts wsrv.nl failures cleanly to raw s4.anili
     }
   );
   assert.equal(exhausted, true);
+
+  // Subsequent getOptimizedCoverProps with failed URLs skips directly to local fallback via failedImageUrls circuit breaker
+  assert.ok(failedImageUrls.has(rawUrl));
+  const afterFail = getOptimizedCoverProps(rawUrl, rawUrl, localFallback);
+  assert.equal(afterFail.src, localFallback);
+  failedImageUrls.clear();
+});
+
+test('isValidHttpImageUrl rejects self-proxy loops, data/blob URLs, and malformed ?url= strings', () => {
+  assert.equal(isValidHttpImageUrl('/api/image-proxy?url=https://s4.anilist.co/x.jpg'), false);
+  assert.equal(isValidHttpImageUrl('https://example.com/?url='), false);
+  assert.equal(isValidHttpImageUrl('data:image/png;base64,abc'), false);
+  assert.equal(isValidHttpImageUrl('blob:https://example.com/123'), false);
+  assert.equal(isValidHttpImageUrl('https://media.kitsu.app/anime/poster_images/1/medium.jpg'), true);
+  assert.equal(isAniListCdnUrl('https://wsrv.nl/?url=https://s4.anilist.co/x.jpg'), false);
 });

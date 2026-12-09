@@ -134,13 +134,25 @@
   position: relative;
   z-index: 45;
   width: 100%;
-  aspect-ratio: 16 / 9;
+  height: auto;
+  aspect-ratio: var(--player-aspect-ratio, 16 / 9);
+  max-height: min(80vh, 760px);
   border-radius: 16px;
   overflow: hidden;
-  background: #06070b;
+  background: transparent;
   box-shadow: 0 22px 54px rgba(0, 0, 0, 0.56);
   user-select: none;
   outline: none;
+}
+
+.glassplayer.is-fullscreen,
+.glassplayer:fullscreen {
+  width: 100vw;
+  height: 100vh;
+  max-height: none;
+  aspect-ratio: auto;
+  border-radius: 0;
+  background: #000000;
 }
 
 @media (max-width: 767px) {
@@ -156,9 +168,11 @@
 
 @media (orientation: landscape) and (max-height: 540px) {
   .glassplayer:not(.is-fullscreen):not(:fullscreen) {
-    width: min(100%, calc((100dvh - 64px) * 16 / 9));
+    width: 100%;
     max-width: 100%;
-    height: min(56.25vw, calc(100dvh - 64px));
+    height: auto;
+    max-height: calc(100dvh - 64px);
+    aspect-ratio: var(--player-aspect-ratio, 16 / 9);
     margin-inline: auto;
     border-radius: 12px;
   }
@@ -1046,31 +1060,78 @@
   white-space: nowrap;
 }
 
-@media (max-width: 767px) {
+@media (max-width: 768px) {
+  .glassplayer__diagnostics {
+    top: 8px;
+    left: 8px;
+    font-size: 9px;
+    line-height: 1.35;
+    padding: 4px 7px;
+    max-width: 72%;
+  }
+
   .glassplayer__center-cluster {
     top: 44%;
-    gap: 20px;
+    gap: 18px;
   }
 
   .glassplayer__center-skip {
     display: inline-flex;
+    width: 34px;
+    height: 34px;
+  }
+
+  .glassplayer__center-skip svg {
+    width: 15px;
+    height: 15px;
   }
 
   .glassplayer__center-play {
-    width: 54px;
-    height: 54px;
+    width: 42px;
+    height: 42px;
+  }
+
+  .glassplayer__center-play svg {
+    width: 18px;
+    height: 18px;
+  }
+
+  .glassplayer__controls {
+    padding: 6px 10px 8px;
+  }
+
+  .glassplayer__group {
+    gap: 6px;
+  }
+
+  .glassplayer__btn {
+    width: 28px;
+    height: 28px;
+  }
+
+  .glassplayer__btn svg {
+    width: 15px;
+    height: 15px;
   }
 
   .glassplayer__progress {
-    height: 26px;
+    height: 20px;
+  }
+
+  .glassplayer__progress-track {
+    height: 3px;
   }
 
   .glassplayer__progress-thumb {
-    transform: translate(-50%, -50%) scale(0.9);
+    width: 10px;
+    height: 10px;
+    transform: translate(-50%, -50%) scale(0.95);
   }
 
-  .glassplayer__group button[aria-label*=' seconds'] {
-    display: none;
+  .glassplayer__time {
+    font-size: 11px;
+    font-variant-numeric: tabular-nums;
+    margin-inline: 4px;
   }
 
   .glassplayer__btn--hide-sm {
@@ -1102,18 +1163,18 @@
   }
 
   .glassplayer__controls {
-    padding: 20px 10px 8px;
+    padding: 6px 10px 8px;
     background: linear-gradient(180deg, transparent 0%, rgba(6, 7, 11, 0.78) 42%, rgba(6, 7, 11, 0.96) 100%);
   }
 
   .glassplayer__group {
-    gap: 2px;
+    gap: 6px;
   }
 
   .glassplayer__btn {
     position: relative;
-    width: 34px;
-    height: 34px;
+    width: 28px;
+    height: 28px;
     touch-action: manipulation;
     -webkit-tap-highlight-color: transparent;
   }
@@ -1124,8 +1185,8 @@
     top: 50%;
     left: 50%;
     transform: translate(-50%, -50%);
-    min-width: 44px;
-    min-height: 44px;
+    min-width: 38px;
+    min-height: 38px;
     pointer-events: inherit;
   }
 
@@ -1235,21 +1296,21 @@
   }
 
   .glassplayer__center-play {
-    width: 48px;
-    height: 48px;
-  }
-
-  .glassplayer__center-skip {
     width: 40px;
     height: 40px;
   }
 
+  .glassplayer__center-skip {
+    width: 32px;
+    height: 32px;
+  }
+
   .glassplayer__controls {
-    padding: 16px 6px 6px;
+    padding: 6px 8px 6px;
   }
 
   .glassplayer__progress {
-    height: 22px;
+    height: 18px;
   }
 
   .glassplayer__bar {
@@ -1257,17 +1318,17 @@
   }
 
   .glassplayer__group {
-    gap: 1px;
+    gap: 4px;
   }
 
   .glassplayer__btn {
-    width: 31px;
-    height: 31px;
+    width: 26px;
+    height: 26px;
   }
 
   .glassplayer__btn::after {
-    min-width: 40px;
-    min-height: 42px;
+    min-width: 34px;
+    min-height: 36px;
   }
 
   .glassplayer__time {
@@ -3021,8 +3082,15 @@
   inset: 0;
   width: 100%;
   height: 100%;
-  background: #06050a;
+  background: transparent;
   z-index: 1;
+}
+
+.gp-video-layer video {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  display: block;
 }
 
 .glassplayer:not(.is-controls-visible) {

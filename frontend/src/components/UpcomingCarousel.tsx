@@ -13,7 +13,7 @@ import type { AnimeTitle } from '@/src/types/anime';
 import { useApp } from '@/src/context/AppContext';
 import { getDisplayTitle } from '@/src/data/catalogHelpers';
 import { formatUpcomingCountdown } from '@/src/utils/homeSchedule';
-import { useDominantColor } from '@/src/utils/colorExtract';
+import { getDeterministicMoodRgb } from '@/src/utils/colorExtract';
 import { useAnimeClearLogo } from '@/src/utils/logoCache';
 import { apiClient } from '@/src/services/apiClient';
 import {
@@ -57,7 +57,7 @@ export const UpcomingCarousel: React.FC<UpcomingCarouselProps> = memo(({ items, 
 
   const active = safeItems[activeIdx];
   const rawArt = active ? active.banner || active.poster || active.cover || '' : '';
-  const upcomingMood = useDominantColor(rawArt, Boolean(active));
+  const upcomingMood = getDeterministicMoodRgb(rawArt || active?.routeId || 'upcoming');
   const resolvedClearLogo = useAnimeClearLogo(
     active ? Number(active.anilistId ?? active.id) : undefined,
     active?.logo
@@ -170,6 +170,7 @@ export const UpcomingCarousel: React.FC<UpcomingCarouselProps> = memo(({ items, 
           className="lg-upcoming__bg"
           loading="lazy"
           decoding="async"
+          referrerPolicy="no-referrer"
           onError={(e) => handleOptimizedImageError(e, rawArt)}
         />
         <div className="lg-upcoming__grade" aria-hidden="true" />
