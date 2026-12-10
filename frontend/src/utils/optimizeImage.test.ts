@@ -1,7 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import type React from 'react';
 import {
-  buildWsrvWebpUrl,
+  buildBannerFallbackChain,
+  buildPosterFallbackChain,
+  buildSelfHostedImageRelayUrl,
   failedImageUrls,
   getOptimizedBannerProps,
   getOptimizedCoverProps,
@@ -9,47 +12,96 @@ import {
   handleOptimizedImageError,
   isAniListCdnUrl,
   isValidHttpImageUrl,
+  upgradeHighResImageUrl,
 } from './optimizeImage.ts';
 
-test('isAniListCdnUrl detects only https://s4.anilist.co URLs safely', () => {
+test('isAniListCdnUrl detects only https AniList CDN URLs safely', () => {
   assert.equal(isAniListCdnUrl('https://s4.anilist.co/file/anilistcdn/media/anime/cover/medium/1.jpg'), true);
+  assert.equal(isAniListCdnUrl('https://img.anili.st/media/1'), true);
   assert.equal(isAniListCdnUrl('http://s4.anilist.co/file/1.jpg'), false);
   assert.equal(isAniListCdnUrl('/assets/posters/local.webp'), false);
   assert.equal(isAniListCdnUrl('https://image.tmdb.org/t/p/original/abc.jpg'), false);
   assert.equal(isAniListCdnUrl('not a url'), false);
 });
 
-test('getOptimizedCoverProps builds responsive WebP srcSet with exact cover sizes', () => {
-  const poster = 'https://s4.anilist.co/file/anilistcdn/media/anime/cover/medium/bx1-test.png';
-  const cover = 'https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx1-test.png';
-  const res = getOptimizedCoverProps(poster, cover);
-
-  assert.ok(res.src.startsWith('https://wsrv.nl/?url='));
-  assert.match(res.src, /&w=320&output=webp&q=80/);
-  assert.match(res.srcSet || '', /&w=240&output=webp&q=80 240w/);
-  assert.match(res.srcSet || '', /&w=360&output=webp&q=80 360w/);
-  assert.equal(res.sizes, '(max-width: 767px) 169px, (max-width: 1200px) 185px, 223px');
-  assert.equal(res.fallbackSrc, poster);
+test('upgradeHighResImageUrl upgrades AniList, MyAnimeList, and Kitsu URLs to direct full-HD variants', () => {
+  assert.equal(
+    upgradeHighResImageUrl('https://s4.anilist.co/file/anilistcdn/media/anime/cover/small/bx1-test.png'),
+    'https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx1-test.png'
+  );
+  assert.equal(
+    upgradeHighResImageUrl('http://s4.anilist.co/file/anilistcdn/media/anime/cover/medium/bx1-test.png'),
+    'https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx1-test.png'
+  );
+  assert.equal(
+    upgradeHighResImageUrl('https://cdn.myanimelist.net/images/anime/1015/138006t.jpg'),
+    'https://cdn.myanimelist.net/images/anime/1015/138006l.jpg'
+  );
+  assert.equal(
+    upgradeHighResImageUrl('https://cdn.myanimelist.net/images/anime/1015/138006.jpg'),
+    'https://cdn.myanimelist.net/images/anime/1015/138006l.jpg'
+  );
+  assert.equal(
+    upgradeHighResImageUrl('https://media.kitsu.app/anime/poster_images/1/small.jpg'),
+    'https://media.kitsu.app/anime/poster_images/1/large.jpg'
+  );
+  assert.equal(upgradeHighResImageUrl('/placeholder-banner.svg'), '/placeholder-banner.svg');
 });
 
-test('getOptimizedBannerProps builds 640w/1280w WebP srcSet and passes through non-AniList URLs untouched', () => {
+test('getOptimizedCoverProps and getOptimizedBannerProps serve direct full-HD CDN URLs without wsrv.nl', () => {
+  const poster = 'https://s4.anilist.co/file/anilistcdn/media/anime/cover/medium/bx1-test.png';
+  const cover = 'https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx1-extra.png';
+  const res = getOptimizedCoverProps(poster, cover);
+
+  assert.equal(res.src, cover);
+  assert.ok(!res.src.includes('wsrv.nl'));
+  assert.equal(res.srcSet, undefined);
+  assert.deepEqual(res.candidates, [
+    cover,
+    'https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx1-test.png',
+    '/placeholder-poster.svg',
+  ]);
+
   const banner = 'https://s4.anilist.co/file/anilistcdn/media/anime/banner/21-test.jpg';
   const opt = getOptimizedBannerProps(banner);
-  assert.match(opt.src, /&w=1280&output=webp&q=80/);
-  assert.match(opt.srcSet || '', /&w=640&output=webp&q=80 640w/);
-  assert.match(opt.srcSet || '', /&w=1280&output=webp&q=80 1280w/);
-  assert.equal(opt.sizes, '(max-width: 768px) 100vw, 1280px');
-  assert.equal(opt.fallbackSrc, banner);
+  assert.equal(opt.src, banner);
+  assert.ok(!opt.src.includes('wsrv.nl'));
 
   const local = '/assets/posters/custom.webp';
   assert.equal(getOptimizedBannerProps(local).src, local);
-  assert.equal(buildWsrvWebpUrl(local, 320), local);
   assert.equal(getOptimizedThumbProps(local, 120).src, local);
 });
 
-test('handleOptimizedImageError reverts wsrv.nl failures cleanly to raw s4.anilist.co URL first, then local fallback', () => {
-  const rawUrl = 'https://s4.anilist.co/file/anilistcdn/media/anime/cover/medium/bx1-test.jpg';
-  const localFallback = '/assets/posters/fallback.webp';
+test('buildBannerFallbackChain & buildPosterFallbackChain order direct HD sources before placeholder SVGs', () => {
+  const bannerChain = buildBannerFallbackChain({
+    bannerImage: 'https://s4.anilist.co/file/anilistcdn/media/anime/banner/10-b.jpg',
+    coverImageExtraLarge: 'https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/10-xl.jpg',
+    coverImageLarge: 'https://s4.anilist.co/file/anilistcdn/media/anime/cover/medium/10-m.jpg',
+  });
+  assert.deepEqual(bannerChain, [
+    'https://s4.anilist.co/file/anilistcdn/media/anime/banner/10-b.jpg',
+    'https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/10-xl.jpg',
+    'https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/10-m.jpg',
+    '/placeholder-banner.svg',
+  ]);
+
+  const posterChain = buildPosterFallbackChain({
+    coverImageExtraLarge: 'https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/10-xl.jpg',
+    coverImageLarge: 'https://s4.anilist.co/file/anilistcdn/media/anime/cover/medium/10-m.jpg',
+    bannerImage: 'https://s4.anilist.co/file/anilistcdn/media/anime/banner/10-b.jpg',
+  });
+  assert.deepEqual(posterChain, [
+    'https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/10-xl.jpg',
+    'https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/10-m.jpg',
+    'https://s4.anilist.co/file/anilistcdn/media/anime/banner/10-b.jpg',
+    '/placeholder-poster.svg',
+  ]);
+});
+
+test('handleOptimizedImageError tries /api/img relay on direct CDN failure before advancing to local placeholder', () => {
+  failedImageUrls.clear();
+  const rawUrl = 'https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx1-test.jpg';
+  const localFallback = '/placeholder-poster.svg';
   const removedAttrs: string[] = [];
 
   const imgEl: {
@@ -57,15 +109,21 @@ test('handleOptimizedImageError reverts wsrv.nl failures cleanly to raw s4.anili
     currentSrc: string;
     srcset: string;
     sizes: string;
+    style: { display: string };
     dataset: Record<string, string>;
+    hasAttribute: (name: string) => boolean;
     getAttribute: (name: string) => string | null;
     removeAttribute: (name: string) => void;
   } = {
-    src: buildWsrvWebpUrl(rawUrl, 320),
-    currentSrc: buildWsrvWebpUrl(rawUrl, 240),
-    srcset: `${buildWsrvWebpUrl(rawUrl, 240)} 240w`,
-    sizes: '(max-width: 767px) 169px, 223px',
+    src: rawUrl,
+    currentSrc: rawUrl,
+    srcset: '',
+    sizes: '',
+    style: { display: '' },
     dataset: {},
+    hasAttribute(name: string) {
+      return name === 'srcset' ? Boolean(this.srcset) : false;
+    },
     getAttribute(name: string) {
       if (name === 'src') return this.src;
       if (name === 'srcset') return this.srcset || null;
@@ -78,15 +136,13 @@ test('handleOptimizedImageError reverts wsrv.nl failures cleanly to raw s4.anili
     },
   };
 
-  // 1st failure (wsrv.nl proxy failed): must clear srcset/sizes and revert to raw s4.anilist.co URL
+  // 1st failure: direct CDN URL failed -> retry via self-hosted /api/img?url=...
   handleOptimizedImageError({ currentTarget: imgEl } as unknown as React.SyntheticEvent<HTMLImageElement>, rawUrl, localFallback);
-  assert.equal(imgEl.src, rawUrl);
-  assert.equal(imgEl.srcset, '');
-  assert.ok(removedAttrs.includes('srcset') && removedAttrs.includes('sizes'));
-  assert.equal(imgEl.dataset.proxyFallbackApplied, 'true');
+  assert.equal(imgEl.src, buildSelfHostedImageRelayUrl(rawUrl));
+  assert.equal(imgEl.dataset.relayFallbackApplied, 'true');
 
-  // Simulate raw s4.anilist.co ALSO failing -> must advance to local fallback
-  imgEl.currentSrc = rawUrl;
+  // 2nd failure: relay also failed -> advance to local placeholder
+  imgEl.currentSrc = imgEl.src;
   let exhausted = false;
   handleOptimizedImageError(
     { currentTarget: imgEl } as unknown as React.SyntheticEvent<HTMLImageElement>,
@@ -99,7 +155,8 @@ test('handleOptimizedImageError reverts wsrv.nl failures cleanly to raw s4.anili
   assert.equal(imgEl.src, localFallback);
   assert.equal(exhausted, false);
 
-  // 3rd error -> exhausted callback fires without looping
+  // 3rd failure: placeholder also failed -> hide cleanly and fire exhausted
+  imgEl.currentSrc = localFallback;
   handleOptimizedImageError(
     { currentTarget: imgEl } as unknown as React.SyntheticEvent<HTMLImageElement>,
     rawUrl,
@@ -109,9 +166,8 @@ test('handleOptimizedImageError reverts wsrv.nl failures cleanly to raw s4.anili
     }
   );
   assert.equal(exhausted, true);
+  assert.equal(imgEl.style.display, 'none');
 
-  // Subsequent getOptimizedCoverProps with failed URLs skips directly to local fallback via failedImageUrls circuit breaker
-  assert.ok(failedImageUrls.has(rawUrl));
   const afterFail = getOptimizedCoverProps(rawUrl, rawUrl, localFallback);
   assert.equal(afterFail.src, localFallback);
   failedImageUrls.clear();
@@ -119,6 +175,7 @@ test('handleOptimizedImageError reverts wsrv.nl failures cleanly to raw s4.anili
 
 test('isValidHttpImageUrl rejects self-proxy loops, data/blob URLs, and malformed ?url= strings', () => {
   assert.equal(isValidHttpImageUrl('/api/image-proxy?url=https://s4.anilist.co/x.jpg'), false);
+  assert.equal(isValidHttpImageUrl('/api/img?url=https://s4.anilist.co/x.jpg'), false);
   assert.equal(isValidHttpImageUrl('https://example.com/?url='), false);
   assert.equal(isValidHttpImageUrl('data:image/png;base64,abc'), false);
   assert.equal(isValidHttpImageUrl('blob:https://example.com/123'), false);

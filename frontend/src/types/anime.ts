@@ -34,6 +34,8 @@ export interface AnimeTitle {
   banner: string | null;
   logo?: string | null;
   cover?: string | null;
+  coverImageExtraLarge?: string | null;
+  coverImageLarge?: string | null;
   background?: string | null;
   year: number | null;
   score: number | null;

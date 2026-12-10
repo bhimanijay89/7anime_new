@@ -5,9 +5,10 @@ import type { AnimeTitle } from '@/src/types/anime';
 import { useApp } from '@/src/context/AppContext';
 import { getDisplayTitle } from '@/src/data/catalogHelpers';
 import { LibraryStatusTrigger } from './LibraryStatusTrigger';
+import { ResilientImage } from './ResilientImage';
 import {
+  buildPosterFallbackChain,
   getOptimizedCoverProps,
-  handleOptimizedImageError,
 } from '@/src/utils/optimizeImage';
 import { getDeterministicMoodRgb } from '@/src/utils/colorExtract';
 import { useAnimeClearLogo } from '@/src/utils/logoCache';
@@ -20,7 +21,7 @@ interface AnimeCardProps {
   anticipatedBadge?: UpcomingBadgeInfo;
 }
 
-const POSTER_FALLBACK_SRC = '/assets/posters/f382e8b3b01044cf55c0.webp';
+const POSTER_FALLBACK_SRC = '/placeholder-poster.svg';
 
 export const AnimeCard: React.FC<AnimeCardProps> = memo(({ anime, variant = 'rail', anticipatedBadge }) => {
   const { contentPrefs } = useApp();
@@ -32,19 +33,18 @@ export const AnimeCard: React.FC<AnimeCardProps> = memo(({ anime, variant = 'rai
 
   const rawPoster = anime.poster || '';
   const rawCover = anime.cover || '';
-  const optimizedCover = getOptimizedCoverProps(rawPoster, rawCover, POSTER_FALLBACK_SRC);
-  const hasAniListFallbackSet =
-    rawPoster.includes('s4.anilist.co') &&
-    rawCover.includes('s4.anilist.co') &&
-    !rawPoster.includes('/cover/large/');
-
-  const posterSrcSet =
-    optimizedCover.srcSet ||
-    (hasAniListFallbackSet && rawCover !== rawPoster ? `${rawPoster} 230w, ${rawCover} 460w` : undefined);
-
-  const handlePosterError = (e: React.SyntheticEvent<HTMLImageElement>) => {
-    handleOptimizedImageError(e, rawPoster || rawCover || undefined, POSTER_FALLBACK_SRC);
-  };
+  const posterCandidates = buildPosterFallbackChain(
+    {
+      coverImageExtraLarge: anime.coverImageExtraLarge,
+      coverImageLarge: anime.coverImageLarge,
+      coverImage: rawCover,
+      poster: rawPoster,
+      bannerImage: anime.banner,
+    },
+    POSTER_FALLBACK_SRC
+  );
+  // Keep getOptimizedCoverProps warm for compatibility metadata
+  void getOptimizedCoverProps(rawPoster, rawCover, POSTER_FALLBACK_SRC, anime.banner);
 
   const cardMood = getDeterministicMoodRgb(rawPoster || rawCover || anime.routeId);
   const resolvedClearLogo = useAnimeClearLogo(
@@ -66,17 +66,14 @@ export const AnimeCard: React.FC<AnimeCardProps> = memo(({ anime, variant = 'rai
         style={{ ['--card-mood' as string]: cardMood }}
       >
         <Link to={`/anime/${anime.routeId}`} className="poster-clip" aria-label={title}>
-          <img
-            src={optimizedCover.src || POSTER_FALLBACK_SRC}
-            srcSet={posterSrcSet}
-            sizes={posterSrcSet ? optimizedCover.sizes : undefined}
+          <ResilientImage
+            candidates={posterCandidates}
             alt={title}
             width={230}
             height={345}
             loading="lazy"
             decoding="async"
             referrerPolicy="no-referrer"
-            onError={handlePosterError}
           />
           <div className={fadeClass} />
           {anticipatedBadge && (

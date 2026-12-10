@@ -76,7 +76,8 @@ test('index.html has bounded crossorigin preconnects, critical Latin font preloa
   const preconnects = html.match(/rel="preconnect"/g) ?? [];
   assert.ok(preconnects.length >= 2 && preconnects.length <= 4, `Expected <= 4 preconnects, got ${preconnects.length}`);
   assert.match(html, /rel="preconnect" href="https:\/\/s4\.anilist\.co" crossorigin/);
-  assert.match(html, /rel="preconnect" href="https:\/\/wsrv\.nl" crossorigin/);
+  assert.match(html, /rel="preconnect" href="https:\/\/cdn\.myanimelist\.net" crossorigin/);
+  assert.doesNotMatch(html, /wsrv\.nl/);
   assert.match(html, /rel="preload" href="\/assets\/fonts\/geist-latin-wght-normal\.woff2" as="font" type="font\/woff2" crossorigin/);
 
   const webpStat = await fs.stat(path.join(FRONTEND_DIR, 'public/assets/branding/7anime-logo.webp'));
@@ -91,7 +92,7 @@ test('index.html has bounded crossorigin preconnects, critical Latin font preloa
   assert.match(logoTsx, /decoding="async"/);
 });
 
-test('HomePage, MediaCarousel, AnimeCard, and Supabase enforce LCP, ARIA, wsrv.nl fallback, and guest bundle deferral', async () => {
+test('HomePage, MediaCarousel, AnimeCard, and Supabase enforce LCP, ARIA, direct CDN image cascade, and guest bundle deferral', async () => {
   const homeTsx = await fs.readFile(path.join(FRONTEND_DIR, 'src/pages/HomePage.tsx'), 'utf8');
   assert.match(homeTsx, /loadedSlides\.includes\(idx\)/);
   assert.match(homeTsx, /const isFirstSlide = idx === 0;/);
@@ -100,6 +101,7 @@ test('HomePage, MediaCarousel, AnimeCard, and Supabase enforce LCP, ARIA, wsrv.n
   assert.match(homeTsx, /viewAllAriaLabel=\{`View all \$\{selectedGenre\.toLowerCase\(\)\} anime`\}/);
   assert.match(homeTsx, /'View all newest anime'/);
   assert.match(homeTsx, /thumbnail:\s*a\.poster \|\| a\.banner/);
+  assert.match(homeTsx, /<ResilientImage/);
 
   const carouselTsx = await fs.readFile(path.join(FRONTEND_DIR, 'src/components/MediaCarousel.tsx'), 'utf8');
   assert.doesNotMatch(carouselTsx, /<div className="carousel-edge-nav"\s+aria-hidden="true"/);
@@ -123,13 +125,13 @@ test('HomePage, MediaCarousel, AnimeCard, and Supabase enforce LCP, ARIA, wsrv.n
   assert.match(appCtx, /hasStoredSupabaseSession\(\)/);
 
   const animeCard = await fs.readFile(path.join(FRONTEND_DIR, 'src/components/AnimeCard.tsx'), 'utf8');
-  assert.match(animeCard, /getOptimizedCoverProps/);
-  assert.match(animeCard, /onError=\{handlePosterError\}/);
+  assert.match(animeCard, /buildPosterFallbackChain/);
+  assert.match(animeCard, /<ResilientImage/);
 
   const optimizeTs = await fs.readFile(path.join(FRONTEND_DIR, 'src/utils/optimizeImage.ts'), 'utf8');
-  assert.match(optimizeTs, /https:\/\/wsrv\.nl\/\?url=/);
-  assert.match(optimizeTs, /&output=webp&q=/);
-  assert.match(optimizeTs, /img\.src = rawOriginalUrl/);
+  assert.doesNotMatch(optimizeTs, /wsrv\.nl/);
+  assert.match(optimizeTs, /upgradeHighResImageUrl/);
+  assert.match(optimizeTs, /\/img\?url=/);
 });
 
 test('Direct entry without verification gate, Vercel API proxy, ResetPasswordPage route, and recovery handling are wired cleanly', async () => {

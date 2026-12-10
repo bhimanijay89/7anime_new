@@ -12,10 +12,10 @@ import { formatUpcomingCountdown } from '@/src/utils/homeSchedule';
 import { getDeterministicMoodRgb } from '@/src/utils/colorExtract';
 import { useAnimeClearLogo } from '@/src/utils/logoCache';
 import {
-  getOptimizedBannerProps,
-  getOptimizedThumbProps,
-  handleOptimizedImageError,
+  buildBannerFallbackChain,
+  buildPosterFallbackChain,
 } from '@/src/utils/optimizeImage';
+import { ResilientImage } from './ResilientImage';
 import { RichText } from './RichText';
 import { CrystalGlassButton } from './liquid-glass';
 
@@ -77,9 +77,20 @@ export const UpcomingCarousel: React.FC<UpcomingCarouselProps> = memo(({ items, 
 
   const activeBadge = formatUpcomingCountdown(active, undefined, timeZone);
   const activeTitle = getDisplayTitle(active, contentPrefs.titleLanguage === 'original');
-  const posterUrl = active.poster || active.cover || rawArt;
-  const activeBgOpt = getOptimizedBannerProps(rawArt);
-  const activePosterOpt = getOptimizedThumbProps(posterUrl, 320);
+  const bgCandidates = buildBannerFallbackChain({
+    bannerImage: active.banner,
+    coverImageExtraLarge: active.coverImageExtraLarge,
+    coverImageLarge: active.coverImageLarge,
+    coverImage: active.cover,
+    poster: active.poster,
+  });
+  const posterCandidates = buildPosterFallbackChain({
+    coverImageExtraLarge: active.coverImageExtraLarge,
+    coverImageLarge: active.coverImageLarge,
+    coverImage: active.cover,
+    poster: active.poster,
+    bannerImage: active.banner,
+  });
   const showClearLogo = Boolean(resolvedClearLogo && !logoFailed);
   const compactGenres = Array.isArray(active.genres) ? active.genres.slice(0, 3) : [];
   const slideCounter = String(activeIdx + 1).padStart(2, '0');
@@ -126,16 +137,13 @@ export const UpcomingCarousel: React.FC<UpcomingCarouselProps> = memo(({ items, 
           }
         }}
       >
-        <img
-          src={activeBgOpt.src}
-          srcSet={activeBgOpt.srcSet}
-          sizes={activeBgOpt.srcSet ? activeBgOpt.sizes : undefined}
+        <ResilientImage
+          candidates={bgCandidates}
           alt=""
           className="lg-upcoming__bg"
           loading="lazy"
           decoding="async"
           referrerPolicy="no-referrer"
-          onError={(e) => handleOptimizedImageError(e, rawArt, posterUrl || undefined)}
         />
         <div className="lg-upcoming__grade" aria-hidden="true" />
 
@@ -216,17 +224,14 @@ export const UpcomingCarousel: React.FC<UpcomingCarouselProps> = memo(({ items, 
             className="lg-upcoming__poster-wrap"
             aria-label={activeTitle}
           >
-            {posterUrl && (
-              <img
-                src={activePosterOpt.src}
-                alt={activeTitle}
-                className="lg-upcoming__poster"
-                loading="lazy"
-                decoding="async"
-                referrerPolicy="no-referrer"
-                onError={(e) => handleOptimizedImageError(e, posterUrl)}
-              />
-            )}
+            <ResilientImage
+              candidates={posterCandidates}
+              alt={activeTitle}
+              className="lg-upcoming__poster"
+              loading="lazy"
+              decoding="async"
+              referrerPolicy="no-referrer"
+            />
             <span className="lg-upcoming__poster-badge">UPCOMING</span>
           </Link>
 

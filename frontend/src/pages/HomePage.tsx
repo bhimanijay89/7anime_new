@@ -40,8 +40,9 @@ import { AniListService, type HomepageFeedData } from '@/src/services/anilist';
 import { SpotlightSkeleton, RailSkeleton, ErrorState } from '@/src/components/Skeletons';
 import { apiClient } from '@/src/services/apiClient';
 import { EpisodeThumbnail } from '@/src/components/EpisodeThumbnail';
+import { ResilientImage } from '@/src/components/ResilientImage';
 import {
-  getOptimizedBannerProps,
+  buildBannerFallbackChain,
   getOptimizedThumbProps,
   handleOptimizedImageError,
 } from '@/src/utils/optimizeImage';
@@ -354,7 +355,6 @@ export const HomePage: React.FC = () => {
                     width={640}
                     height={360}
                     className="spot-ambient-image"
-                    crossOrigin="anonymous"
                     referrerPolicy="no-referrer"
                     loading="lazy"
                     decoding="async"
@@ -379,33 +379,30 @@ export const HomePage: React.FC = () => {
                   const isFirstSlide = idx === 0;
                   const isActiveSlide = idx === slideIdx;
                   const shouldMountImage = isActiveSlide || loadedSlides.includes(idx);
-                  const coverFallbackUrl = slide.poster || slide.cover || '';
+                  const heroCandidates = buildBannerFallbackChain({
+                    bannerImage: slide.banner,
+                    coverImageExtraLarge: slide.coverImageExtraLarge,
+                    coverImageLarge: slide.coverImageLarge,
+                    coverImage: slide.cover,
+                    poster: slide.poster,
+                  });
                   const usingPosterFallback = !slide.banner || Boolean(failedHeroSlides[slide.routeId]);
-                  const rawHeroUrl = usingPosterFallback ? coverFallbackUrl : slide.banner!;
-                  const heroOpt = getOptimizedBannerProps(rawHeroUrl);
                   return (
                     <div key={slide.routeId} className="spot-slide">
                       <div className="spot-visual-art">
-                        {shouldMountImage && rawHeroUrl && (
-                          <img
-                            src={heroOpt.src}
-                            srcSet={heroOpt.srcSet}
-                            sizes={heroOpt.srcSet ? heroOpt.sizes : undefined}
+                        {shouldMountImage && heroCandidates.length > 0 && (
+                          <ResilientImage
+                            candidates={heroCandidates}
                             alt={displayTitle}
                             width={1280}
                             height={540}
                             className={usingPosterFallback ? 'is-poster-fallback' : undefined}
-                            crossOrigin="anonymous"
                             referrerPolicy="no-referrer"
                             loading={isFirstSlide || isActiveSlide ? 'eager' : 'lazy'}
                             decoding={isActiveSlide ? 'sync' : 'async'}
                             fetchPriority={isFirstSlide || isActiveSlide ? 'high' : 'low'}
-                            onError={(e) => {
-                              handleOptimizedImageError(e, rawHeroUrl, coverFallbackUrl || undefined, () => {
-                                if (!usingPosterFallback && coverFallbackUrl) {
-                                  setFailedHeroSlides((prev) => ({ ...prev, [slide.routeId]: true }));
-                                }
-                              });
+                            onExhausted={() => {
+                              setFailedHeroSlides((prev) => ({ ...prev, [slide.routeId]: true }));
                             }}
                           />
                         )}

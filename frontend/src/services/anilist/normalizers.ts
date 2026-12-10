@@ -28,11 +28,15 @@ export function normalizeAniListMedia(media: AniListMedia): AnimeTitle {
   const slug = slugifyTitle(primaryTitle) || `anime-${media.id}`;
   const routeId = `${slug}-${media.id}`;
 
+  const coverExtraLarge = media.coverImage?.extraLarge || null;
+  const coverLarge = media.coverImage?.large || null;
+  const coverMedium = media.coverImage?.medium || null;
+
   const poster =
-    media.coverImage?.large ||
-    media.coverImage?.extraLarge ||
-    media.coverImage?.medium ||
-    '/assets/posters/f382e8b3b01044cf55c0.webp';
+    coverExtraLarge ||
+    coverLarge ||
+    coverMedium ||
+    '/placeholder-poster.svg';
 
   const banner = media.bannerImage || null;
 
@@ -73,7 +77,9 @@ export function normalizeAniListMedia(media: AniListMedia): AnimeTitle {
     poster,
     banner,
     logo: undefined, // Explicit: AniList has no transparent logo field; triggers typography fallback
-    cover: media.coverImage?.extraLarge || media.coverImage?.large || null,
+    cover: coverExtraLarge || coverLarge || coverMedium || null,
+    coverImageExtraLarge: coverExtraLarge,
+    coverImageLarge: coverLarge,
     background: banner,
     year: media.seasonYear || media.startDate?.year || null,
     score,

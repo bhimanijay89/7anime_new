@@ -107,7 +107,8 @@ test('Hero Play and Info buttons use CrystalGlassButton without black WebGL fill
   assert.match(glassBtnSrc, /--lg-pull-sy/);
   assert.match(glassBtnSrc, /startElasticPull/);
   assert.doesNotMatch(glassBtnSrc, /<GlassLayer|<canvas/);
-  assert.match(homeSrc, /crossOrigin="anonymous"/);
+  assert.doesNotMatch(homeSrc, /<ResilientImage[\s\S]*?crossOrigin="anonymous"/);
+  assert.match(homeSrc, /buildBannerFallbackChain/);
   assert.match(optimizeSrc, /removeAttribute\('crossorigin'\)/);
 });
 
@@ -291,7 +292,7 @@ test('Luminous glass buttons, hidden-scrollbar dropdowns, 2.2s splash, hero fall
   assert.match(lgCss, /\.sitebar \.yt-pmenu__trigger \.avatar-badge-container[\s\S]*?width:\s*26px !important;\s*height:\s*26px !important/);
   assert.match(lgCss, /@media \(max-width:\s*768px\)[\s\S]*?\.spot-hero-play[\s\S]*?height:\s*38px !important/);
   assert.match(homeSrc, /referrerPolicy="no-referrer"/);
-  assert.match(homeSrc, /coverFallbackUrl/);
+  assert.match(homeSrc, /<ResilientImage/);
   assert.doesNotMatch(cardSrc, /useDominantColor/);
   assert.match(cardSrc, /getDeterministicMoodRgb/);
   assert.match(homeSrc, /useDominantColor\(currentBanner,\s*true\)/);

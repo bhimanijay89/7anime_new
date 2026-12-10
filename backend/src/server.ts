@@ -7,6 +7,7 @@ import { healthRouter } from './routes/health.route.js';
 import { animeRouter } from './routes/anime.route.js';
 import { authRouter } from './routes/auth.route.js';
 import { notificationRouter } from './routes/notification.route.js';
+import { imageRouter } from './routes/image.route.js';
 import { episodeSyncService } from './services/sync/episode-sync.service.js';
 import { notificationDispatcher } from './services/notifications/notification-dispatcher.service.js';
 
@@ -109,6 +110,7 @@ app.use('/api', healthRouter);
 app.use('/api/anime', animeRouter);
 app.use('/api/auth', authRouter);
 app.use('/api/notifications', notificationRouter);
+app.use('/api/img', imageRouter);
 
 // Root informative gateway descriptor
 app.get('/', (_req, res) => {

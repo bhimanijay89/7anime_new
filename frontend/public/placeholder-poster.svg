@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 480" preserveAspectRatio="xMidYMid slice">
+  <defs>
+    <radialGradient id="p1" cx="65%" cy="24%" r="76%">
+      <stop offset="0%" stop-color="#38bdf8" stop-opacity="0.26"/>
+      <stop offset="50%" stop-color="#172033" stop-opacity="0.72"/>
+      <stop offset="100%" stop-color="#090c14" stop-opacity="1"/>
+    </radialGradient>
+  </defs>
+  <rect width="320" height="480" fill="#090c14"/>
+  <rect width="320" height="480" fill="url(#p1)"/>
+</svg>

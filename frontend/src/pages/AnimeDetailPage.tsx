@@ -1,6 +1,8 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
+import { ResilientImage } from '@/src/components/ResilientImage';
 import {
+  buildPosterFallbackChain,
   getOptimizedThumbProps,
   handleOptimizedImageError,
 } from '@/src/utils/optimizeImage';
@@ -500,13 +502,19 @@ export const AnimeDetailPage: React.FC = () => {
         <div className="detail-layout">
           <div className="detail-aside-col">
             <div className="detail-poster">
-              <img
-                src={getOptimizedThumbProps(anime.poster, 360).src}
+              <ResilientImage
+                candidates={buildPosterFallbackChain({
+                  coverImageExtraLarge: anime.coverImageExtraLarge,
+                  coverImageLarge: anime.coverImageLarge,
+                  coverImage: anime.cover,
+                  poster: anime.poster,
+                  bannerImage: anime.banner,
+                })}
                 alt={displayTitle}
                 width={230}
                 height={345}
                 decoding="async"
-                onError={(e) => handleOptimizedImageError(e, anime.poster)}
+                referrerPolicy="no-referrer"
               />
             </div>
 
