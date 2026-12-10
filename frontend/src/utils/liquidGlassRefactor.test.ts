@@ -128,8 +128,10 @@ test('Navbar GlassMenu & Hero triggers strip black WebGL canvas, render via Crys
   // All 3 right-side navbar controls (Bell, More, Profile) use unified GlassMenu with zero WebGL canvas
   const glassMenuMatches = headerSrc.match(/<GlassMenu tempo="quick"/g) ?? [];
   assert.equal(glassMenuMatches.length, 3);
-  assert.match(headerSrc, /<GlassMenuTrigger[\s\S]*?!w-\[42px\] !h-\[42px\]/);
-  assert.match(headerSrc, /<GlassMenuTrigger[\s\S]*?yt-pmenu__trigger !h-\[42px\]/);
+  assert.match(headerSrc, /<GlassMenuTrigger[\s\S]*?!w-\[36px\] !h-\[36px\][\s\S]*?md:!w-\[42px\] md:!h-\[42px\]/);
+  assert.match(headerSrc, /<GlassMenuTrigger[\s\S]*?yt-pmenu__trigger !h-\[36px\]/);
+  assert.match(headerSrc, /optionsSubView/);
+  assert.match(headerSrc, /lg-menu-drill-btn/);
   assert.match(headerSrc, /<CrystalGlassButton[\s\S]*?className="yt-signin !h-\[42px\]/);
   assert.doesNotMatch(headerSrc, /<GlassMenuContent[\s\S]*?className="[^"]*(?:yt-mmenu__panel|yt-pmenu__panel)/);
   assert.match(headerSrc, /lg-bell-popover/);
@@ -202,16 +204,29 @@ test('Footer removes Watch Together, HomePage locks Newest Comments, UpcomingCar
   const upcomingSrc = await fs.readFile(path.join(FRONTEND_SRC, 'components/UpcomingCarousel.tsx'), 'utf8');
   const lgCss = await fs.readFile(path.join(FRONTEND_SRC, 'styles/liquid-glass.css'), 'utf8');
   const layoutCss = await fs.readFile(path.join(FRONTEND_SRC, 'styles/layout.css'), 'utf8');
+  const profileSrc = await fs.readFile(path.join(FRONTEND_SRC, 'pages/ProfilePage.tsx'), 'utf8');
+  const profileCss = await fs.readFile(path.join(FRONTEND_SRC, 'styles/profile.css'), 'utf8');
   assert.match(upcomingSrc, /useAnimeClearLogo/);
   assert.match(upcomingSrc, /lg-upcoming__clearlogo/);
   assert.match(upcomingSrc, /<CrystalGlassButton/);
   assert.match(upcomingSrc, /onTouchStart/);
-  assert.match(lgCss, /height:\s*clamp\(270px,\s*34vw,\s*370px\)/);
-  assert.match(lgCss, /height:\s*clamp\(240px,\s*56vw,\s*310px\)/);
-  assert.match(lgCss, /width:\s*38px !important;\s*height:\s*38px !important/);
+  assert.match(upcomingSrc, /UPCOMING ANIME/);
+  assert.match(upcomingSrc, /Coming soon to 7anime/);
+  assert.match(upcomingSrc, /lg-upcoming__poster-badge/);
+  assert.match(lgCss, /min-height:\s*340px/);
+  assert.match(lgCss, /min-height:\s*295px/);
+  assert.match(lgCss, /padding-right:\s*112px/);
+  assert.match(lgCss, /width:\s*36px !important;\s*height:\s*36px !important/);
+  assert.match(lgCss, /width:\s*34px !important;\s*height:\s*34px !important/);
   assert.match(layoutCss, /@media \(max-width:\s*768px\)/);
   assert.match(layoutCss, /width:\s*min\(92vw,\s*440px\);\s*height:\s*60px/);
+  assert.match(layoutCss, /rgba\(12,\s*15,\s*24,\s*0\.54\)/);
+  assert.match(layoutCss, /rgba\(14,\s*17,\s*26,\s*0\.72\)/);
   assert.match(layoutCss, /padding-bottom:\s*calc\(88px \+ env\(safe-area-inset-bottom,\s*0px\)\)/);
+  assert.match(profileSrc, /pf-banner-strip/);
+  assert.match(profileSrc, /pf-profile-body/);
+  assert.match(profileCss, /height:\s*clamp\(160px,\s*18vw,\s*220px\)/);
+  assert.match(profileCss, /height:\s*120px/);
 });
 
 test('Luminous glass buttons, hidden-scrollbar dropdowns, 2.2s splash, hero fallback, and zero native selects are enforced', async () => {
@@ -272,8 +287,11 @@ test('Luminous glass buttons, hidden-scrollbar dropdowns, 2.2s splash, hero fall
   assert.match(playerCss, /width:\s*42px;\s*height:\s*42px/);
   assert.match(playerCss, /width:\s*28px;\s*height:\s*28px/);
 
-  // Centered 42px mobile profile circle + zero per-card network colorExtract sampling
-  assert.match(lgCss, /\.sitebar \.yt-pmenu__trigger \.avatar-badge-container[\s\S]*?width:\s*30px !important;\s*height:\s*30px !important/);
+  // Centered 26px avatar inside 36px mobile profile circle + 38px mobile hero buttons + cover fallback
+  assert.match(lgCss, /\.sitebar \.yt-pmenu__trigger \.avatar-badge-container[\s\S]*?width:\s*26px !important;\s*height:\s*26px !important/);
+  assert.match(lgCss, /@media \(max-width:\s*768px\)[\s\S]*?\.spot-hero-play[\s\S]*?height:\s*38px !important/);
+  assert.match(homeSrc, /referrerPolicy="no-referrer"/);
+  assert.match(homeSrc, /coverFallbackUrl/);
   assert.doesNotMatch(cardSrc, /useDominantColor/);
   assert.match(cardSrc, /getDeterministicMoodRgb/);
   assert.match(homeSrc, /useDominantColor\(currentBanner,\s*true\)/);

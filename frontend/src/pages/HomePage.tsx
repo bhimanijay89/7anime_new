@@ -355,6 +355,7 @@ export const HomePage: React.FC = () => {
                     height={360}
                     className="spot-ambient-image"
                     crossOrigin="anonymous"
+                    referrerPolicy="no-referrer"
                     loading="lazy"
                     decoding="async"
                     onError={(e) => handleOptimizedImageError(e, currentBanner)}
@@ -378,9 +379,9 @@ export const HomePage: React.FC = () => {
                   const isFirstSlide = idx === 0;
                   const isActiveSlide = idx === slideIdx;
                   const shouldMountImage = isActiveSlide || loadedSlides.includes(idx);
-                  const posterFallbackUrl = slide.poster || slide.cover || '';
+                  const coverFallbackUrl = slide.poster || slide.cover || '';
                   const usingPosterFallback = !slide.banner || Boolean(failedHeroSlides[slide.routeId]);
-                  const rawHeroUrl = usingPosterFallback ? posterFallbackUrl : slide.banner!;
+                  const rawHeroUrl = usingPosterFallback ? coverFallbackUrl : slide.banner!;
                   const heroOpt = getOptimizedBannerProps(rawHeroUrl);
                   return (
                     <div key={slide.routeId} className="spot-slide">
@@ -395,12 +396,13 @@ export const HomePage: React.FC = () => {
                             height={540}
                             className={usingPosterFallback ? 'is-poster-fallback' : undefined}
                             crossOrigin="anonymous"
+                            referrerPolicy="no-referrer"
                             loading={isFirstSlide || isActiveSlide ? 'eager' : 'lazy'}
                             decoding={isActiveSlide ? 'sync' : 'async'}
                             fetchPriority={isFirstSlide || isActiveSlide ? 'high' : 'low'}
                             onError={(e) => {
-                              handleOptimizedImageError(e, rawHeroUrl, posterFallbackUrl || undefined, () => {
-                                if (!usingPosterFallback && posterFallbackUrl) {
+                              handleOptimizedImageError(e, rawHeroUrl, coverFallbackUrl || undefined, () => {
+                                if (!usingPosterFallback && coverFallbackUrl) {
                                   setFailedHeroSlides((prev) => ({ ...prev, [slide.routeId]: true }));
                                 }
                               });
@@ -480,7 +482,7 @@ export const HomePage: React.FC = () => {
                   icon={<Play size={18} fill="currentColor" />}
                   iconPosition="start"
                   pull={true}
-                  className="spot-hero-play !h-[46px] !px-6"
+                  className="spot-hero-play !h-[38px] !px-[18px] !text-[13px] md:!h-[46px] md:!px-6 md:!text-[16px]"
                 >
                   <Link to={`/anime/${activeSlide.routeId}?ep=1`}>
                     {t('home.play')}
@@ -494,7 +496,7 @@ export const HomePage: React.FC = () => {
                   transparency={0.18}
                   blur={18}
                   pull={true}
-                  className="spot-hero-circle !w-[46px] !h-[46px] !min-w-[46px] !px-0"
+                  className="spot-hero-circle !w-[38px] !h-[38px] !min-w-[38px] md:!w-[46px] md:!h-[46px] md:!min-w-[46px] !px-0"
                 >
                   <Link
                     to={`/anime/${activeSlide.routeId}`}
@@ -514,7 +516,7 @@ export const HomePage: React.FC = () => {
               size="icon"
               transparency={0.18}
               blur={18}
-              className="spot-nav-btn !w-[44px] !h-[44px] !min-w-[44px] !px-0"
+              className="spot-nav-btn !w-[38px] !h-[38px] !min-w-[38px] md:!w-[44px] md:!h-[44px] md:!min-w-[44px] !px-0"
               aria-label="Previous spotlight"
               onClick={prevSlide}
             >
@@ -526,7 +528,7 @@ export const HomePage: React.FC = () => {
               size="icon"
               transparency={0.18}
               blur={18}
-              className="spot-nav-btn !w-[44px] !h-[44px] !min-w-[44px] !px-0"
+              className="spot-nav-btn !w-[38px] !h-[38px] !min-w-[38px] md:!w-[44px] md:!h-[44px] md:!min-w-[44px] !px-0"
               aria-label="Next spotlight"
               onClick={nextSlide}
             >

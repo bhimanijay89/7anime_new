@@ -1,7 +1,8 @@
 import { config } from '../../config/env.js';
 import { MemoryCacheService } from './memory-cache.service.js';
 
-export const SEVEN_DAYS_SECONDS = 7 * 24 * 60 * 60; // 604,800 seconds (7 days)
+export const FOUR_DAYS_SECONDS = 4 * 24 * 60 * 60; // 345,600 seconds (4 days)
+export const SEVEN_DAYS_SECONDS = 7 * 24 * 60 * 60; // 604,800 seconds (legacy 7 days alias)
 export const NEGATIVE_CACHE_SECONDS = 24 * 60 * 60; // 24 hours for confirmed missing records
 
 export interface CacheEnvelope<T> {
@@ -32,7 +33,7 @@ export class RedisCacheService {
     this.restUrl = (config.upstashRedisRestUrl || '').replace(/^["']|["']$/g, '').trim();
     this.restToken = (config.upstashRedisRestToken || '').replace(/^["']|["']$/g, '').trim();
     this.isConfigured = Boolean(this.restUrl && this.restToken);
-    this.memoryFallback = new MemoryCacheService(SEVEN_DAYS_SECONDS * 1000, 2500);
+    this.memoryFallback = new MemoryCacheService(FOUR_DAYS_SECONDS * 1000, 2500);
   }
 
   private canCallRedis(): boolean {
@@ -102,7 +103,7 @@ export class RedisCacheService {
    * Stores an item in local L1 memory cache and Upstash Redis via POST command body.
    * Default TTL is 7 days (604,800 seconds).
    */
-  public async set<T>(key: string, value: T, ttlSeconds: number = SEVEN_DAYS_SECONDS): Promise<boolean> {
+  public async set<T>(key: string, value: T, ttlSeconds: number = FOUR_DAYS_SECONDS): Promise<boolean> {
     // Always store in memory fallback
     this.memoryFallback.set(key, value, ttlSeconds * 1000);
 
@@ -146,7 +147,7 @@ export class RedisCacheService {
   public async getOrSet<T>(
     key: string,
     fetchFn: () => Promise<T>,
-    ttlSeconds: number = SEVEN_DAYS_SECONDS
+    ttlSeconds: number = FOUR_DAYS_SECONDS
   ): Promise<T> {
     // 1. Fast synchronous L1 hit check
     const l1 = this.memoryFallback.get<T>(key);

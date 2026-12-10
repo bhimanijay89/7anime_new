@@ -1,5 +1,5 @@
 import { HttpClient } from '../../../utils/httpClient.js';
-import { redisCache, SEVEN_DAYS_SECONDS } from '../../cache/redis-cache.service.js';
+import { FOUR_DAYS_SECONDS, redisCache } from '../../cache/redis-cache.service.js';
 import { anilistBreaker } from '../resolver/circuit-breaker.service.js';
 import {
   AiringScheduleItem,
@@ -261,8 +261,8 @@ export class AniListProvider {
 
         const media = response.data?.Media || null;
         if (media) {
-          // Default 7-day TTL in shared Redis cache
-          await redisCache.set(cacheKey, media, SEVEN_DAYS_SECONDS);
+          // Default 4-day TTL in shared Redis cache (345,600s)
+          await redisCache.set(cacheKey, media, FOUR_DAYS_SECONDS);
         }
 
         return media;
@@ -486,7 +486,7 @@ export class AniListProvider {
         const batch: Record<number, AniListMedia> = {};
         for (const m of list) {
           batch[m.id] = m;
-          void redisCache.set(`anilist:anime:${m.id}`, m, SEVEN_DAYS_SECONDS);
+          void redisCache.set(`anilist:anime:${m.id}`, m, FOUR_DAYS_SECONDS);
         }
         return batch;
       },
@@ -573,7 +573,7 @@ export class AniListProvider {
           media: response.data?.Page?.media || [],
         };
 
-        await redisCache.set(cacheKey, result, 86400 * 3); // 3 days search cache
+        await redisCache.set(cacheKey, result, FOUR_DAYS_SECONDS); // 4-day search cache
         return result;
       },
       async () => ({
@@ -615,7 +615,7 @@ export class AniListProvider {
         );
 
         const media = response.data?.Page?.media || [];
-        await redisCache.set(cacheKey, media, 86400 * 2); // 2 days for trending
+        await redisCache.set(cacheKey, media, FOUR_DAYS_SECONDS); // 4-day trending cache
         return media;
       },
       async () => []
@@ -839,6 +839,168 @@ export class AniListProvider {
         return result;
       },
       async () => ({ items: [], total: 0 })
+    );
+  }
+
+  /**
+   * Fetches unified homepage sections feed matching frontend HOMEPAGE_SECTIONS_QUERY
+   * and caches in shared Redis for 4 days (345,600s) across all visitors.
+   */
+  public static async getHomepageFeed(
+    season: 'WINTER' | 'SPRING' | 'SUMMER' | 'FALL',
+    seasonYear: number
+  ): Promise<{
+    spotlight: AniListMedia[];
+    trending: AniListMedia[];
+    popular: AniListMedia[];
+    airing: AniListMedia[];
+    topRated: AniListMedia[];
+    seasonal: AniListMedia[];
+    movies: AniListMedia[];
+    upcoming: AniListMedia[];
+  }> {
+    const cacheKey = `7anime:v1:homepage:feed:${season}:${seasonYear}`;
+    return redisCache.getOrSet(
+      cacheKey,
+      async () => {
+        return anilistBreaker.execute(
+          async () => {
+            const railFragment = `
+              id
+              idMal
+              title {
+                romaji
+                english
+                native
+              }
+              synonyms
+              format
+              status
+              season
+              seasonYear
+              startDate {
+                year
+                month
+                day
+              }
+              episodes
+              duration
+              averageScore
+              popularity
+              isAdult
+              genres
+              studios(isMain: true) {
+                nodes {
+                  id
+                  name
+                  isAnimationStudio
+                }
+              }
+              coverImage {
+                extraLarge
+                large
+                medium
+                color
+              }
+              bannerImage
+              nextAiringEpisode {
+                airingAt
+                timeUntilAiring
+                episode
+              }
+            `;
+
+            const query = `
+              query HomepageSectionsFeed($season: MediaSeason, $seasonYear: Int) {
+                spotlight: Page(page: 1, perPage: 10) {
+                  media(type: ANIME, sort: [TRENDING_DESC, POPULARITY_DESC], isAdult: false) {
+                    ${railFragment}
+                    description(asHtml: false)
+                  }
+                }
+                trending: Page(page: 1, perPage: 18) {
+                  media(type: ANIME, sort: [TRENDING_DESC], isAdult: false) {
+                    ${railFragment}
+                  }
+                }
+                popular: Page(page: 1, perPage: 18) {
+                  media(type: ANIME, sort: [POPULARITY_DESC], isAdult: false) {
+                    ${railFragment}
+                  }
+                }
+                airing: Page(page: 1, perPage: 18) {
+                  media(type: ANIME, status: RELEASING, sort: [POPULARITY_DESC], isAdult: false) {
+                    ${railFragment}
+                  }
+                }
+                topRated: Page(page: 1, perPage: 18) {
+                  media(type: ANIME, sort: [SCORE_DESC], isAdult: false) {
+                    ${railFragment}
+                  }
+                }
+                seasonal: Page(page: 1, perPage: 18) {
+                  media(type: ANIME, season: $season, seasonYear: $seasonYear, sort: [POPULARITY_DESC], isAdult: false) {
+                    ${railFragment}
+                  }
+                }
+                movies: Page(page: 1, perPage: 18) {
+                  media(type: ANIME, format: MOVIE, sort: [POPULARITY_DESC], isAdult: false) {
+                    ${railFragment}
+                  }
+                }
+                upcoming: Page(page: 1, perPage: 18) {
+                  media(type: ANIME, status: NOT_YET_RELEASED, sort: [POPULARITY_DESC], isAdult: false) {
+                    ${railFragment}
+                    description(asHtml: false)
+                  }
+                }
+              }
+            `;
+
+            const response = await HttpClient.post<{
+              data?: {
+                spotlight?: { media?: AniListMedia[] };
+                trending?: { media?: AniListMedia[] };
+                popular?: { media?: AniListMedia[] };
+                airing?: { media?: AniListMedia[] };
+                topRated?: { media?: AniListMedia[] };
+                seasonal?: { media?: AniListMedia[] };
+                movies?: { media?: AniListMedia[] };
+                upcoming?: { media?: AniListMedia[] };
+              };
+            }>(
+              ANILIST_GRAPHQL_URL,
+              {
+                query,
+                variables: { season, seasonYear },
+              },
+              { timeoutMs: 10000 }
+            );
+
+            return {
+              spotlight: response.data?.spotlight?.media || [],
+              trending: response.data?.trending?.media || [],
+              popular: response.data?.popular?.media || [],
+              airing: response.data?.airing?.media || [],
+              topRated: response.data?.topRated?.media || [],
+              seasonal: response.data?.seasonal?.media || [],
+              movies: response.data?.movies?.media || [],
+              upcoming: response.data?.upcoming?.media || [],
+            };
+          },
+          async () => ({
+            spotlight: [],
+            trending: [],
+            popular: [],
+            airing: [],
+            topRated: [],
+            seasonal: [],
+            movies: [],
+            upcoming: [],
+          })
+        );
+      },
+      FOUR_DAYS_SECONDS
     );
   }
 }

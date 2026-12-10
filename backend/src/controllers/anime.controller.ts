@@ -6,7 +6,7 @@ import { ExternalIdResolverService } from '../services/metadata/resolver/externa
 import { LogoResolverService } from '../services/metadata/resolver/logo-resolver.service.js';
 import { EpisodeResolverService } from '../services/metadata/resolver/episode-resolver.service.js';
 import { anilistBreaker, malBreaker, tmdbBreaker } from '../services/metadata/resolver/circuit-breaker.service.js';
-import { redisCache } from '../services/cache/redis-cache.service.js';
+import { FOUR_DAYS_SECONDS, redisCache } from '../services/cache/redis-cache.service.js';
 import { episodeSyncService } from '../services/sync/episode-sync.service.js';
 import { communityService } from '../services/community/community.service.js';
 import { supabaseService } from '../services/supabase/supabase.service.js';
@@ -14,6 +14,42 @@ import type { AuthenticatedRequest } from '../middleware/auth.middleware.js';
 import { AnimeSearchResult, RecentAiredEpisodeItem } from '@7anime/shared';
 
 export class AnimeController {
+  /**
+   * GET /api/anime/feed?season=&year=
+   * Returns shared homepage feed sections cached in Redis for 4 days (345,600s).
+   */
+  public static async getHomepageFeed(req: Request, res: Response): Promise<void> {
+    try {
+      const now = new Date();
+      const month = now.getUTCMonth();
+      const fallbackSeason: 'WINTER' | 'SPRING' | 'SUMMER' | 'FALL' =
+        month < 3 ? 'WINTER' : month < 6 ? 'SPRING' : month < 9 ? 'SUMMER' : 'FALL';
+      const rawSeason = String(req.query.season || fallbackSeason).toUpperCase();
+      const season = (
+        rawSeason === 'WINTER' || rawSeason === 'SPRING' || rawSeason === 'SUMMER' || rawSeason === 'FALL'
+          ? rawSeason
+          : fallbackSeason
+      ) as 'WINTER' | 'SPRING' | 'SUMMER' | 'FALL';
+      const parsedYear = parseInt(String(req.query.year || now.getUTCFullYear()), 10);
+      const seasonYear = Number.isInteger(parsedYear) && parsedYear >= 1970 && parsedYear <= 2100
+        ? parsedYear
+        : now.getUTCFullYear();
+
+      const feed = await AniListProvider.getHomepageFeed(season, seasonYear);
+      res.setHeader('Cache-Control', 'public, max-age=300, s-maxage=3600, stale-while-revalidate=86400');
+      res.json({
+        success: true,
+        data: feed,
+      });
+    } catch (err) {
+      console.error('[AnimeController.getHomepageFeed] Error:', err);
+      res.status(500).json({
+        success: false,
+        error: 'Failed to load homepage anime feed.',
+      });
+    }
+  }
+
   /**
    * GET /api/anime/search?q=&page=&limit=
    */
@@ -49,7 +85,7 @@ export class AnimeController {
             hasMore: anilistResponse.pageInfo.hasNextPage,
           } as AnimeSearchResult;
         },
-        300 // 5 minutes TTL
+        FOUR_DAYS_SECONDS // 4 days shared Redis TTL (345,600s)
       );
 
       res.json({
@@ -82,7 +118,7 @@ export class AnimeController {
             mediaList.map((media) => AnimeResolverService.resolveMedia(media))
           );
         },
-        1800 // 30 minutes TTL
+        FOUR_DAYS_SECONDS // 4 days shared Redis TTL (345,600s)
       );
 
       res.json({
@@ -162,7 +198,7 @@ export class AnimeController {
             .sort((a, b) => b.airingAt - a.airingAt)
             .slice(0, limit);
         },
-        300 // 5 minutes TTL so synced episode updates surface quickly
+        FOUR_DAYS_SECONDS // 4 days shared Redis TTL (busted by episode-sync on new drops)
       );
 
       res.json({
@@ -239,7 +275,7 @@ export class AnimeController {
         async () => {
           return AniListProvider.getWeeklyAiringSchedule(start, end, page, limit);
         },
-        600 // 10 minutes TTL
+        FOUR_DAYS_SECONDS // 4 days shared Redis TTL (345,600s)
       );
 
       res.json({
@@ -302,7 +338,7 @@ export class AnimeController {
         async () => {
           return LogoResolverService.resolveBatchLogos(idsToResolve);
         },
-        86400 // 24 hours TTL
+        FOUR_DAYS_SECONDS // 4 days shared Redis TTL (345,600s)
       );
 
       res.json({

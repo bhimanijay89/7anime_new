@@ -218,6 +218,7 @@ export const HOMEPAGE_SECTIONS_QUERY = `
     upcoming: Page(page: 1, perPage: 18) {
       media(type: ANIME, status: NOT_YET_RELEASED, sort: [POPULARITY_DESC]) {
         ${HOMEPAGE_RAIL_FRAGMENT}
+        description(asHtml: false)
       }
     }
   }

@@ -1,4 +1,5 @@
 import { anilistClient } from './client';
+import { apiClient } from '../apiClient';
 import {
   HOMEPAGE_SECTIONS_QUERY,
   ANIME_DETAILS_QUERY,
@@ -68,6 +69,41 @@ export class AniListService {
    */
   public static async getHomepageFeed(): Promise<HomepageFeedData> {
     const { season, year } = this.getCurrentSeason();
+
+    try {
+      const sharedFeed = await apiClient.getHomepageFeed(season, year);
+      if (
+        sharedFeed &&
+        Array.isArray(sharedFeed.spotlight) &&
+        sharedFeed.spotlight.length > 0
+      ) {
+        const feed: HomepageFeedData = {
+          spotlight: (sharedFeed.spotlight || []).map(normalizeAniListMedia),
+          trending: (sharedFeed.trending || []).map(normalizeAniListMedia),
+          popular: (sharedFeed.popular || []).map(normalizeAniListMedia),
+          airing: (sharedFeed.airing || []).map(normalizeAniListMedia),
+          topRated: (sharedFeed.topRated || []).map(normalizeAniListMedia),
+          seasonal: (sharedFeed.seasonal || []).map(normalizeAniListMedia),
+          movies: (sharedFeed.movies || []).map(normalizeAniListMedia),
+          upcoming: (sharedFeed.upcoming || []).map(normalizeAniListMedia),
+          currentSeason: season,
+          currentYear: year,
+        };
+        registerLiveAnimeTitles([
+          ...feed.spotlight,
+          ...feed.trending,
+          ...feed.popular,
+          ...feed.airing,
+          ...feed.topRated,
+          ...feed.seasonal,
+          ...feed.movies,
+          ...feed.upcoming,
+        ]);
+        return feed;
+      }
+    } catch {
+      // Fall back to direct browser GraphQL query when backend cache endpoint is unreachable
+    }
 
     const data = await anilistClient.query<{
       spotlight: { media: AniListMedia[] };

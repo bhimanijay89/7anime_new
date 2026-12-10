@@ -958,3 +958,161 @@ html[data-theme-mode='light'] .pf-dot.is-selected {
     transition: none;
   }
 }
+
+/* ==========================================================================
+   YouTube-Channel Style Profile Banner Strip + Clean Dark Profile Body
+   ========================================================================== */
+.pf-hero-card {
+  position: relative;
+  border-radius: 18px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: rgba(14, 17, 26, 0.86);
+  margin-bottom: 24px;
+  overflow: hidden;
+  box-shadow: 0 16px 40px -20px rgba(0, 0, 0, 0.65);
+}
+
+.pf-banner-strip {
+  position: relative;
+  width: 100%;
+  height: clamp(160px, 18vw, 220px);
+  border-radius: 18px 18px 0 0;
+  overflow: hidden;
+  background: rgba(18, 22, 34, 0.94);
+}
+
+.pf-banner-strip__img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.pf-banner-change-btn {
+  position: absolute;
+  top: 14px;
+  right: 14px;
+  z-index: 5;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 14px;
+  border-radius: 999px;
+  background: rgba(12, 15, 24, 0.65);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  color: #ffffff;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+
+.pf-banner-change-btn:hover {
+  background: rgba(12, 15, 24, 0.82);
+  border-color: rgba(255, 255, 255, 0.3);
+}
+
+.pf-profile-body {
+  position: relative;
+  background: rgba(14, 17, 26, 0.86);
+  color: #ffffff;
+  padding: 16px 24px 22px;
+  border-radius: 0 0 18px 18px;
+}
+
+.pf-profile-body__top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 20px;
+}
+
+.pf-banner-avatar-wrap {
+  position: relative;
+  display: inline-flex;
+  flex-shrink: 0;
+  margin-top: -52px;
+  z-index: 4;
+  border-radius: 9999px;
+  padding: 3px;
+  background: rgba(14, 17, 26, 0.92);
+}
+
+.pf-banner-avatar-wrap .pf-avatar-lg__cam {
+  position: absolute;
+  bottom: 4px;
+  right: 4px;
+  z-index: 6;
+  cursor: pointer;
+}
+
+.pf-profile-body__identity {
+  flex: 1 1 240px;
+  min-width: 0;
+}
+
+.pf-profile-body__name {
+  margin: 0;
+  font-size: 26px;
+  font-weight: 800;
+  color: #ffffff;
+  line-height: 1.15;
+}
+
+.pf-profile-body__meta {
+  font-size: 13.5px;
+  color: rgba(255, 255, 255, 0.68);
+  margin-top: 3px;
+}
+
+.pf-profile-body__bio {
+  margin: 10px 0 0;
+  font-size: 14px;
+  color: rgba(255, 255, 255, 0.88);
+  max-width: 56ch;
+}
+
+.pf-profile-body__actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 14px;
+}
+
+.pf-profile-body__xp {
+  min-width: 210px;
+  flex: 0 0 auto;
+  padding-top: 4px;
+}
+
+@media (max-width: 768px) {
+  .pf-hero-card {
+    border-radius: 16px;
+  }
+
+  .pf-banner-strip {
+    height: 120px;
+    border-radius: 16px 16px 0 0;
+  }
+
+  .pf-profile-body {
+    padding: 14px 16px 18px;
+    border-radius: 0 0 16px 16px;
+  }
+
+  .pf-banner-avatar-wrap {
+    margin-top: -46px;
+  }
+
+  .pf-profile-body__name {
+    font-size: 22px;
+  }
+
+  .pf-profile-body__xp {
+    width: 100%;
+    min-width: 0;
+  }
+}

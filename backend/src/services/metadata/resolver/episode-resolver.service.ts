@@ -12,7 +12,7 @@ import { ExternalIdResolverService } from './external-id-resolver.service.js';
 import { AnimeResolverService } from './anime-resolver.service.js';
 import { FillerClassifierService } from './filler-classifier.service.js';
 import { AnimeIdentityValidator } from './anime-identity-validator.service.js';
-import { redisCache, SEVEN_DAYS_SECONDS } from '../../cache/redis-cache.service.js';
+import { FOUR_DAYS_SECONDS, redisCache } from '../../cache/redis-cache.service.js';
 import { episodeSyncService } from '../../sync/episode-sync.service.js';
 
 const inFlightEpisodeRequests = new Map<number, Promise<AnimeEpisodeCatalogue | null>>();
@@ -126,7 +126,7 @@ export class EpisodeResolverService {
             playableEpisodeCount: 1,
           };
 
-          await redisCache.set(cacheKey, singleCatalogue, SEVEN_DAYS_SECONDS);
+          await redisCache.set(cacheKey, singleCatalogue, FOUR_DAYS_SECONDS);
           return singleCatalogue;
         }
 
@@ -558,12 +558,12 @@ export class EpisodeResolverService {
           playableEpisodeCount,
         };
 
-        // Ongoing/releasing anime or dynamic/partial states cached for 5 minutes; completed catalogues cached for 7 days
+        // Ongoing/releasing anime or dynamic/partial states cached for 5 minutes; completed catalogues cached for 4 days
         const isDynamic =
           media.status === 'RELEASING' ||
           media.status === 'NOT_YET_RELEASED' ||
           completenessStatus !== 'complete';
-        const ttl = isDynamic ? SHORT_CACHE_SECONDS : SEVEN_DAYS_SECONDS;
+        const ttl = isDynamic ? SHORT_CACHE_SECONDS : FOUR_DAYS_SECONDS;
         await redisCache.set(cacheKey, catalogue, ttl);
 
         return catalogue;

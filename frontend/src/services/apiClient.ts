@@ -1196,6 +1196,30 @@ class ApiClient {
   }
 
   /**
+   * Fetches shared homepage feed cached in Redis for 4 days across all visitors.
+   */
+  async getHomepageFeed(season: string, year: number): Promise<Record<string, any[]> | null> {
+    const key = `7anime:v1:homepage:feed:${season}:${year}`;
+    return cacheManager.getOrFetch<Record<string, any[]> | null>(
+      key,
+      async () => {
+        const res = await fetch(
+          `${this.baseUrl}/anime/feed?season=${encodeURIComponent(season)}&year=${encodeURIComponent(String(year))}`,
+          { headers: this.getHeaders() }
+        );
+        if (!res.ok) return null;
+        const json = await res.json();
+        return json?.success && json?.data ? json.data : null;
+      },
+      {
+        ttlMs: 30 * 60 * 1000,
+        staleTtlMs: 2 * 60 * 60 * 1000,
+        tags: ['homepage-feed'],
+      }
+    );
+  }
+
+  /**
    * Fetches trending anime with 30-minute caching and SWR background revalidation.
    */
   async getTrending(page = 1, limit = 10): Promise<ResolvedAnime[]> {

@@ -5,7 +5,7 @@ import { TmdbProvider } from '../providers/tmdb.provider.js';
 import { ExternalIdResolverService, ResolvedExternalIds } from './external-id-resolver.service.js';
 import { LogoResolverService } from './logo-resolver.service.js';
 import { ArtworkResolverService } from './artwork-resolver.service.js';
-import { redisCache, SEVEN_DAYS_SECONDS } from '../../cache/redis-cache.service.js';
+import { FOUR_DAYS_SECONDS, redisCache } from '../../cache/redis-cache.service.js';
 
 export class AnimeResolverService {
   /**
@@ -96,7 +96,7 @@ export class AnimeResolverService {
       if (anilistMedia) {
         const resolved = await this.resolveMedia(anilistMedia);
         if (resolved) {
-          await redisCache.set(cacheKey, resolved, SEVEN_DAYS_SECONDS); // 7-day TTL
+          await redisCache.set(cacheKey, resolved, FOUR_DAYS_SECONDS); // 4-day TTL
           return resolved;
         }
       }
@@ -112,7 +112,7 @@ export class AnimeResolverService {
         const malData: MalAnimeDetails | null = await MalProvider.getAnimeById(malId);
         if (malData) {
           const resolvedFromMal = await this.resolveFromMal(anilistId, malData, extIds);
-          await redisCache.set(cacheKey, resolvedFromMal, SEVEN_DAYS_SECONDS);
+          await redisCache.set(cacheKey, resolvedFromMal, FOUR_DAYS_SECONDS);
           return resolvedFromMal;
         }
       }

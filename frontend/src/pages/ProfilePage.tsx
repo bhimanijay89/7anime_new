@@ -172,175 +172,160 @@ export const ProfilePage: React.FC = () => {
 
   return (
     <div className="page-shell">
-      {/* Banner Header with Animated Particle Effects */}
-      <div
-        className="settings-card"
-        style={{
-          position: 'relative',
-          overflow: 'hidden',
-          padding: '32px 28px',
-          background: activeBanner
-            ? `url(${activeBanner}) center/cover no-repeat`
-            : `linear-gradient(135deg, ${profile.accentColor}28, rgba(20,21,28,0.92))`,
-          border: '1px solid rgba(255, 255, 255, 0.08)',
-          borderRadius: 16,
-          marginBottom: 24,
-        }}
-      >
-        {/* Banner Effect Particle Layer */}
-        {profile.bannerEffect && profile.bannerEffect !== 'none' && (
-          <BannerEffectRenderer effect={profile.bannerEffect} />
-        )}
-
-        {/* Change / Add Banner Button on Banner Top-Right */}
-        {isOwn && (
-          <>
-            <button
-              type="button"
-              onClick={() => bannerInputRef.current?.click()}
-              style={{
-                position: 'absolute',
-                top: 14,
-                right: 14,
-                zIndex: 5,
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: 6,
-                padding: '6px 14px',
-                borderRadius: 999,
-                background: 'rgba(15, 17, 23, 0.8)',
-                backdropFilter: 'blur(8px)',
-                border: '1px solid rgba(255, 255, 255, 0.15)',
-                color: '#ffffff',
-                fontSize: 12,
-                fontWeight: 600,
-                cursor: 'pointer',
-                transition: 'all 0.15s ease',
-              }}
-            >
-              <Camera size={13} />
-              <span>{activeBanner ? 'Change banner' : 'Add banner'}</span>
-            </button>
-            <input
-              ref={bannerInputRef}
-              type="file"
-              accept="image/png,image/jpeg,image/webp,image/gif"
-              style={{ display: 'none' }}
-              onChange={handleBannerUpload}
+      {/* YouTube-Channel Style Banner Strip + Clean Dark Profile Body */}
+      <div className="pf-hero-card">
+        <div
+          className="pf-banner-strip"
+          style={
+            !activeBanner
+              ? {
+                  background: `linear-gradient(135deg, ${profile.accentColor}40 0%, rgba(18, 22, 34, 0.92) 60%, rgba(12, 15, 24, 0.98) 100%)`,
+                }
+              : undefined
+          }
+        >
+          {activeBanner && (
+            <img
+              src={activeBanner}
+              alt=""
+              className="pf-banner-strip__img"
+              referrerPolicy="no-referrer"
             />
-          </>
-        )}
+          )}
 
-        {/* User Info Bar */}
-        <div style={{ position: 'relative', zIndex: 3, display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 20 }}>
-          <div style={{ position: 'relative', display: 'inline-flex' }}>
-            <AvatarBadge
-              username={profile.username}
-              avatar={profile.avatar}
-              color={profile.accentColor}
-              size={84}
-              decoration={profile.avatarDecoration}
-              frameStyle={profile.frameStyle}
-            />
-            {isOwn && (
-              <>
-                <button
-                  type="button"
-                  className="pf-avatar-lg__cam"
-                  aria-label="Change photo"
-                  onClick={() => photoInputRef.current?.click()}
-                  style={{
-                    position: 'absolute',
-                    bottom: 2,
-                    right: 2,
-                    zIndex: 6,
-                    cursor: 'pointer',
-                  }}
-                >
-                  <Camera size={13} aria-hidden="true" />
-                </button>
-                <input
-                  ref={photoInputRef}
-                  type="file"
-                  accept="image/*"
-                  style={{ display: 'none' }}
-                  onChange={handlePhotoUpload}
-                />
-              </>
-            )}
-          </div>
-          <div style={{ flex: 1, minWidth: 220 }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-              <h1 style={{ margin: 0, fontSize: 28, fontWeight: 800, ...glowStyle(profile.usernameGlow) }}>
-                {profile.username}
-              </h1>
-              {profile.isVip && (
-                <span style={{ fontSize: 11, fontWeight: 800, padding: '3px 8px', borderRadius: 6, background: 'rgba(138,196,255,0.2)', color: '#9fd0ff' }}>
-                  VIP
-                </span>
+          {/* Banner Effect Particle Layer */}
+          {profile.bannerEffect && profile.bannerEffect !== 'none' && (
+            <BannerEffectRenderer effect={profile.bannerEffect} />
+          )}
+
+          {/* Change / Add Banner Button on Banner Top-Right */}
+          {isOwn && (
+            <>
+              <button
+                type="button"
+                className="pf-banner-change-btn"
+                onClick={() => bannerInputRef.current?.click()}
+              >
+                <Camera size={13} />
+                <span>{activeBanner ? 'Change banner' : 'Add banner'}</span>
+              </button>
+              <input
+                ref={bannerInputRef}
+                type="file"
+                accept="image/png,image/jpeg,image/webp,image/gif"
+                style={{ display: 'none' }}
+                onChange={handleBannerUpload}
+              />
+            </>
+          )}
+        </div>
+
+        {/* Separated Dark Profile Body Bar with Overlapping Avatar */}
+        <div className="pf-profile-body">
+          <div className="pf-profile-body__top">
+            <div className="pf-banner-avatar-wrap">
+              <AvatarBadge
+                username={profile.username}
+                avatar={profile.avatar}
+                color={profile.accentColor}
+                size={84}
+                decoration={profile.avatarDecoration}
+                frameStyle={profile.frameStyle}
+              />
+              {isOwn && (
+                <>
+                  <button
+                    type="button"
+                    className="pf-avatar-lg__cam"
+                    aria-label="Change photo"
+                    onClick={() => photoInputRef.current?.click()}
+                  >
+                    <Camera size={13} aria-hidden="true" />
+                  </button>
+                  <input
+                    ref={photoInputRef}
+                    type="file"
+                    accept="image/*"
+                    style={{ display: 'none' }}
+                    onChange={handlePhotoUpload}
+                  />
+                </>
               )}
             </div>
-            <div style={{ fontSize: 13.5, color: 'rgb(var(--c-text2))', marginTop: 2 }}>
-              {profile.handle} · Joined {profile.joinedAt}
-            </div>
-            <RichText
-              text={profile.bio}
-              mode="compact"
-              as="p"
-              style={{ margin: '10px 0 0', fontSize: 14, maxWidth: 520 }}
-            />
 
-            {/* Profile Action Buttons */}
-            {isOwn && (
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginTop: 14 }}>
-                <Link
-                  to="/settings#pf-profile"
-                  className="watch-pill"
-                  style={{ display: 'inline-flex', alignItems: 'center', gap: 6, height: 32, padding: '0 14px', fontSize: 12.5 }}
-                >
-                  <Edit3 size={13} />
-                  <span>Edit profile</span>
-                </Link>
-                <button
-                  type="button"
-                  className="watch-pill"
-                  onClick={() => setIsStyleModalOpen(true)}
-                  style={{ display: 'inline-flex', alignItems: 'center', gap: 6, height: 32, padding: '0 14px', fontSize: 12.5 }}
-                >
-                  <Sparkles size={13} />
-                  <span>Profile style</span>
-                </button>
-                <button
-                  type="button"
-                  className="watch-pill"
-                  onClick={handleCopyLink}
-                  style={{ display: 'inline-flex', alignItems: 'center', gap: 6, height: 32, padding: '0 14px', fontSize: 12.5 }}
-                >
-                  <Share2 size={13} />
-                  <span>Copy link</span>
-                </button>
+            <div className="pf-profile-body__identity">
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                <h1 className="pf-profile-body__name" style={glowStyle(profile.usernameGlow)}>
+                  {profile.username}
+                </h1>
+                {profile.isVip && (
+                  <span style={{ fontSize: 11, fontWeight: 800, padding: '3px 8px', borderRadius: 6, background: 'rgba(138,196,255,0.2)', color: '#9fd0ff' }}>
+                    VIP
+                  </span>
+                )}
               </div>
-            )}
-          </div>
-
-          <div style={{ minWidth: 210 }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12.5, fontWeight: 650, marginBottom: 6 }}>
-              <span>Level {profile.level}</span>
-              <span>{profile.xp.toLocaleString()} / {profile.nextLevelXp.toLocaleString()} XP</span>
-            </div>
-            <div className="yt-pmenu__level-track" style={{ height: 7 }}>
-              <span
-                className="yt-pmenu__level-fill"
-                style={{ width: `${Math.min(100, (profile.xp / profile.nextLevelXp) * 100)}%` }}
+              <div className="pf-profile-body__meta">
+                {profile.handle} · Joined {profile.joinedAt}
+              </div>
+              <RichText
+                text={profile.bio}
+                mode="compact"
+                as="p"
+                className="pf-profile-body__bio"
               />
+
+              {/* Profile Action Buttons */}
+              {isOwn && (
+                <div className="pf-profile-body__actions">
+                  <Link
+                    to="/settings#pf-profile"
+                    className="watch-pill"
+                    style={{ display: 'inline-flex', alignItems: 'center', gap: 6, height: 32, padding: '0 14px', fontSize: 12.5 }}
+                  >
+                    <Edit3 size={13} />
+                    <span>Edit profile</span>
+                  </Link>
+                  <button
+                    type="button"
+                    className="watch-pill"
+                    onClick={() => setIsStyleModalOpen(true)}
+                    style={{ display: 'inline-flex', alignItems: 'center', gap: 6, height: 32, padding: '0 14px', fontSize: 12.5 }}
+                  >
+                    <Sparkles size={13} />
+                    <span>Profile style</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="watch-pill"
+                    onClick={handleCopyLink}
+                    style={{ display: 'inline-flex', alignItems: 'center', gap: 6, height: 32, padding: '0 14px', fontSize: 12.5 }}
+                  >
+                    <Share2 size={13} />
+                    <span>Copy link</span>
+                  </button>
+                </div>
+              )}
             </div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginTop: 10, fontSize: 12, color: 'rgb(var(--c-text2))' }}>
-              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-                <Clock size={13} /> {Math.floor(watchTimeMinutes / 60)}h watched
-              </span>
-              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-                <Award size={13} /> 4 badges
-              </span>
+
+            <div className="pf-profile-body__xp">
+              <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12.5, fontWeight: 650, marginBottom: 6 }}>
+                <span>Level {profile.level}</span>
+                <span>{profile.xp.toLocaleString()} / {profile.nextLevelXp.toLocaleString()} XP</span>
+              </div>
+              <div className="yt-pmenu__level-track" style={{ height: 7 }}>
+                <span
+                  className="yt-pmenu__level-fill"
+                  style={{ width: `${Math.min(100, (profile.xp / profile.nextLevelXp) * 100)}%` }}
+                />
+              </div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginTop: 10, fontSize: 12, color: 'rgba(255, 255, 255, 0.7)' }}>
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                  <Clock size={13} /> {Math.floor(watchTimeMinutes / 60)}h watched
+                </span>
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                  <Award size={13} /> 4 badges
+                </span>
+              </div>
             </div>
           </div>
         </div>

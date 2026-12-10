@@ -64,6 +64,7 @@ const defaultCacheInvalidator: CacheInvalidator = {
   async invalidateRecentAiring() {
     await redisCache.delByPrefix('anime:recent-airing:');
     await redisCache.delByPrefix('anilist:recent-airing:');
+    await redisCache.delByPrefix('7anime:v1:homepage:feed:');
   },
 };
 

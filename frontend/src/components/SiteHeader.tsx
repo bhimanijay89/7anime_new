@@ -7,6 +7,7 @@ import {
   Calendar,
   Check,
   ChevronDown,
+  ChevronLeft,
   ChevronRight,
   Clock,
   Dices,
@@ -98,6 +99,10 @@ export const SiteHeader: React.FC<SiteHeaderProps> = ({
 
   const [moreOpen, setMoreOpen] = useState(false);
   const [optionsOpen, setOptionsOpen] = useState(false);
+  const [optionsSubView, setOptionsSubView] = useState<'main' | 'language' | 'font'>('main');
+  const [isMobileViewport, setIsMobileViewport] = useState(() =>
+    typeof window !== 'undefined' ? window.innerWidth <= 768 : false
+  );
   const [fontChoice, setFontChoice] = useState<FontChoiceId>(() => getSavedFontChoice());
   const [profileOpen, setProfileOpen] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
@@ -181,10 +186,14 @@ export const SiteHeader: React.FC<SiteHeaderProps> = ({
     };
 
     const rafId = window.requestAnimationFrame(measure);
-    window.addEventListener('resize', measure);
+    const onResize = () => {
+      measure();
+      setIsMobileViewport(window.innerWidth <= 768);
+    };
+    window.addEventListener('resize', onResize);
     return () => {
       window.cancelAnimationFrame(rafId);
-      window.removeEventListener('resize', measure);
+      window.removeEventListener('resize', onResize);
     };
   }, [location.pathname, location.search, locale]);
 
@@ -286,6 +295,9 @@ export const SiteHeader: React.FC<SiteHeaderProps> = ({
   const handleOptionsOpenChange = (nextOpen: boolean) => {
     if (nextOpen) {
       setMoreSideOffset(computeNavBottomOffset(moreTriggerRef.current));
+      setOptionsSubView('main');
+    } else {
+      setOptionsSubView('main');
     }
     setOptionsOpen(nextOpen);
   };
@@ -404,7 +416,7 @@ export const SiteHeader: React.FC<SiteHeaderProps> = ({
             variant="clear"
             transparency={0.18}
             blur={18}
-            className="!w-[42px] !h-[42px] !min-w-[42px] !px-0"
+            className="!w-[36px] !h-[36px] !min-w-[36px] md:!w-[42px] md:!h-[42px] md:!min-w-[42px] !px-0"
             aria-label="Episode notifications"
             title="Episode notifications"
           >
@@ -482,7 +494,7 @@ export const SiteHeader: React.FC<SiteHeaderProps> = ({
               variant="clear"
               transparency={0.18}
               blur={18}
-              className="!w-[42px] !h-[42px] !min-w-[42px] !px-0"
+              className="!w-[36px] !h-[36px] !min-w-[36px] md:!w-[42px] md:!h-[42px] md:!min-w-[42px] !px-0"
               aria-label="More options"
               title="More"
             >
@@ -496,144 +508,258 @@ export const SiteHeader: React.FC<SiteHeaderProps> = ({
               scrollMode="full"
               className="lg-glass-menu-panel !w-[288px] !p-2"
             >
-              <GlassMenuGroup>
-                <GlassMenuGroupLabel>{t('menu.explore')}</GlassMenuGroupLabel>
-                <GlassMenuItem className="yt-mmenu__row" onSelect={() => navigate('/schedule')}>
-                  <Calendar size={16} />
-                  <span className="yt-mmenu__label">{t('nav.schedule')}</span>
-                </GlassMenuItem>
-                <GlassMenuItem className="yt-mmenu__row" onSelect={() => navigate('/genres')}>
-                  <LayoutGrid size={16} />
-                  <span className="yt-mmenu__label">{t('nav.genres')}</span>
-                </GlassMenuItem>
-                <GlassMenuItem className="yt-mmenu__row" onSelect={() => navigate('/leaderboard')}>
-                  <Trophy size={16} />
-                  <span className="yt-mmenu__label">{t('nav.leaderboard')}</span>
-                </GlassMenuItem>
-                <GlassMenuItem className="yt-mmenu__row" onSelect={rollRandomAnime}>
-                  <Dices size={16} />
-                  <span className="yt-mmenu__label">{t('menu.rollRandom')}</span>
-                </GlassMenuItem>
-              </GlassMenuGroup>
-
-              <GlassMenuSeparator />
-
-              <GlassMenuGroup>
-                <GlassMenuGroupLabel>{t('menu.tools')}</GlassMenuGroupLabel>
-                <GlassMenuItem
-                  className="yt-mmenu__row"
-                  onSelect={() => {
-                    showToast('Use your browser "Add to Home Screen" / Install App menu');
-                  }}
-                >
-                  <Download size={16} />
-                  <span className="yt-mmenu__label">{t('menu.installApp')}</span>
-                </GlassMenuItem>
-              </GlassMenuGroup>
-
-              <GlassMenuSeparator />
-
-              <GlassMenuGroup>
-                <GlassMenuGroupLabel>{t('menu.preferences')}</GlassMenuGroupLabel>
-                <GlassMenuSub>
-                  <GlassMenuSubTrigger className="yt-mmenu__row">
-                    <Globe size={16} />
-                    <span className="yt-mmenu__label">{t('menu.language')}</span>
-                    <span className="yt-mmenu__value">
-                      <span>{localeEntry.label}</span>
-                      <ChevronRight size={14} />
-                    </span>
-                  </GlassMenuSubTrigger>
-                  <GlassMenuSubContent
-                    side="left"
-                    align="start"
-                    sideOffset={10}
-                    collisionPadding={16}
-                    className="lg-menu-subcontent !p-2"
+              {isMobileViewport && optionsSubView === 'language' ? (
+                <GlassMenuGroup>
+                  <button
+                    type="button"
+                    className="yt-mmenu__row lg-menu-drill-back"
+                    onClick={() => setOptionsSubView('main')}
                   >
-                    <div className="yt-mmenu__heading">{t('menu.chooseLanguage')}</div>
-                    <GlassMenuRadioGroup
-                      value={locale}
-                      onValueChange={(nextLocale) => {
-                        setLocale(nextLocale as typeof locale);
+                    <ChevronLeft size={16} />
+                    <span className="yt-mmenu__label">{t('menu.chooseLanguage')}</span>
+                  </button>
+                  <GlassMenuSeparator />
+                  <GlassMenuRadioGroup
+                    value={locale}
+                    onValueChange={(nextLocale) => {
+                      setLocale(nextLocale as typeof locale);
+                    }}
+                  >
+                    {locales.map((loc) => {
+                      const checked = loc.tag === locale;
+                      return (
+                        <GlassMenuRadioItem
+                          key={loc.tag}
+                          value={loc.tag}
+                          closeOnSelect={false}
+                          className="yt-mmenu__row yt-mmenu__row--choice"
+                        >
+                          <span className="yt-mmenu__tick">
+                            {checked ? <Check size={14} /> : null}
+                          </span>
+                          <span className="yt-mmenu__label">{loc.label}</span>
+                          <span className="yt-mmenu__value">{loc.tag}</span>
+                        </GlassMenuRadioItem>
+                      );
+                    })}
+                  </GlassMenuRadioGroup>
+                </GlassMenuGroup>
+              ) : isMobileViewport && optionsSubView === 'font' ? (
+                <GlassMenuGroup>
+                  <button
+                    type="button"
+                    className="yt-mmenu__row lg-menu-drill-back"
+                    onClick={() => setOptionsSubView('main')}
+                  >
+                    <ChevronLeft size={16} />
+                    <span className="yt-mmenu__label">Font Style</span>
+                  </button>
+                  <GlassMenuSeparator />
+                  <GlassMenuRadioGroup
+                    value={fontChoice}
+                    onValueChange={(nextFont) => {
+                      const fontId = nextFont as FontChoiceId;
+                      applyFontPreference(fontId);
+                      setFontChoice(fontId);
+                      showToast(`Font changed to ${getFontOption(fontId).label}`);
+                    }}
+                  >
+                    {FONT_OPTIONS.map((opt) => {
+                      const checked = opt.id === fontChoice;
+                      return (
+                        <GlassMenuRadioItem
+                          key={opt.id}
+                          value={opt.id}
+                          closeOnSelect={false}
+                          className="yt-mmenu__row yt-mmenu__row--choice"
+                        >
+                          <span className="yt-mmenu__tick">
+                            {checked ? <Check size={14} /> : null}
+                          </span>
+                          <span
+                            className="yt-mmenu__label"
+                            style={{ fontFamily: opt.fontFamily }}
+                          >
+                            {opt.label}
+                          </span>
+                        </GlassMenuRadioItem>
+                      );
+                    })}
+                  </GlassMenuRadioGroup>
+                </GlassMenuGroup>
+              ) : (
+                <>
+                  <GlassMenuGroup>
+                    <GlassMenuGroupLabel>{t('menu.explore')}</GlassMenuGroupLabel>
+                    <GlassMenuItem className="yt-mmenu__row" onSelect={() => navigate('/schedule')}>
+                      <Calendar size={16} />
+                      <span className="yt-mmenu__label">{t('nav.schedule')}</span>
+                    </GlassMenuItem>
+                    <GlassMenuItem className="yt-mmenu__row" onSelect={() => navigate('/genres')}>
+                      <LayoutGrid size={16} />
+                      <span className="yt-mmenu__label">{t('nav.genres')}</span>
+                    </GlassMenuItem>
+                    <GlassMenuItem className="yt-mmenu__row" onSelect={() => navigate('/leaderboard')}>
+                      <Trophy size={16} />
+                      <span className="yt-mmenu__label">{t('nav.leaderboard')}</span>
+                    </GlassMenuItem>
+                    <GlassMenuItem className="yt-mmenu__row" onSelect={rollRandomAnime}>
+                      <Dices size={16} />
+                      <span className="yt-mmenu__label">{t('menu.rollRandom')}</span>
+                    </GlassMenuItem>
+                  </GlassMenuGroup>
+
+                  <GlassMenuSeparator />
+
+                  <GlassMenuGroup>
+                    <GlassMenuGroupLabel>{t('menu.tools')}</GlassMenuGroupLabel>
+                    <GlassMenuItem
+                      className="yt-mmenu__row"
+                      onSelect={() => {
+                        showToast('Use your browser "Add to Home Screen" / Install App menu');
                       }}
                     >
-                      {locales.map((loc) => {
-                        const checked = loc.tag === locale;
-                        return (
-                          <GlassMenuRadioItem
-                            key={loc.tag}
-                            value={loc.tag}
-                            className="yt-mmenu__row yt-mmenu__row--choice"
-                          >
-                            <span className="yt-mmenu__tick">
-                              {checked ? <Check size={14} /> : null}
-                            </span>
-                            <span className="yt-mmenu__label">{loc.label}</span>
-                            <span className="yt-mmenu__value">{loc.tag}</span>
-                          </GlassMenuRadioItem>
-                        );
-                      })}
-                    </GlassMenuRadioGroup>
-                  </GlassMenuSubContent>
-                </GlassMenuSub>
+                      <Download size={16} />
+                      <span className="yt-mmenu__label">{t('menu.installApp')}</span>
+                    </GlassMenuItem>
+                  </GlassMenuGroup>
 
-                <GlassMenuSub>
-                  <GlassMenuSubTrigger className="yt-mmenu__row">
-                    <Type size={16} />
-                    <span className="yt-mmenu__label">Font style</span>
-                    <span className="yt-mmenu__value">
-                      <span>{getFontOption(fontChoice).label.split('/')[0].trim()}</span>
-                      <ChevronRight size={14} />
-                    </span>
-                  </GlassMenuSubTrigger>
-                  <GlassMenuSubContent
-                    side="left"
-                    align="start"
-                    sideOffset={10}
-                    collisionPadding={16}
-                    className="lg-menu-subcontent !p-2"
-                  >
-                    <div className="yt-mmenu__heading">Font Style</div>
-                    <GlassMenuRadioGroup
-                      value={fontChoice}
-                      onValueChange={(nextFont) => {
-                        const fontId = nextFont as FontChoiceId;
-                        applyFontPreference(fontId);
-                        setFontChoice(fontId);
-                        showToast(`Font changed to ${getFontOption(fontId).label}`);
-                      }}
-                    >
-                      {FONT_OPTIONS.map((opt) => {
-                        const checked = opt.id === fontChoice;
-                        return (
-                          <GlassMenuRadioItem
-                            key={opt.id}
-                            value={opt.id}
-                            closeOnSelect={false}
-                            className="yt-mmenu__row yt-mmenu__row--choice"
-                          >
-                            <span className="yt-mmenu__tick">
-                              {checked ? <Check size={14} /> : null}
+                  <GlassMenuSeparator />
+
+                  <GlassMenuGroup>
+                    <GlassMenuGroupLabel>{t('menu.preferences')}</GlassMenuGroupLabel>
+                    {isMobileViewport ? (
+                      <>
+                        <button
+                          type="button"
+                          className="yt-mmenu__row lg-menu-drill-btn"
+                          onClick={() => setOptionsSubView('language')}
+                        >
+                          <Globe size={16} />
+                          <span className="yt-mmenu__label">{t('menu.language')}</span>
+                          <span className="yt-mmenu__value">
+                            <span>{localeEntry.label}</span>
+                            <ChevronRight size={14} />
+                          </span>
+                        </button>
+                        <button
+                          type="button"
+                          className="yt-mmenu__row lg-menu-drill-btn"
+                          onClick={() => setOptionsSubView('font')}
+                        >
+                          <Type size={16} />
+                          <span className="yt-mmenu__label">Font style</span>
+                          <span className="yt-mmenu__value">
+                            <span>{getFontOption(fontChoice).label.split('/')[0].trim()}</span>
+                            <ChevronRight size={14} />
+                          </span>
+                        </button>
+                      </>
+                    ) : (
+                      <>
+                        <GlassMenuSub>
+                          <GlassMenuSubTrigger className="yt-mmenu__row">
+                            <Globe size={16} />
+                            <span className="yt-mmenu__label">{t('menu.language')}</span>
+                            <span className="yt-mmenu__value">
+                              <span>{localeEntry.label}</span>
+                              <ChevronRight size={14} />
                             </span>
-                            <span
-                              className="yt-mmenu__label"
-                              style={{ fontFamily: opt.fontFamily }}
+                          </GlassMenuSubTrigger>
+                          <GlassMenuSubContent
+                            side="left"
+                            align="start"
+                            sideOffset={10}
+                            collisionPadding={16}
+                            className="lg-menu-subcontent !p-2"
+                          >
+                            <div className="yt-mmenu__heading">{t('menu.chooseLanguage')}</div>
+                            <GlassMenuRadioGroup
+                              value={locale}
+                              onValueChange={(nextLocale) => {
+                                setLocale(nextLocale as typeof locale);
+                              }}
                             >
-                              {opt.label}
-                            </span>
-                          </GlassMenuRadioItem>
-                        );
-                      })}
-                    </GlassMenuRadioGroup>
-                  </GlassMenuSubContent>
-                </GlassMenuSub>
+                              {locales.map((loc) => {
+                                const checked = loc.tag === locale;
+                                return (
+                                  <GlassMenuRadioItem
+                                    key={loc.tag}
+                                    value={loc.tag}
+                                    className="yt-mmenu__row yt-mmenu__row--choice"
+                                  >
+                                    <span className="yt-mmenu__tick">
+                                      {checked ? <Check size={14} /> : null}
+                                    </span>
+                                    <span className="yt-mmenu__label">{loc.label}</span>
+                                    <span className="yt-mmenu__value">{loc.tag}</span>
+                                  </GlassMenuRadioItem>
+                                );
+                              })}
+                            </GlassMenuRadioGroup>
+                          </GlassMenuSubContent>
+                        </GlassMenuSub>
 
-                <GlassMenuItem className="yt-mmenu__row" onSelect={() => navigate('/settings')}>
-                  <Settings size={16} />
-                  <span className="yt-mmenu__label">{t('nav.settings')}</span>
-                </GlassMenuItem>
-              </GlassMenuGroup>
+                        <GlassMenuSub>
+                          <GlassMenuSubTrigger className="yt-mmenu__row">
+                            <Type size={16} />
+                            <span className="yt-mmenu__label">Font style</span>
+                            <span className="yt-mmenu__value">
+                              <span>{getFontOption(fontChoice).label.split('/')[0].trim()}</span>
+                              <ChevronRight size={14} />
+                            </span>
+                          </GlassMenuSubTrigger>
+                          <GlassMenuSubContent
+                            side="left"
+                            align="start"
+                            sideOffset={10}
+                            collisionPadding={16}
+                            className="lg-menu-subcontent !p-2"
+                          >
+                            <div className="yt-mmenu__heading">Font Style</div>
+                            <GlassMenuRadioGroup
+                              value={fontChoice}
+                              onValueChange={(nextFont) => {
+                                const fontId = nextFont as FontChoiceId;
+                                applyFontPreference(fontId);
+                                setFontChoice(fontId);
+                                showToast(`Font changed to ${getFontOption(fontId).label}`);
+                              }}
+                            >
+                              {FONT_OPTIONS.map((opt) => {
+                                const checked = opt.id === fontChoice;
+                                return (
+                                  <GlassMenuRadioItem
+                                    key={opt.id}
+                                    value={opt.id}
+                                    closeOnSelect={false}
+                                    className="yt-mmenu__row yt-mmenu__row--choice"
+                                  >
+                                    <span className="yt-mmenu__tick">
+                                      {checked ? <Check size={14} /> : null}
+                                    </span>
+                                    <span
+                                      className="yt-mmenu__label"
+                                      style={{ fontFamily: opt.fontFamily }}
+                                    >
+                                      {opt.label}
+                                    </span>
+                                  </GlassMenuRadioItem>
+                                );
+                              })}
+                            </GlassMenuRadioGroup>
+                          </GlassMenuSubContent>
+                        </GlassMenuSub>
+                      </>
+                    )}
+
+                    <GlassMenuItem className="yt-mmenu__row" onSelect={() => navigate('/settings')}>
+                      <Settings size={16} />
+                      <span className="yt-mmenu__label">{t('nav.settings')}</span>
+                    </GlassMenuItem>
+                  </GlassMenuGroup>
+                </>
+              )}
 
               <GlassMenuSeparator />
 
@@ -679,7 +805,7 @@ export const SiteHeader: React.FC<SiteHeaderProps> = ({
               variant="clear"
               transparency={0.18}
               blur={18}
-              className="yt-pmenu__trigger !h-[42px] !w-[42px] !p-0 md:!w-auto md:!pl-[6px] md:!pr-[14px]"
+              className="yt-pmenu__trigger !h-[36px] !w-[36px] !min-w-[36px] !p-0 md:!h-[42px] md:!w-auto md:!min-w-0 md:!pl-[6px] md:!pr-[14px]"
               aria-label="Account menu"
             >
               <AvatarBadge

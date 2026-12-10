@@ -47,6 +47,9 @@ animeRouter.get('/recent-airing', AnimeController.getRecentAiring);
 // Weekly Airing Schedule
 animeRouter.get('/schedule', AnimeController.getWeeklySchedule);
 
+// Shared homepage sections feed (cached in Redis for 4 days across all visitors)
+animeRouter.get('/feed', AnimeController.getHomepageFeed);
+
 // Search anime catalog
 animeRouter.get('/search', AnimeController.search);
 
