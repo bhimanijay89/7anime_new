@@ -1123,10 +1123,15 @@
 }
 
 .lg-upcoming__arrow {
-  width: 36px !important;
-  height: 36px !important;
-  min-width: 36px !important;
-  min-height: 36px !important;
+  width: 40px !important;
+  height: 40px !important;
+  min-width: 40px !important;
+  max-width: 40px !important;
+  min-height: 40px !important;
+  max-height: 40px !important;
+  flex: 0 0 40px !important;
+  flex-shrink: 0 !important;
+  aspect-ratio: 1 / 1 !important;
   padding: 0 !important;
   border-radius: 9999px !important;
   display: inline-flex !important;
@@ -1234,7 +1239,12 @@
     width: 34px !important;
     height: 34px !important;
     min-width: 34px !important;
+    max-width: 34px !important;
     min-height: 34px !important;
+    max-height: 34px !important;
+    flex: 0 0 34px !important;
+    flex-shrink: 0 !important;
+    aspect-ratio: 1 / 1 !important;
   }
 }
 
@@ -1634,7 +1644,18 @@
   -webkit-backdrop-filter: none !important;
 }
 
-/* Navbar right action row alignment & exact 42px CrystalGlass sizing */
+/* Permanent 1:1 Perfect Circle Geometry on All Circular Icon Buttons */
+.lg-crystal-btn--icon {
+  flex-shrink: 0 !important;
+  aspect-ratio: 1 / 1 !important;
+  border-radius: 9999px !important;
+  padding: 0 !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+}
+
+/* Navbar right action row alignment & exact 42px CrystalGlass sizing (Desktop > 768px) */
 .sitebar__actions {
   display: inline-flex !important;
   align-items: center !important;
@@ -1642,11 +1663,20 @@
 }
 
 .sitebar .lg-menu-trigger:not(.yt-pmenu__trigger) {
+  flex: 0 0 42px !important;
+  flex-shrink: 0 !important;
   width: 42px !important;
   height: 42px !important;
   min-width: 42px !important;
+  max-width: 42px !important;
+  min-height: 42px !important;
+  max-height: 42px !important;
+  aspect-ratio: 1 / 1 !important;
   padding: 0 !important;
   border-radius: 9999px !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
 }
 
 .sitebar .yt-pmenu__trigger {
@@ -1657,12 +1687,143 @@
   gap: 8px !important;
 }
 
+.sitebar .yt-signin {
+  height: 42px !important;
+  padding: 0 16px !important;
+  border-radius: 9999px !important;
+}
+
+/* Home Hero + Detail Hero action row (Play & Watch now pills untouched; icons locked 1:1 46px / 40px arrows) */
+.spot .actions,
+.spot-hero-actions {
+  display: flex !important;
+  flex-wrap: wrap;
+  align-items: center !important;
+  justify-content: flex-start;
+  gap: 12px !important;
+}
+
+.spot-hero-play {
+  height: 46px !important;
+  min-height: 46px !important;
+  padding: 0 24px !important;
+  border-radius: 9999px !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  gap: 8px !important;
+  font-size: 16px !important;
+  font-weight: 700 !important;
+}
+
+.spot-hero-circle:not(.has-status-pill),
+.spot-hero-actions .hero-library-status-trigger:not(.has-status-pill) {
+  flex: 0 0 46px !important;
+  flex-shrink: 0 !important;
+  width: 46px !important;
+  height: 46px !important;
+  min-width: 46px !important;
+  max-width: 46px !important;
+  min-height: 46px !important;
+  max-height: 46px !important;
+  aspect-ratio: 1 / 1 !important;
+  padding: 0 !important;
+  border-radius: 9999px !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+}
+
+.spot-hero-circle.has-status-pill,
+.hero-library-status-trigger.has-status-pill {
+  flex: 0 0 auto;
+  height: 46px !important;
+  min-height: 46px !important;
+  border-radius: 9999px !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+}
+
+.spot-nav .spot-nav-btn {
+  flex: 0 0 40px !important;
+  flex-shrink: 0 !important;
+  width: 40px !important;
+  height: 40px !important;
+  min-width: 40px !important;
+  max-width: 40px !important;
+  min-height: 40px !important;
+  max-height: 40px !important;
+  aspect-ratio: 1 / 1 !important;
+  padding: 0 !important;
+  border-radius: 9999px !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+}
+
+.detail-hero-actions {
+  display: flex !important;
+  flex-wrap: wrap;
+  align-items: center !important;
+  justify-content: flex-start;
+  gap: 12px !important;
+  width: 100%;
+}
+
+.detail-hero-actions .detail-hero-watch-btn {
+  height: 46px !important;
+  min-height: 46px !important;
+  padding: 0 24px !important;
+  border-radius: 9999px !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  gap: 8px !important;
+}
+
+.detail-hero-actions .detail-action-circle:not(.has-status-pill) {
+  flex: 0 0 46px !important;
+  flex-shrink: 0 !important;
+  width: 46px !important;
+  height: 46px !important;
+  min-width: 46px !important;
+  max-width: 46px !important;
+  min-height: 46px !important;
+  max-height: 46px !important;
+  aspect-ratio: 1 / 1 !important;
+  padding: 0 !important;
+  border-radius: 9999px !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+}
+
+.detail-hero-actions .detail-hero-like-pill,
+.detail-hero-actions .hero-library-status-trigger.has-status-pill {
+  height: 46px !important;
+  min-height: 46px !important;
+  padding: 0 18px !important;
+  border-radius: 9999px !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  gap: 6px !important;
+}
+
+/* Mobile 1:1 Circle Geometry (placed AFTER desktop rules so cascade never overrides) */
 @media (max-width: 768px) {
   .sitebar .lg-menu-trigger:not(.yt-pmenu__trigger),
   .sitebar .yt-pmenu__trigger {
+    flex: 0 0 36px !important;
+    flex-shrink: 0 !important;
     width: 36px !important;
     height: 36px !important;
     min-width: 36px !important;
+    max-width: 36px !important;
+    min-height: 36px !important;
+    max-height: 36px !important;
+    aspect-ratio: 1 / 1 !important;
     padding: 0 !important;
     gap: 0 !important;
     border-radius: 9999px !important;
@@ -1702,150 +1863,49 @@
   }
 
   .spot .actions,
-  .spot-hero-actions {
+  .spot-hero-actions,
+  .detail-hero-actions {
     gap: 8px !important;
-  }
-
-  .spot-hero-play {
-    height: 38px !important;
-    min-height: 38px !important;
-    padding: 0 18px !important;
-    font-size: 13px !important;
   }
 
   .spot-hero-circle:not(.has-status-pill),
   .spot-hero-actions .hero-library-status-trigger:not(.has-status-pill),
-  .spot-nav .spot-nav-btn {
+  .spot-nav .spot-nav-btn,
+  .detail-hero-actions .detail-action-circle:not(.has-status-pill),
+  .detail-back-circle {
+    flex: 0 0 38px !important;
+    flex-shrink: 0 !important;
     width: 38px !important;
     height: 38px !important;
     min-width: 38px !important;
+    max-width: 38px !important;
     min-height: 38px !important;
+    max-height: 38px !important;
+    aspect-ratio: 1 / 1 !important;
     padding: 0 !important;
+    border-radius: 9999px !important;
+    display: inline-flex !important;
+    align-items: center !important;
+    justify-content: center !important;
   }
 
   .spot-hero-circle:not(.has-status-pill) svg,
   .spot-hero-actions .hero-library-status-trigger:not(.has-status-pill) svg,
-  .spot-nav .spot-nav-btn svg {
+  .spot-nav .spot-nav-btn svg,
+  .detail-hero-actions .detail-action-circle:not(.has-status-pill) svg {
     width: 15px !important;
     height: 15px !important;
   }
 
   .spot-hero-circle.has-status-pill,
-  .hero-library-status-trigger.has-status-pill {
+  .hero-library-status-trigger.has-status-pill,
+  .detail-hero-actions .detail-hero-like-pill,
+  .detail-hero-actions .hero-library-status-trigger.has-status-pill {
     height: 38px !important;
     min-height: 38px !important;
     padding: 0 14px !important;
     font-size: 13px !important;
   }
-}
-
-.sitebar .yt-signin {
-  height: 42px !important;
-  padding: 0 16px !important;
-  border-radius: 9999px !important;
-}
-
-/* Home Hero + Detail Hero action row exact 46px height, horizontal baseline & 44px carousel arrows */
-.spot .actions,
-.spot-hero-actions {
-  display: flex !important;
-  flex-wrap: wrap;
-  align-items: center !important;
-  justify-content: flex-start;
-  gap: 12px !important;
-}
-
-.spot-hero-play {
-  height: 46px !important;
-  min-height: 46px !important;
-  padding: 0 24px !important;
-  border-radius: 9999px !important;
-  display: inline-flex !important;
-  align-items: center !important;
-  justify-content: center !important;
-  gap: 8px !important;
-  font-size: 16px !important;
-  font-weight: 700 !important;
-}
-
-.spot-hero-circle:not(.has-status-pill),
-.spot-hero-actions .hero-library-status-trigger:not(.has-status-pill) {
-  flex: 0 0 auto;
-  width: 46px !important;
-  height: 46px !important;
-  min-width: 46px !important;
-  min-height: 46px !important;
-  padding: 0 !important;
-  border-radius: 9999px !important;
-  display: inline-flex !important;
-  align-items: center !important;
-  justify-content: center !important;
-}
-
-.spot-hero-circle.has-status-pill,
-.hero-library-status-trigger.has-status-pill {
-  flex: 0 0 auto;
-  height: 46px !important;
-  min-height: 46px !important;
-  border-radius: 9999px !important;
-  display: inline-flex !important;
-  align-items: center !important;
-  justify-content: center !important;
-}
-
-.spot-nav .spot-nav-btn {
-  width: 44px !important;
-  height: 44px !important;
-  min-width: 44px !important;
-  padding: 0 !important;
-  border-radius: 9999px !important;
-  display: inline-flex !important;
-  align-items: center !important;
-  justify-content: center !important;
-}
-
-.detail-hero-actions {
-  display: flex !important;
-  flex-wrap: wrap;
-  align-items: center !important;
-  justify-content: flex-start;
-  gap: 12px !important;
-  width: 100%;
-}
-
-.detail-hero-actions .detail-hero-watch-btn {
-  height: 46px !important;
-  min-height: 46px !important;
-  padding: 0 24px !important;
-  border-radius: 9999px !important;
-  display: inline-flex !important;
-  align-items: center !important;
-  justify-content: center !important;
-  gap: 8px !important;
-}
-
-.detail-hero-actions .detail-action-circle:not(.has-status-pill) {
-  width: 46px !important;
-  height: 46px !important;
-  min-width: 46px !important;
-  min-height: 46px !important;
-  padding: 0 !important;
-  border-radius: 9999px !important;
-  display: inline-flex !important;
-  align-items: center !important;
-  justify-content: center !important;
-}
-
-.detail-hero-actions .detail-hero-like-pill,
-.detail-hero-actions .hero-library-status-trigger.has-status-pill {
-  height: 46px !important;
-  min-height: 46px !important;
-  padding: 0 18px !important;
-  border-radius: 9999px !important;
-  display: inline-flex !important;
-  align-items: center !important;
-  justify-content: center !important;
-  gap: 6px !important;
 }
 
 /* Unified Dark Translucent Glass Triggers (Browse / Home / Library / Watch) */

@@ -493,7 +493,7 @@ export const HomePage: React.FC = () => {
                   transparency={0.18}
                   blur={18}
                   pull={true}
-                  className="spot-hero-circle !w-[38px] !h-[38px] !min-w-[38px] md:!w-[46px] md:!h-[46px] md:!min-w-[46px] !px-0"
+                  className="spot-hero-circle !w-[38px] !h-[38px] !min-w-[38px] !max-w-[38px] md:!w-[46px] md:!h-[46px] md:!min-w-[46px] md:!max-w-[46px] !px-0"
                 >
                   <Link
                     to={`/anime/${activeSlide.routeId}`}
@@ -513,7 +513,7 @@ export const HomePage: React.FC = () => {
               size="icon"
               transparency={0.18}
               blur={18}
-              className="spot-nav-btn !w-[38px] !h-[38px] !min-w-[38px] md:!w-[44px] md:!h-[44px] md:!min-w-[44px] !px-0"
+              className="spot-nav-btn !w-[38px] !h-[38px] !min-w-[38px] !max-w-[38px] md:!w-[40px] md:!h-[40px] md:!min-w-[40px] md:!max-w-[40px] !px-0"
               aria-label="Previous spotlight"
               onClick={prevSlide}
             >
@@ -525,7 +525,7 @@ export const HomePage: React.FC = () => {
               size="icon"
               transparency={0.18}
               blur={18}
-              className="spot-nav-btn !w-[38px] !h-[38px] !min-w-[38px] md:!w-[44px] md:!h-[44px] md:!min-w-[44px] !px-0"
+              className="spot-nav-btn !w-[38px] !h-[38px] !min-w-[38px] !max-w-[38px] md:!w-[40px] md:!h-[40px] md:!min-w-[40px] md:!max-w-[40px] !px-0"
               aria-label="Next spotlight"
               onClick={nextSlide}
             >

@@ -147,6 +147,7 @@ export function CrystalGlassButton({
   const classes = [
     'lg-crystal-btn',
     `lg-crystal-btn--${resolvedVariant}`,
+    size === 'icon' ? 'lg-crystal-btn--icon' : '',
     pull ? 'lg-crystal-btn--pull' : '',
     'inline-flex shrink-0 cursor-pointer items-center justify-center font-semibold whitespace-nowrap select-none outline-none focus-visible:ring-2 focus-visible:ring-[#3291FF] focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-40 aria-disabled:opacity-40 [&_svg]:shrink-0',
     corners,

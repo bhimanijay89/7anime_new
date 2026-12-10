@@ -416,7 +416,7 @@ export const SiteHeader: React.FC<SiteHeaderProps> = ({
             variant="clear"
             transparency={0.18}
             blur={18}
-            className="!w-[36px] !h-[36px] !min-w-[36px] md:!w-[42px] md:!h-[42px] md:!min-w-[42px] !px-0"
+            className="!w-[36px] !h-[36px] !min-w-[36px] !max-w-[36px] md:!w-[42px] md:!h-[42px] md:!min-w-[42px] md:!max-w-[42px] !px-0"
             aria-label="Episode notifications"
             title="Episode notifications"
           >
@@ -494,7 +494,7 @@ export const SiteHeader: React.FC<SiteHeaderProps> = ({
               variant="clear"
               transparency={0.18}
               blur={18}
-              className="!w-[36px] !h-[36px] !min-w-[36px] md:!w-[42px] md:!h-[42px] md:!min-w-[42px] !px-0"
+              className="!w-[36px] !h-[36px] !min-w-[36px] !max-w-[36px] md:!w-[42px] md:!h-[42px] md:!min-w-[42px] md:!max-w-[42px] !px-0"
               aria-label="More options"
               title="More"
             >
@@ -805,7 +805,7 @@ export const SiteHeader: React.FC<SiteHeaderProps> = ({
               variant="clear"
               transparency={0.18}
               blur={18}
-              className="yt-pmenu__trigger !h-[36px] !w-[36px] !min-w-[36px] !p-0 md:!h-[42px] md:!w-auto md:!min-w-0 md:!pl-[6px] md:!pr-[14px]"
+              className="yt-pmenu__trigger !h-[36px] !w-[36px] !min-w-[36px] !max-w-[36px] !p-0 md:!h-[42px] md:!w-auto md:!min-w-0 md:!max-w-none md:!pl-[6px] md:!pr-[14px]"
               aria-label="Account menu"
             >
               <AvatarBadge

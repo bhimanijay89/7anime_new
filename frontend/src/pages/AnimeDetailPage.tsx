@@ -794,7 +794,7 @@ export const AnimeDetailPage: React.FC = () => {
                 size="icon"
                 transparency={0.18}
                 blur={18}
-                className={`detail-action-circle !w-[46px] !h-[46px] !min-w-[46px] !px-0${notifyOn ? ' is-alert-active' : ''}`}
+                className={`detail-action-circle !w-[38px] !h-[38px] !min-w-[38px] !max-w-[38px] md:!w-[46px] md:!h-[46px] md:!min-w-[46px] md:!max-w-[46px] !px-0${notifyOn ? ' is-alert-active' : ''}`}
                 aria-pressed={notifyOn}
                 aria-label="Episode notifications"
                 title={notifyOn ? 'Notifying' : 'Notify'}
@@ -836,7 +836,7 @@ export const AnimeDetailPage: React.FC = () => {
                 size="icon"
                 transparency={0.18}
                 blur={18}
-                className="detail-action-circle !w-[46px] !h-[46px] !min-w-[46px] !px-0"
+                className="detail-action-circle !w-[38px] !h-[38px] !min-w-[38px] !max-w-[38px] md:!w-[46px] md:!h-[46px] md:!min-w-[46px] md:!max-w-[46px] !px-0"
                 aria-label="Share anime"
                 title="Share"
                 onClick={() => {
@@ -854,7 +854,7 @@ export const AnimeDetailPage: React.FC = () => {
                   size="icon"
                   transparency={0.18}
                   blur={18}
-                  className="detail-action-circle !w-[46px] !h-[46px] !min-w-[46px] !px-0"
+                  className="detail-action-circle !w-[38px] !h-[38px] !min-w-[38px] !max-w-[38px] md:!w-[46px] md:!h-[46px] md:!min-w-[46px] md:!max-w-[46px] !px-0"
                 >
                   <a
                     href={`https://www.imdb.com/title/${resolvedAnime.externalIds.imdbId}`}

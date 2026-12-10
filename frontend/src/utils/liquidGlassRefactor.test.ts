@@ -159,7 +159,8 @@ test('Navbar GlassMenu & Hero triggers strip black WebGL canvas, render via Crys
   assert.match(lgCss, /\.sitebar \.lg-menu-trigger\[aria-expanded='true'\]/);
   assert.match(lgCss, /\.spot-hero-play[\s\S]*?height:\s*46px !important/);
   assert.match(lgCss, /\.detail-hero-actions \.detail-hero-watch-btn[\s\S]*?height:\s*46px !important/);
-  assert.match(lgCss, /\.spot-nav \.spot-nav-btn[\s\S]*?width:\s*44px !important;\s*height:\s*44px !important/);
+  assert.match(lgCss, /\.spot-nav \.spot-nav-btn[\s\S]*?width:\s*40px !important;\s*height:\s*40px !important/);
+  assert.match(lgCss, /\.lg-crystal-btn--icon[\s\S]*?aspect-ratio:\s*1 \/ 1 !important/);
   assert.match(lgCss, /min-width:\s*240px !important/);
   assert.match(lgCss, /max-width:\s*min\(340px,\s*calc\(100vw - 32px\)\)/);
   assert.match(lgCss, /min-width:\s*244px !important/);
@@ -217,8 +218,9 @@ test('Footer removes Watch Together, HomePage locks Newest Comments, UpcomingCar
   assert.match(lgCss, /min-height:\s*340px/);
   assert.match(lgCss, /min-height:\s*295px/);
   assert.match(lgCss, /padding-right:\s*112px/);
-  assert.match(lgCss, /width:\s*36px !important;\s*height:\s*36px !important/);
+  assert.match(lgCss, /width:\s*40px !important;\s*height:\s*40px !important/);
   assert.match(lgCss, /width:\s*34px !important;\s*height:\s*34px !important/);
+  assert.match(lgCss, /@media \(max-width:\s*768px\)[\s\S]*?width:\s*36px !important;\s*height:\s*36px !important/);
   assert.match(layoutCss, /@media \(max-width:\s*768px\)/);
   assert.match(layoutCss, /width:\s*min\(92vw,\s*440px\);\s*height:\s*60px/);
   assert.match(layoutCss, /rgba\(12,\s*15,\s*24,\s*0\.54\)/);

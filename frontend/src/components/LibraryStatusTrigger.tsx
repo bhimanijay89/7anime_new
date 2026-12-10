@@ -163,7 +163,7 @@ export const LibraryStatusTrigger: React.FC<LibraryStatusTriggerProps> = ({
             transparency={0.18}
             blur={18}
             pull={true}
-            className={`${triggerClass} ${!inLibrary ? 'spot-hero-circle !w-[38px] !h-[38px] !min-w-[38px] md:!w-[46px] md:!h-[46px] md:!min-w-[46px] !px-0' : 'spot-hero-circle has-status-pill !h-[38px] !px-3.5 md:!h-[46px] md:!px-5'}`}
+            className={`${triggerClass} ${!inLibrary ? 'spot-hero-circle !w-[38px] !h-[38px] !min-w-[38px] !max-w-[38px] md:!w-[46px] md:!h-[46px] md:!min-w-[46px] md:!max-w-[46px] !px-0' : 'spot-hero-circle has-status-pill !h-[38px] !px-3.5 md:!h-[46px] md:!px-5'}`}
             aria-label={inLibrary ? `In library: ${statusMeta?.label ?? 'Saved'}` : 'Add to library list'}
             onClick={(e) => {
               e.stopPropagation();
