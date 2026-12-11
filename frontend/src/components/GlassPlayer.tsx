@@ -19,7 +19,6 @@ import { useLiveAmbient } from '@/src/hooks/useLiveAmbient';
 import type {
   AudioTrackState,
   HlsPlaybackControllerHandle,
-  PlaybackTelemetrySnapshot,
   QualityState,
   SubtitleTrackOption,
 } from '@/src/services/player/hls';
@@ -84,7 +83,6 @@ export const GlassPlayer: React.FC<GlassPlayerProps> = ({
     playerPrefs,
     setPlayerPrefs,
     captionPrefs,
-    privacyPrefs,
     logWatchProgress,
   } = useApp();
   const isMobile = useIsMobile();
@@ -113,9 +111,10 @@ export const GlassPlayer: React.FC<GlassPlayerProps> = ({
   const [providerError, setProviderError] = useState<string | null>(null);
   const [streamErrorReason, setStreamErrorReason] = useState<string | null>(null);
 
-  // Playback telemetry & media states
+  // Playback media states
   const [isPlaying, setIsPlaying] = useState(false);
   const [isBuffering, setIsBuffering] = useState(false);
+  const [hasStartedPlayback, setHasStartedPlayback] = useState(false);
   const [hasDecodedFrame, setHasDecodedFrame] = useState(false);
   const [debouncedPaused, setDebouncedPaused] = useState(false);
   const [hasEnded, setHasEnded] = useState(false);
@@ -135,7 +134,6 @@ export const GlassPlayer: React.FC<GlassPlayerProps> = ({
   // Track & Menu state
   const [qualityState, setQualityState] = useState<QualityState | null>(null);
   const [audioState, setAudioState] = useState<AudioTrackState>({ tracks: [], selectedTrack: -1 });
-  const [telemetry, setTelemetry] = useState<PlaybackTelemetrySnapshot | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
   const [osd, setOsd] = useState<string | null>(null);
   const [centerBurst, setCenterBurst] = useState<'play' | 'pause' | null>(null);
@@ -339,6 +337,7 @@ export const GlassPlayer: React.FC<GlassPlayerProps> = ({
     setResumePositionSec(saved);
     setCurrentTime(saved);
     setHasEnded(false);
+    setHasStartedPlayback(false);
   }, [anime.routeId, episode.number, playerPrefs.markWatchedPercent]);
 
   // Reset lifecycle state whenever source/server/reload changes
@@ -351,9 +350,9 @@ export const GlassPlayer: React.FC<GlassPlayerProps> = ({
     setQualityState(null);
     setAudioState({ tracks: [], selectedTrack: -1 });
     onQualityStateChange?.(null);
-    setTelemetry(null);
     setIsPlaying(false);
     setIsBuffering(false);
+    setHasStartedPlayback(false);
     setHasDecodedFrame(false);
     setBufferedRanges([]);
   }, [activeEmbedKey, onQualityStateChange]);
@@ -574,6 +573,7 @@ export const GlassPlayer: React.FC<GlassPlayerProps> = ({
     const onPlaying = () => {
       setIsPlaying(true);
       setIsBuffering(false);
+      setHasStartedPlayback(true);
       setHasDecodedFrame(true);
       setHasEnded(false);
     };
@@ -1183,20 +1183,18 @@ export const GlassPlayer: React.FC<GlassPlayerProps> = ({
   const isWaitingForIframe =
     (resolvedEmbed.ok || resolvedEmbed.loading) && !iframeLoaded && !iframeError && !timedOut && !providerError;
   const isBusyBuffering = Boolean(isWaitingForIframe || (iframeLoaded && !hasBlockingError && isBuffering));
-  const isPausedOverlayEligible = Boolean(!isPlaying && !hasBlockingError && !hasEnded);
+  const isUserPaused = Boolean(
+    hasStartedPlayback && !isPlaying && !isBuffering && !hasBlockingError && !hasEnded
+  );
 
   useEffect(() => {
-    if (!isPausedOverlayEligible) {
+    if (!isUserPaused) {
       setDebouncedPaused(false);
-      return;
-    }
-    if (!hasDecodedFrame || currentTime < 1) {
-      setDebouncedPaused(true);
       return;
     }
     const timer = window.setTimeout(() => setDebouncedPaused(true), 350);
     return () => window.clearTimeout(timer);
-  }, [currentTime, hasDecodedFrame, isPausedOverlayEligible]);
+  }, [isUserPaused]);
 
   const cinematicArtCandidates = useMemo(
     () =>
@@ -1243,9 +1241,14 @@ export const GlassPlayer: React.FC<GlassPlayerProps> = ({
     !hasBlockingError &&
       !hasEnded &&
       openMenu === null &&
-      (isBusyBuffering || (debouncedPaused && (playerPrefs.pauseMenu || !hasDecodedFrame)))
+      (!hasStartedPlayback || (debouncedPaused && !isBusyBuffering && playerPrefs.pauseMenu))
   );
-  const showCinematicArtwork = Boolean(!hasDecodedFrame || (!isPlaying && currentTime < 1));
+  const showCinematicArtwork = Boolean(
+    !hasStartedPlayback && (!hasDecodedFrame || (!isPlaying && currentTime < 1))
+  );
+  const showMidStreamLoader = Boolean(
+    hasStartedPlayback && iframeLoaded && !hasBlockingError && !hasEnded && isBuffering
+  );
 
   const displayErrorText =
     providerError ||
@@ -1374,7 +1377,6 @@ export const GlassPlayer: React.FC<GlassPlayerProps> = ({
                 }}
                 onAudioStateChange={setAudioState}
                 onQualityWarning={flashOsd}
-                onTelemetryChange={privacyPrefs.playbackDiagnostics ? setTelemetry : undefined}
                 onVideoElement={setVideoElement}
               />
             ) : (
@@ -1433,7 +1435,7 @@ export const GlassPlayer: React.FC<GlassPlayerProps> = ({
                 <p className="gp-cinematic-overlay__synopsis">{cinematicSynopsis}</p>
               )}
 
-              {isBusyBuffering && (
+              {!hasStartedPlayback && isBusyBuffering && (
                 <div className="gp-cinematic-overlay__status" role="status" aria-live="polite">
                   <span className="gp-cinematic-overlay__spinner" aria-hidden="true" />
                   <span>{isWaitingForIframe ? 'Connecting...' : 'Buffering...'}</span>
@@ -1441,6 +1443,14 @@ export const GlassPlayer: React.FC<GlassPlayerProps> = ({
               )}
             </div>
           </div>
+
+          {/* Mid-Stream Network / HLS Buffering Spinner (kept separate from title/logo overlay) */}
+          {showMidStreamLoader && (
+            <div className="gp-midstream-loader" role="status" aria-live="polite" aria-label="Loading video">
+              <span className="gp-midstream-loader__ring" aria-hidden="true" />
+              <span className="gp-midstream-loader__label">Loading...</span>
+            </div>
+          )}
 
           {/* Restrained Play/Pause Center Burst */}
           {centerBurst && !hasBlockingError && (
@@ -1524,21 +1534,6 @@ export const GlassPlayer: React.FC<GlassPlayerProps> = ({
               style={{ zIndex: 7 }}
             >
               {osd}
-            </div>
-          )}
-
-          {/* Optional Playback Diagnostics (privacy toggle in Settings) */}
-          {privacyPrefs.playbackDiagnostics && iframeLoaded && !hasBlockingError && telemetry && (
-            <div className="glassplayer__diagnostics" aria-live="off">
-              <div>
-                <strong>{telemetry.activeProfile.toUpperCase()}</strong> ·{' '}
-                {(telemetry.segmentThroughputBps / 1_000_000).toFixed(2)} Mbps · Buf{' '}
-                {telemetry.currentBufferAheadSec.toFixed(1)}s
-              </div>
-              <div>
-                Start {telemetry.startupMs ?? '-'}ms · Rebuf {telemetry.rebufferCount} · Drop{' '}
-                {telemetry.droppedFrames}
-              </div>
             </div>
           )}
 
