@@ -6,7 +6,6 @@ import {
   ChevronRight,
   Headphones,
   Maximize,
-  Minimize,
   Minimize2,
   Pause,
   PictureInPicture2,
@@ -27,7 +26,6 @@ import type { BufferedRangePct, PlayerChapterMarker } from './playerUtils';
 import { formatPlayerTime, PLAYER_SPEEDS } from './playerUtils';
 import { PlayerProgressBar } from './PlayerProgressBar';
 import { PlayerSettingsPanel, type PlayerSettingsCategory } from './PlayerSettingsPanel';
-import { RichText } from '../RichText';
 import {
   GlassDropdownMenu,
   GlassDropdownMenuContent,
@@ -42,10 +40,6 @@ interface PlayerOverlayControlsProps {
   visible: boolean;
   animeTitle: string;
   animeLogoUrl?: string;
-  episodeNumber: number;
-  episodeTitle: string;
-  episodeSynopsis?: string;
-  pauseMenuEnabled: boolean;
   isFullscreen: boolean;
   isPlaying: boolean;
   isBusyOverlay: boolean;
@@ -78,8 +72,6 @@ interface PlayerOverlayControlsProps {
   autoSkip: boolean;
   autoSkipSupported: boolean;
   onToggleAutoSkip: () => void;
-  theaterMode: boolean;
-  onToggleTheater: () => void;
   ambientMode: boolean;
   onToggleAmbient: () => void;
   onTogglePiP: () => void;
@@ -100,10 +92,6 @@ export const PlayerOverlayControls: React.FC<PlayerOverlayControlsProps> = ({
   visible,
   animeTitle,
   animeLogoUrl,
-  episodeNumber,
-  episodeTitle,
-  episodeSynopsis,
-  pauseMenuEnabled,
   isFullscreen,
   isPlaying,
   isBusyOverlay,
@@ -136,8 +124,6 @@ export const PlayerOverlayControls: React.FC<PlayerOverlayControlsProps> = ({
   autoSkip,
   autoSkipSupported,
   onToggleAutoSkip,
-  theaterMode,
-  onToggleTheater,
   ambientMode,
   onToggleAmbient,
   onTogglePiP,
@@ -243,26 +229,6 @@ export const PlayerOverlayControls: React.FC<PlayerOverlayControlsProps> = ({
           )}
         </div>
       </div>
-
-      {/* Reference Pause Info Overlay (mirrors E:\ani.pm-main glassplayer__pause-overlay) */}
-      {!isPlaying && !isBusyOverlay && pauseMenuEnabled && openMenu === null && (
-        <div className="glassplayer__pause-overlay">
-          <span className="glassplayer__pause-eyebrow">
-            {animeTitle} · Episode {episodeNumber}
-            {supportsSubDub ? ` · ${audioMode.toUpperCase()}` : ''} ({serverLabel})
-          </span>
-          <h2 className="glassplayer__pause-title">{episodeTitle}</h2>
-          {episodeSynopsis && (
-            <RichText
-              text={episodeSynopsis}
-              mode="compact"
-              collapseBreaks
-              as="p"
-              className="glassplayer__pause-sub"
-            />
-          )}
-        </div>
-      )}
 
       {/* Center Transport Cluster: single Play/Pause on desktop; -10s / Play / +10s on mobile */}
       {!isBusyOverlay && openMenu === null && (
@@ -1025,17 +991,6 @@ export const PlayerOverlayControls: React.FC<PlayerOverlayControlsProps> = ({
               onClick={onTogglePiP}
             >
               <PictureInPicture2 size={16} />
-            </button>
-
-            <button
-              type="button"
-              className="glassplayer__btn glassplayer__btn--hide-sm"
-              aria-label="Theater mode"
-              aria-pressed={theaterMode}
-              title="Theater mode (T)"
-              onClick={onToggleTheater}
-            >
-              <Minimize size={16} />
             </button>
 
             <button

@@ -38,6 +38,8 @@ import { PlayerOverlayControls, type InVideoMenuId } from './player/PlayerOverla
 import type { PlayerSettingsCategory } from './player/PlayerSettingsPanel';
 import { getDisplayTitle } from '@/src/data/catalogHelpers';
 import { useAnimeClearLogo } from '@/src/utils/logoCache';
+import { buildBannerFallbackChain } from '@/src/utils/optimizeImage';
+import { toPlainText } from '@/src/utils/contentSanitizer';
 
 interface GlassPlayerProps {
   anime: AnimeTitle;
@@ -114,7 +116,11 @@ export const GlassPlayer: React.FC<GlassPlayerProps> = ({
   // Playback telemetry & media states
   const [isPlaying, setIsPlaying] = useState(false);
   const [isBuffering, setIsBuffering] = useState(false);
+  const [hasDecodedFrame, setHasDecodedFrame] = useState(false);
+  const [debouncedPaused, setDebouncedPaused] = useState(false);
   const [hasEnded, setHasEnded] = useState(false);
+  const [cinematicLogoError, setCinematicLogoError] = useState(false);
+  const [cinematicArtIdx, setCinematicArtIdx] = useState(0);
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState<number>(episode.durationSec || 0);
   const [bufferedRanges, setBufferedRanges] = useState<BufferedRangePct[]>([]);
@@ -348,8 +354,13 @@ export const GlassPlayer: React.FC<GlassPlayerProps> = ({
     setTelemetry(null);
     setIsPlaying(false);
     setIsBuffering(false);
+    setHasDecodedFrame(false);
     setBufferedRanges([]);
   }, [activeEmbedKey, onQualityStateChange]);
+
+  useEffect(() => {
+    setCinematicArtIdx(0);
+  }, [anime.routeId, episode.number]);
 
   // Stream readiness timeout
   useEffect(() => {
@@ -563,12 +574,19 @@ export const GlassPlayer: React.FC<GlassPlayerProps> = ({
     const onPlaying = () => {
       setIsPlaying(true);
       setIsBuffering(false);
+      setHasDecodedFrame(true);
       setHasEnded(false);
     };
     const onWaiting = () => {
       if (!videoElement.paused) setIsBuffering(true);
     };
-    const onCanPlay = () => setIsBuffering(false);
+    const onCanPlay = () => {
+      setIsBuffering(false);
+      setHasDecodedFrame(true);
+    };
+    const onLoadedData = () => {
+      setHasDecodedFrame(true);
+    };
     const syncAspectRatio = () => {
       const vw = videoElement.videoWidth;
       const vh = videoElement.videoHeight;
@@ -576,7 +594,12 @@ export const GlassPlayer: React.FC<GlassPlayerProps> = ({
       const ratio = vw / vh;
       const clamped = Math.max(4 / 3, Math.min(2.45, ratio));
       setVideoAspectRatio(`${clamped.toFixed(4)} / 1`);
+      setHasDecodedFrame(true);
     };
+
+    if (videoElement.readyState >= 2 || videoElement.videoWidth > 0) {
+      setHasDecodedFrame(true);
+    }
 
     const onLoadedMeta = () => {
       syncAspectRatio();
@@ -615,6 +638,7 @@ export const GlassPlayer: React.FC<GlassPlayerProps> = ({
     videoElement.addEventListener('waiting', onWaiting);
     videoElement.addEventListener('stalled', onWaiting);
     videoElement.addEventListener('canplay', onCanPlay);
+    videoElement.addEventListener('loadeddata', onLoadedData);
     videoElement.addEventListener('loadedmetadata', onLoadedMeta);
     videoElement.addEventListener('resize', onVideoResize);
     videoElement.addEventListener('progress', onProgress);
@@ -628,6 +652,7 @@ export const GlassPlayer: React.FC<GlassPlayerProps> = ({
       videoElement.removeEventListener('waiting', onWaiting);
       videoElement.removeEventListener('stalled', onWaiting);
       videoElement.removeEventListener('canplay', onCanPlay);
+      videoElement.removeEventListener('loadeddata', onLoadedData);
       videoElement.removeEventListener('loadedmetadata', onLoadedMeta);
       videoElement.removeEventListener('resize', onVideoResize);
       videoElement.removeEventListener('progress', onProgress);
@@ -1056,13 +1081,6 @@ export const GlassPlayer: React.FC<GlassPlayerProps> = ({
       } else if (lower === 'f') {
         e.preventDefault();
         toggleFullscreen();
-      } else if (lower === 't') {
-        e.preventDefault();
-        setPlayerPrefs((p) => {
-          const next = !p.theaterMode;
-          flashOsd(next ? 'Theater Mode' : 'Standard View');
-          return { ...p, theaterMode: next };
-        });
       } else if (lower === 'a') {
         e.preventDefault();
         setPlayerPrefs((p) => {
@@ -1128,6 +1146,11 @@ export const GlassPlayer: React.FC<GlassPlayerProps> = ({
   const heroArt = anime.banner ?? episode.thumbnail ?? anime.poster;
   const displayTitle = getDisplayTitle(anime, contentPrefs.titleLanguage === 'original');
   const animeLogoUrl = useAnimeClearLogo(Number(anime.anilistId ?? anime.id), anime.logo);
+
+  useEffect(() => {
+    setCinematicLogoError(false);
+  }, [animeLogoUrl]);
+
   const serverMeta = SERVER_DESCRIPTORS[server];
   const ambientConfig = playerPrefs.ambientSettings ?? DEFAULT_AMBIENT_SETTINGS;
   const ambientCapabilityActive =
@@ -1135,7 +1158,7 @@ export const GlassPlayer: React.FC<GlassPlayerProps> = ({
     resolvedEmbed.capabilities.ambientMode &&
     isAmbientActiveForLayout(ambientConfig, {
       isFullscreen,
-      theaterMode: playerPrefs.theaterMode,
+      theaterMode: false,
     });
 
   const { status: liveAmbientStatus } = useLiveAmbient({
@@ -1143,7 +1166,7 @@ export const GlassPlayer: React.FC<GlassPlayerProps> = ({
     stageRef,
     videoContainerRef: containerRef,
     isFullscreen,
-    theaterMode: playerPrefs.theaterMode,
+    theaterMode: false,
     enabled: playerPrefs.ambientMode && resolvedEmbed.capabilities.ambientMode,
     settings: ambientConfig,
     sourceKey: activeEmbedKey,
@@ -1159,6 +1182,70 @@ export const GlassPlayer: React.FC<GlassPlayerProps> = ({
     (!resolvedEmbed.ok && !resolvedEmbed.loading) || iframeError || timedOut || Boolean(providerError);
   const isWaitingForIframe =
     (resolvedEmbed.ok || resolvedEmbed.loading) && !iframeLoaded && !iframeError && !timedOut && !providerError;
+  const isBusyBuffering = Boolean(isWaitingForIframe || (iframeLoaded && !hasBlockingError && isBuffering));
+  const isPausedOverlayEligible = Boolean(!isPlaying && !hasBlockingError && !hasEnded);
+
+  useEffect(() => {
+    if (!isPausedOverlayEligible) {
+      setDebouncedPaused(false);
+      return;
+    }
+    if (!hasDecodedFrame || currentTime < 1) {
+      setDebouncedPaused(true);
+      return;
+    }
+    const timer = window.setTimeout(() => setDebouncedPaused(true), 350);
+    return () => window.clearTimeout(timer);
+  }, [currentTime, hasDecodedFrame, isPausedOverlayEligible]);
+
+  const cinematicArtCandidates = useMemo(
+    () =>
+      buildBannerFallbackChain({
+        bannerImage: anime.banner ?? anime.artwork?.banner,
+        coverImageExtraLarge: anime.coverImageExtraLarge,
+        coverImageLarge: anime.coverImageLarge,
+        coverImage: anime.cover ?? anime.artwork?.cover ?? anime.poster ?? anime.artwork?.poster,
+        poster: episode.thumbnail ?? anime.poster,
+      }),
+    [
+      anime.artwork?.banner,
+      anime.artwork?.cover,
+      anime.artwork?.poster,
+      anime.banner,
+      anime.cover,
+      anime.coverImageExtraLarge,
+      anime.coverImageLarge,
+      anime.poster,
+      episode.thumbnail,
+    ]
+  );
+  const cinematicArtSrc = cinematicArtCandidates[cinematicArtIdx] ?? heroArt;
+  const cinematicSynopsis = useMemo(
+    () => toPlainText(episode.synopsis || anime.synopsis || '', true),
+    [anime.synopsis, episode.synopsis]
+  );
+  const cinematicMetaItems = useMemo(() => {
+    const items: string[] = [];
+    if (typeof anime.score === 'number' && Number.isFinite(anime.score) && anime.score > 0) {
+      items.push(`★ ${anime.score.toFixed(1)}`);
+    }
+    items.push(`EP ${episode.number}`);
+    if (typeof anime.year === 'number' && anime.year > 0) {
+      items.push(String(anime.year));
+    }
+    for (const genre of (anime.genres || []).slice(0, 3)) {
+      if (genre) items.push(genre);
+    }
+    return items;
+  }, [anime.genres, anime.score, anime.year, episode.number]);
+
+  const showCinematicOverlay = Boolean(
+    !hasBlockingError &&
+      !hasEnded &&
+      openMenu === null &&
+      (isBusyBuffering || (debouncedPaused && (playerPrefs.pauseMenu || !hasDecodedFrame)))
+  );
+  const showCinematicArtwork = Boolean(!hasDecodedFrame || (!isPlaying && currentTime < 1));
 
   const displayErrorText =
     providerError ||
@@ -1222,9 +1309,10 @@ export const GlassPlayer: React.FC<GlassPlayerProps> = ({
 
         <div
           ref={containerRef}
-          className={`glassplayer${playerPrefs.theaterMode ? ' is-theater' : ''}${
+          className={`glassplayer${ambientCapabilityActive ? ' is-ambient' : ''}${
             isFullscreen ? ' is-fullscreen' : ''
           }${effectiveControlsVisible ? ' is-controls-visible' : ''}`}
+          data-ambient={ambientCapabilityActive ? 'true' : 'false'}
           style={{ ['--player-aspect-ratio' as string]: videoAspectRatio } as React.CSSProperties}
           tabIndex={0}
           aria-label={`${anime.title} Episode ${episode.number} video player`}
@@ -1298,20 +1386,61 @@ export const GlassPlayer: React.FC<GlassPlayerProps> = ({
             )}
           </div>
 
-          {(isWaitingForIframe || hasBlockingError || (!isPlaying && currentTime < 1)) && (
-            <div
-              className="glassplayer__poster-layer"
-              style={{ backgroundImage: `url(${heroArt})`, zIndex: 2 }}
-              aria-hidden="true"
-            />
-          )}
+          {/* Cinematic Paused & Buffering Overlay (strictly scoped inside .glassplayer) */}
+          <div
+            className={`gp-cinematic-overlay${showCinematicOverlay ? ' is-visible' : ''}`}
+            aria-hidden={!showCinematicOverlay}
+          >
+            {showCinematicArtwork && cinematicArtSrc && (
+              <img
+                src={cinematicArtSrc}
+                alt=""
+                className="gp-cinematic-overlay__backdrop"
+                referrerPolicy="no-referrer"
+                onError={() => {
+                  setCinematicArtIdx((prev) =>
+                    prev + 1 < cinematicArtCandidates.length ? prev + 1 : prev
+                  );
+                }}
+              />
+            )}
+            <div className="gp-cinematic-overlay__scrim" aria-hidden="true" />
+            <div className="gp-cinematic-overlay__content">
+              {animeLogoUrl && !cinematicLogoError ? (
+                <img
+                  src={animeLogoUrl}
+                  alt={displayTitle}
+                  className="gp-cinematic-overlay__logo"
+                  referrerPolicy="no-referrer"
+                  onError={() => setCinematicLogoError(true)}
+                />
+              ) : (
+                <h2 className="gp-cinematic-overlay__title">{displayTitle}</h2>
+              )}
 
-          {/* Buffering Spinner */}
-          {iframeLoaded && !hasBlockingError && isBuffering && (
-            <div className="gp-buffering" role="status" aria-label="Buffering video">
-              <div className="gp-buffering__ring" />
+              {cinematicMetaItems.length > 0 && (
+                <div className="gp-cinematic-overlay__meta">
+                  {cinematicMetaItems.map((item, idx) => (
+                    <React.Fragment key={`${item}-${idx}`}>
+                      {idx > 0 && <span className="gp-cinematic-overlay__meta-sep" aria-hidden="true">·</span>}
+                      <span>{item}</span>
+                    </React.Fragment>
+                  ))}
+                </div>
+              )}
+
+              {cinematicSynopsis && (
+                <p className="gp-cinematic-overlay__synopsis">{cinematicSynopsis}</p>
+              )}
+
+              {isBusyBuffering && (
+                <div className="gp-cinematic-overlay__status" role="status" aria-live="polite">
+                  <span className="gp-cinematic-overlay__spinner" aria-hidden="true" />
+                  <span>{isWaitingForIframe ? 'Connecting...' : 'Buffering...'}</span>
+                </div>
+              )}
             </div>
-          )}
+          </div>
 
           {/* Restrained Play/Pause Center Burst */}
           {centerBurst && !hasBlockingError && (
@@ -1320,10 +1449,10 @@ export const GlassPlayer: React.FC<GlassPlayerProps> = ({
             </div>
           )}
 
-          {/* Loading, Friendly Error, or Playback Ended Overlay */}
-          {(isWaitingForIframe || hasBlockingError || (hasEnded && !isPlaying)) && (
+          {/* Friendly Error or Playback Ended Overlay */}
+          {(hasBlockingError || (hasEnded && !isPlaying)) && (
             <PlayerErrorState
-              mode={hasBlockingError ? 'error' : isWaitingForIframe ? 'loading' : 'ended'}
+              mode={hasBlockingError ? 'error' : 'ended'}
               anime={anime}
               episode={episode}
               audioMode={audioMode}
@@ -1419,10 +1548,6 @@ export const GlassPlayer: React.FC<GlassPlayerProps> = ({
               visible={effectiveControlsVisible}
               animeTitle={displayTitle}
               animeLogoUrl={animeLogoUrl ?? undefined}
-              episodeNumber={episode.number}
-              episodeTitle={episode.title}
-              episodeSynopsis={episode.synopsis}
-              pauseMenuEnabled={playerPrefs.pauseMenu}
               isFullscreen={isFullscreen}
               isPlaying={isPlaying}
               isBusyOverlay={Boolean(isWaitingForIframe || hasBlockingError || (hasEnded && !isPlaying))}
@@ -1464,11 +1589,6 @@ export const GlassPlayer: React.FC<GlassPlayerProps> = ({
                   setPlayerPrefs((p) => ({ ...p, autoSkip: !p.autoSkip }));
                   bumpControlsActivity();
                 }
-              }}
-              theaterMode={playerPrefs.theaterMode}
-              onToggleTheater={() => {
-                setPlayerPrefs((p) => ({ ...p, theaterMode: !p.theaterMode }));
-                bumpControlsActivity();
               }}
               ambientMode={playerPrefs.ambientMode}
               onToggleAmbient={() => {

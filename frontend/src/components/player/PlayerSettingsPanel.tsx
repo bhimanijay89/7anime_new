@@ -8,7 +8,6 @@ import {
   Gauge,
   Keyboard,
   Lightbulb,
-  Monitor,
   Sliders,
   Sparkles,
   Volume2,
@@ -471,21 +470,6 @@ export const PlayerSettingsPanel: React.FC<PlayerSettingsPanelProps> = ({
         {category === 'display' && (
           <div className="gp-settings__stack">
             <div className="gp-settings__card">
-              <label className="gp-toggle-row">
-                <span className="gp-toggle-row__icon-label">
-                  <Monitor size={14} />
-                  <div>
-                    <span className="gp-toggle-row__title">Theater Mode</span>
-                    <span className="gp-toggle-row__hint">Expand player width</span>
-                  </div>
-                </span>
-                <input
-                  type="checkbox"
-                  checked={playerPrefs.theaterMode}
-                  onChange={(e) => setPlayerPrefs((p) => ({ ...p, theaterMode: e.target.checked }))}
-                />
-              </label>
-
               <label className="gp-toggle-row">
                 <span className="gp-toggle-row__icon-label">
                   <Lightbulb size={14} />

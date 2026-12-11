@@ -1,13 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import '@/src/styles/glassplayer.css';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import {
-  Flag,
-  Info,
-  Server,
-  X,
-} from 'lucide-react';
-import { CrystalGlassButton } from '@/src/components/liquid-glass';
 import { useApp } from '@/src/context/AppContext';
 import {
   STILLS_POOL,
@@ -27,7 +20,6 @@ import { apiClient } from '@/src/services/apiClient';
 import { ArtworkResolver } from '@/src/services/artworkResolver';
 import { ErrorState, WatchPageSkeleton } from '@/src/components/Skeletons';
 import {
-  ORDERED_SERVER_IDS,
   SERVER_DESCRIPTORS,
   normalizePlayerServer,
   type PlayerServerId,
@@ -77,10 +69,8 @@ export const WatchPage: React.FC = () => {
   const navigate = useNavigate();
 
   const {
-    t,
     playerPrefs,
     setPlayerPrefs,
-    setReportOpen,
     showToast,
   } = useApp();
 
@@ -349,7 +339,6 @@ export const WatchPage: React.FC = () => {
   const [server, setServer] = useState<PlayerServerId>(() =>
     normalizePlayerServer(playerPrefs.defaultServer)
   );
-  const [backupNoticeDismissed, setBackupNoticeDismissed] = useState(false);
   const [synExpanded, setSynExpanded] = useState(false);
 
   const [resolvedEmbed, setResolvedEmbed] = useState<ResolvedEmbedResult>(() =>
@@ -472,7 +461,7 @@ export const WatchPage: React.FC = () => {
         />
       )}
 
-      <div className={`watch-grid ${playerPrefs.theaterMode ? 'is-theater' : ''}`}>
+      <div className="watch-grid">
         <div>
           <GlassPlayer
             anime={anime}
@@ -514,86 +503,19 @@ export const WatchPage: React.FC = () => {
             </button>
           </section>
 
-          {/* Server Notice Banner */}
-          {!backupNoticeDismissed && (
-            <div className="watch-server-notice" role="note">
-              <Info size={16} className="watch-server-notice__icon" aria-hidden="true" />
-              <span className="watch-server-notice__text">
-                Subtitle or audio issues, lag or buffering? Try another streaming source below.
-              </span>
-              <button
-                type="button"
-                className="watch-server-notice__dismiss"
-                aria-label="Dismiss tip"
-                onClick={() => setBackupNoticeDismissed(true)}
-              >
-                <X size={15} />
-              </button>
-            </div>
-          )}
-
-          {/* Compact Player & Report Utility Row */}
-          <div className="watch-server-row" role="region" aria-label="Streaming source utilities">
-            <div className="watch-server-utils">
-              <CrystalGlassButton
-                type="button"
-                variant="clear"
-                transparency={0.14}
-                blur={16}
-                className="watch-util-pill"
-                title={`Cycle streaming server (${SERVER_DESCRIPTORS[server].label})`}
-                onClick={() => {
-                  const idx = ORDERED_SERVER_IDS.indexOf(server);
-                  const next = ORDERED_SERVER_IDS[(idx + 1) % ORDERED_SERVER_IDS.length];
-                  handleSelectServer(next);
-                }}
-              >
-                <Server size={13} />
-                <span>Player</span>
-              </CrystalGlassButton>
-
-              <CrystalGlassButton
-                type="button"
-                variant="clear"
-                transparency={0.14}
-                blur={16}
-                className="watch-util-pill"
-                onClick={() => setReportOpen(true)}
-              >
-                <Flag size={13} />
-                <span>{t('watch.reportProblem')}</span>
-              </CrystalGlassButton>
-            </div>
-          </div>
-
           <WatchAnimeMeta anime={anime} watchOrder={watchOrder} />
-
-          {playerPrefs.theaterMode && (
-            <div style={{ marginTop: 28 }}>
-              <WatchPlaylistPanel
-                episodes={episodes}
-                currentEp={currentEpisode.number}
-                onSelectEpisode={goToEpisode}
-                skipFiller={skipFiller}
-                onToggleSkipFiller={toggleSkipFiller}
-              />
-              <WatchSidebarExtras relatedAnime={relatedAnime} />
-            </div>
-          )}
         </div>
 
-        {!playerPrefs.theaterMode && (
-          <div className="watch-aside">
-            <WatchPlaylistPanel
-              episodes={episodes}
-              currentEp={currentEpisode.number}
-              onSelectEpisode={goToEpisode}
-              skipFiller={skipFiller}
-              onToggleSkipFiller={toggleSkipFiller}
-            />
-            <WatchSidebarExtras relatedAnime={relatedAnime} />
-          </div>
-        )}
+        <div className="watch-aside">
+          <WatchPlaylistPanel
+            episodes={episodes}
+            currentEp={currentEpisode.number}
+            onSelectEpisode={goToEpisode}
+            skipFiller={skipFiller}
+            onToggleSkipFiller={toggleSkipFiller}
+          />
+          <WatchSidebarExtras relatedAnime={relatedAnime} />
+        </div>
 
         <div className="watch-comments-slot">
           <WatchCommentsSection anime={anime} currentEp={currentEpisode.number} />

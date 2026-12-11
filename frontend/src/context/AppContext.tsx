@@ -302,7 +302,6 @@ export const DEFAULT_PLAYER_PREFS: PlayerPreferences = {
   ambientMode: true,
   ambientSettings: DEFAULT_AMBIENT_SETTINGS,
   lightsOffBrightness: 8,
-  theaterMode: false,
   lightsOff: false,
   controlButtons: {
     volume: true,
@@ -496,16 +495,22 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     readJson(STORAGE_KEYS.content, DEFAULT_CONTENT_PREFS)
   );
   const [playerPrefs, setPlayerPrefsState] = useState<PlayerPreferences>(() => {
-    const merged = readJson(STORAGE_KEYS.player, DEFAULT_PLAYER_PREFS);
+    const merged = readJson(STORAGE_KEYS.player, DEFAULT_PLAYER_PREFS) as PlayerPreferences & {
+      theaterMode?: unknown;
+    };
+    const { theaterMode: _legacyTheaterMode, ...cleanMerged } = merged;
+    void _legacyTheaterMode;
     const normalizedAmbient = normalizeAmbientSettings(
-      merged.ambientSettings,
-      typeof merged.ambientMode === 'boolean' ? merged.ambientMode : DEFAULT_PLAYER_PREFS.ambientMode
+      cleanMerged.ambientSettings,
+      typeof cleanMerged.ambientMode === 'boolean'
+        ? cleanMerged.ambientMode
+        : DEFAULT_PLAYER_PREFS.ambientMode
     );
     return {
-      ...merged,
+      ...cleanMerged,
       controlButtons: {
         ...DEFAULT_PLAYER_PREFS.controlButtons,
-        ...(merged.controlButtons ?? {}),
+        ...(cleanMerged.controlButtons ?? {}),
       },
       ambientMode: normalizedAmbient.enabled,
       ambientSettings: normalizedAmbient,
@@ -515,19 +520,23 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const setPlayerPrefs = useCallback<React.Dispatch<React.SetStateAction<PlayerPreferences>>>(
     (action) => {
       setPlayerPrefsState((prev) => {
-        const draft = typeof action === 'function' ? action(prev) : action;
-        const ambientSettingsChanged = draft.ambientSettings !== prev.ambientSettings;
-        const ambientModeChanged = draft.ambientMode !== prev.ambientMode;
+        const draft = (typeof action === 'function' ? action(prev) : action) as PlayerPreferences & {
+          theaterMode?: unknown;
+        };
+        const { theaterMode: _legacyTheaterMode, ...cleanDraft } = draft;
+        void _legacyTheaterMode;
+        const ambientSettingsChanged = cleanDraft.ambientSettings !== prev.ambientSettings;
+        const ambientModeChanged = cleanDraft.ambientMode !== prev.ambientMode;
 
         const targetEnabled = ambientSettingsChanged
-          ? Boolean(draft.ambientSettings?.enabled ?? draft.ambientMode)
+          ? Boolean(cleanDraft.ambientSettings?.enabled ?? cleanDraft.ambientMode)
           : ambientModeChanged
-            ? Boolean(draft.ambientMode)
-            : Boolean(draft.ambientSettings?.enabled ?? draft.ambientMode);
+            ? Boolean(cleanDraft.ambientMode)
+            : Boolean(cleanDraft.ambientSettings?.enabled ?? cleanDraft.ambientMode);
 
         const normalizedAmbient: AmbientSettings = normalizeAmbientSettings(
           {
-            ...(draft.ambientSettings ?? prev.ambientSettings),
+            ...(cleanDraft.ambientSettings ?? prev.ambientSettings),
             enabled: targetEnabled,
           },
           targetEnabled
@@ -535,10 +544,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
         return {
           ...DEFAULT_PLAYER_PREFS,
-          ...draft,
+          ...cleanDraft,
           controlButtons: {
             ...DEFAULT_PLAYER_PREFS.controlButtons,
-            ...(draft.controlButtons ?? prev.controlButtons),
+            ...(cleanDraft.controlButtons ?? prev.controlButtons),
           },
           ambientMode: normalizedAmbient.enabled,
           ambientSettings: normalizedAmbient,

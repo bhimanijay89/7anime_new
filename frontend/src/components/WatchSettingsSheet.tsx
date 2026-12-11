@@ -3,7 +3,6 @@ import {
   Check,
   Film,
   Lightbulb,
-  Monitor,
   Sliders,
   Sparkles,
   Type,
@@ -275,23 +274,6 @@ export const WatchSettingsSheet: React.FC<WatchSettingsSheetProps> = ({
                   onChange={(e) =>
                     autoSkipAvailable && setPlayerPrefs((p) => ({ ...p, autoSkip: e.target.checked }))
                   }
-                />
-              </label>
-
-              <label className="watch-settings-toggle-row">
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                  <Monitor size={15} style={{ opacity: 0.7 }} />
-                  <div>
-                    <span style={{ fontWeight: 600, fontSize: 13.5, display: 'block' }}>Theater Mode</span>
-                    <span style={{ fontSize: 12, color: 'rgba(255,255,255,0.56)' }}>
-                      Wide-aspect cinematic stage expansion
-                    </span>
-                  </div>
-                </div>
-                <input
-                  type="checkbox"
-                  checked={playerPrefs.theaterMode}
-                  onChange={(e) => setPlayerPrefs((p) => ({ ...p, theaterMode: e.target.checked }))}
                 />
               </label>
 

@@ -80,7 +80,6 @@ export interface PlayerPreferences {
   ambientMode: boolean;
   ambientSettings: AmbientSettings;
   lightsOffBrightness: number;
-  theaterMode: boolean;
   lightsOff: boolean;
   controlButtons: {
     volume: boolean;

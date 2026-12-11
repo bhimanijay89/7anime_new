@@ -27,7 +27,6 @@ export const PLAYER_SHORTCUTS: readonly PlayerShortcutDef[] = [
   { keys: '↑ / ↓', action: 'Increase / decrease volume' },
   { keys: 'M', action: 'Mute / unmute audio' },
   { keys: 'F', action: 'Toggle fullscreen' },
-  { keys: 'T', action: 'Toggle theater mode' },
   { keys: 'A', action: 'Toggle ambient mode' },
   { keys: 'C', action: 'Toggle subtitles on / off' },
   { keys: '[ / ]', action: 'Slower / faster playback speed' },
