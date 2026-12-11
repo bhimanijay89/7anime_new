@@ -244,6 +244,7 @@ test('Luminous glass buttons, hidden-scrollbar dropdowns, 2.2s splash, hero fall
   const appSrc = await fs.readFile(path.join(FRONTEND_SRC, 'App.tsx'), 'utf8');
   const layoutCss = await fs.readFile(path.join(FRONTEND_SRC, 'styles/layout.css'), 'utf8');
   const playerSrc = await fs.readFile(path.join(FRONTEND_SRC, 'components/GlassPlayer.tsx'), 'utf8');
+  const overlaySrc = await fs.readFile(path.join(FRONTEND_SRC, 'components/player/PlayerOverlayControls.tsx'), 'utf8');
   const playerCss = await fs.readFile(path.join(FRONTEND_SRC, 'styles/glassplayer.css'), 'utf8');
   const cardSrc = await fs.readFile(path.join(FRONTEND_SRC, 'components/AnimeCard.tsx'), 'utf8');
   const colorSrc = await fs.readFile(path.join(FRONTEND_SRC, 'utils/colorExtract.ts'), 'utf8');
@@ -301,4 +302,13 @@ test('Luminous glass buttons, hidden-scrollbar dropdowns, 2.2s splash, hero fall
   assert.match(homeSrc, /useDominantColor\(currentBanner,\s*true\)/);
   assert.match(colorSrc, /failedMoodUrls/);
   assert.match(colorSrc, /sessionStorage/);
+
+  // Desktop "All settings & Ambient >" transitions cleanly into a portaled modal in normal & fullscreen modes
+  assert.match(overlaySrc, /renderAdvancedSettingsLayer/);
+  assert.match(overlaySrc, /openAllSettingsPanel/);
+  assert.match(overlaySrc, /variant=\{useMobileSheet \? 'sheet' : 'desktop-portal'\}/);
+  assert.match(playerSrc, /menuOpenedAtRef/);
+  assert.match(playerSrc, /shouldDismissPlayerMenuOnPointerDown/);
+  assert.match(playerCss, /\.gp-invideo-settings\.is-desktop-portal\s*\{[\s\S]*?position:\s*fixed;[\s\S]*?z-index:\s*10050;/);
+  assert.match(playerCss, /\.gp-desktop-settings-scrim\s*\{[\s\S]*?position:\s*fixed;[\s\S]*?z-index:\s*10049;/);
 });

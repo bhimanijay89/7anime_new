@@ -7,6 +7,9 @@ import {
   getSavedResumeSeconds,
   PLAYER_SHORTCUTS,
   PLAYER_SPEEDS,
+  resolveDropdownMenuChange,
+  resolveSettingsPortalRoot,
+  shouldDismissPlayerMenuOnPointerDown,
 } from './playerUtils.ts';
 
 test('formatPlayerTime formats sub-minute, minute, and hour timestamps accurately', () => {
@@ -51,4 +54,62 @@ test('getSavedResumeSeconds restores mid-episode progress while skipping complet
   assert.equal(getSavedResumeSeconds(history, 'show-1', 5, 90), 0); // <=5s ignored
   assert.equal(getSavedResumeSeconds(history, 'show-1', 99, 90), 0);
   assert.ok(PLAYER_SHORTCUTS.length >= 10);
+});
+
+test('desktop All settings & Ambient transition is not clobbered by synchronous menu close and supports normal + fullscreen portals', () => {
+  // Simulate clicking "All settings & Ambient" inside quick settings menu:
+  // onSelect sets isOpeningAdvanced=true before Base UI synchronously emits onOpenChange(false)
+  const syncCloseDuringTransition = resolveDropdownMenuChange({
+    nextOpen: false,
+    targetMenu: 'settings',
+    currentMenu: 'settings',
+    isOpeningAdvanced: true,
+  });
+  assert.equal(syncCloseDuringTransition.ignore, true);
+
+  // Regular close when not transitioning to advanced closes normally
+  const normalClose = resolveDropdownMenuChange({
+    nextOpen: false,
+    targetMenu: 'settings',
+    currentMenu: 'settings',
+    isOpeningAdvanced: false,
+  });
+  assert.deepEqual(normalClose, { ignore: false, nextMenu: null });
+
+  // Outside dismiss ignores opening tick, accepts portaled desktop panel interactions, and closes on scrim clicks
+  const panelTarget = { closest: (sel: string) => (sel.includes('.gp-invideo-settings') ? {} : null) };
+  const scrimTarget = { closest: () => null };
+  assert.equal(
+    shouldDismissPlayerMenuOnPointerDown({
+      target: scrimTarget,
+      containerContainsTarget: false,
+      openedAtMs: 1000,
+      nowMs: 1030,
+    }),
+    false
+  );
+  assert.equal(
+    shouldDismissPlayerMenuOnPointerDown({
+      target: panelTarget,
+      containerContainsTarget: false,
+      openedAtMs: 1000,
+      nowMs: 1500,
+    }),
+    false
+  );
+  assert.equal(
+    shouldDismissPlayerMenuOnPointerDown({
+      target: scrimTarget,
+      containerContainsTarget: false,
+      openedAtMs: 1000,
+      nowMs: 1500,
+    }),
+    true
+  );
+
+  // Portal targets document.body in normal desktop mode and active fullscreenElement in fullscreen
+  const mockBody = { id: 'body' };
+  const mockFullscreen = { id: 'player-fullscreen' };
+  assert.equal(resolveSettingsPortalRoot({ body: mockBody, fullscreenElement: null }), mockBody);
+  assert.equal(resolveSettingsPortalRoot({ body: mockBody, fullscreenElement: mockFullscreen }), mockFullscreen);
 });

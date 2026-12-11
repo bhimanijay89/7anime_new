@@ -45,7 +45,7 @@ interface PlayerSettingsPanelProps {
   onSelectSpeed: (speed: number) => void;
   autoSkipAvailable: boolean;
   serverLabel: string;
-  variant?: 'popover' | 'sheet';
+  variant?: 'popover' | 'sheet' | 'desktop-portal';
 }
 
 const CATEGORY_ITEMS: Array<{
@@ -82,6 +82,8 @@ export const PlayerSettingsPanel: React.FC<PlayerSettingsPanelProps> = ({
   const { playerPrefs, setPlayerPrefs } = useApp();
   const [category, setCategory] = useState<PlayerSettingsCategory>(initialCategory);
   const isSheet = variant === 'sheet';
+  const isDesktopPortal = variant === 'desktop-portal';
+  const isModal = isSheet || isDesktopPortal;
 
   useEffect(() => {
     setCategory(initialCategory);
@@ -126,9 +128,9 @@ export const PlayerSettingsPanel: React.FC<PlayerSettingsPanelProps> = ({
 
   return (
     <div
-      className={`gp-invideo-settings${isSheet ? ' is-mobile-sheet' : ''}`}
+      className={`gp-invideo-settings${isSheet ? ' is-mobile-sheet' : isDesktopPortal ? ' is-desktop-portal' : ''}`}
       role="dialog"
-      aria-modal={isSheet}
+      aria-modal={isModal}
       aria-label={activeTitle}
       onClick={(e) => e.stopPropagation()}
       onPointerDown={(e) => e.stopPropagation()}

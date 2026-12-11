@@ -30,6 +30,7 @@ import {
   getBufferedRangesPercent,
   getSavedResumeSeconds,
   PLAYER_SPEEDS,
+  shouldDismissPlayerMenuOnPointerDown,
   type BufferedRangePct,
 } from './player/playerUtils';
 import { PlayerErrorState } from './player/PlayerErrorState';
@@ -146,10 +147,18 @@ export const GlassPlayer: React.FC<GlassPlayerProps> = ({
   const controlsVisibleRef = useRef(true);
   const isPlayingRef = useRef(false);
   const openMenuRef = useRef<InVideoMenuId>(null);
+  const menuOpenedAtRef = useRef<number>(0);
   const activePointerDownRef = useRef(false);
   const touchRevealOnlyClickRef = useRef(false);
   const keyboardFocusRef = useRef(false);
   const lastPointerTypeRef = useRef<string>('mouse');
+
+  const handleSetOpenMenu = useCallback((next: InVideoMenuId) => {
+    if (next !== null) {
+      menuOpenedAtRef.current = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    }
+    setOpenMenu(next);
+  }, []);
 
   const idleTimerRef = useRef<number | null>(null);
   const osdTimerRef = useRef<number | null>(null);
@@ -306,15 +315,18 @@ export const GlassPlayer: React.FC<GlassPlayerProps> = ({
       const target = e.target as Node | null;
       if (!target) return;
       const el = target instanceof Element ? target : null;
-      if (el?.closest('[data-glass-popup]')) {
-        return;
+      const nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
+      const containerContainsTarget = Boolean(containerRef.current && containerRef.current.contains(target));
+      if (
+        shouldDismissPlayerMenuOnPointerDown({
+          target: el,
+          containerContainsTarget,
+          openedAtMs: menuOpenedAtRef.current,
+          nowMs,
+        })
+      ) {
+        setOpenMenu(null);
       }
-      if (containerRef.current && containerRef.current.contains(target)) {
-        if (el?.closest('.glassplayer__menu, .gp-invideo-settings, .glassplayer__btn, .glassplayer__dock-pill')) {
-          return;
-        }
-      }
-      setOpenMenu(null);
     };
     window.addEventListener('pointerdown', onPointerDown);
     return () => window.removeEventListener('pointerdown', onPointerDown);
@@ -1599,7 +1611,7 @@ export const GlassPlayer: React.FC<GlassPlayerProps> = ({
               onPrevEpisode={onPrevEpisode}
               onNextEpisode={onNextEpisode}
               openMenu={openMenu}
-              setOpenMenu={setOpenMenu}
+              setOpenMenu={handleSetOpenMenu}
               settingsCategory={settingsCategory}
               setSettingsCategory={setSettingsCategory}
               serverLabel={serverMeta.label}

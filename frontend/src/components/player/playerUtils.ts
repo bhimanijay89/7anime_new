@@ -98,3 +98,70 @@ export function getSavedResumeSeconds(
   }
   return 0;
 }
+
+export type PlayerMenuKind = 'quality' | 'speed' | 'audio' | 'subtitles' | 'settings' | 'advanced' | null;
+
+/**
+ * Resolves the active dropdown `onOpenChange` transition without allowing a synchronous
+ * close event from the menu item press to clobber the scheduled `'advanced'` panel open.
+ */
+export function resolveDropdownMenuChange(params: {
+  nextOpen: boolean;
+  targetMenu: 'settings' | 'subtitles';
+  currentMenu: PlayerMenuKind;
+  isOpeningAdvanced: boolean;
+}): { ignore: boolean; nextMenu: PlayerMenuKind } {
+  const { nextOpen, targetMenu, currentMenu, isOpeningAdvanced } = params;
+  if (!nextOpen && (isOpeningAdvanced || currentMenu === 'advanced')) {
+    return { ignore: true, nextMenu: currentMenu };
+  }
+  return {
+    ignore: false,
+    nextMenu: nextOpen ? targetMenu : null,
+  };
+}
+
+/**
+ * Returns true when an outside `pointerdown` event should close the open player menu.
+ */
+export function shouldDismissPlayerMenuOnPointerDown(params: {
+  target: { closest?: (selector: string) => unknown } | null;
+  containerContainsTarget: boolean;
+  openedAtMs: number;
+  nowMs: number;
+  ignoreWindowMs?: number;
+}): boolean {
+  const {
+    target,
+    containerContainsTarget,
+    openedAtMs,
+    nowMs,
+    ignoreWindowMs = 100,
+  } = params;
+  if (nowMs - openedAtMs < ignoreWindowMs) return false;
+  if (!target) return false;
+  if (typeof target.closest === 'function') {
+    if (target.closest('[data-glass-popup], .gp-invideo-settings')) {
+      return false;
+    }
+    if (
+      containerContainsTarget &&
+      target.closest('.glassplayer__menu, .glassplayer__btn, .glassplayer__dock-pill')
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/**
+ * Portals settings UI to the active fullscreen element when fullscreen is enabled,
+ * falling back to `document.body` so `.glassplayer` overflow clipping cannot clip it.
+ */
+export function resolveSettingsPortalRoot<T>(doc?: {
+  fullscreenElement?: T | null;
+  body?: T | null;
+} | null): T | null {
+  if (!doc) return null;
+  return doc.fullscreenElement ?? doc.body ?? null;
+}

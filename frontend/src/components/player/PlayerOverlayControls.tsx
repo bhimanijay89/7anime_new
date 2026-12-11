@@ -23,7 +23,12 @@ import {
 import { useMediaQuery } from '../../hooks/useMediaQuery';
 import type { AudioTrackState, QualityState, SubtitleTrackOption } from '../../services/player/hls';
 import type { BufferedRangePct, PlayerChapterMarker } from './playerUtils';
-import { formatPlayerTime, PLAYER_SPEEDS } from './playerUtils';
+import {
+  formatPlayerTime,
+  PLAYER_SPEEDS,
+  resolveDropdownMenuChange,
+  resolveSettingsPortalRoot,
+} from './playerUtils';
 import { PlayerProgressBar } from './PlayerProgressBar';
 import { PlayerSettingsPanel, type PlayerSettingsCategory } from './PlayerSettingsPanel';
 import {
@@ -144,15 +149,59 @@ export const PlayerOverlayControls: React.FC<PlayerOverlayControlsProps> = ({
   const useGlassNeckMenus = !isFullscreen && !useMobileSheet;
   const [animeLogoError, setAnimeLogoError] = React.useState(false);
   const [brandLogoError, setBrandLogoError] = React.useState(false);
+  const openingAdvancedRef = React.useRef(false);
+  const advancedOpenFrameRef = React.useRef<number | null>(null);
+  const advancedOpenTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
 
   React.useEffect(() => {
     setAnimeLogoError(false);
   }, [animeLogoUrl]);
 
-  const toggleMenu = (menu: Exclude<InVideoMenuId, null>, cat?: PlayerSettingsCategory) => {
-    if (menu === 'advanced' && cat) {
+  React.useEffect(() => {
+    return () => {
+      if (advancedOpenFrameRef.current !== null && typeof window !== 'undefined' && typeof window.cancelAnimationFrame === 'function') {
+        window.cancelAnimationFrame(advancedOpenFrameRef.current);
+      }
+      if (advancedOpenTimerRef.current !== null) {
+        clearTimeout(advancedOpenTimerRef.current);
+      }
+    };
+  }, []);
+
+  const openAllSettingsPanel = React.useCallback(
+    (cat: PlayerSettingsCategory = 'overview') => {
+      openingAdvancedRef.current = true;
       setSettingsCategory(cat);
-      setOpenMenu('advanced');
+      setOpenMenu(null);
+
+      if (advancedOpenFrameRef.current !== null && typeof window !== 'undefined' && typeof window.cancelAnimationFrame === 'function') {
+        window.cancelAnimationFrame(advancedOpenFrameRef.current);
+        advancedOpenFrameRef.current = null;
+      }
+      if (advancedOpenTimerRef.current !== null) {
+        clearTimeout(advancedOpenTimerRef.current);
+        advancedOpenTimerRef.current = null;
+      }
+
+      const openAdvanced = () => {
+        openingAdvancedRef.current = false;
+        advancedOpenFrameRef.current = null;
+        advancedOpenTimerRef.current = null;
+        setOpenMenu('advanced');
+      };
+
+      if (typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function') {
+        advancedOpenFrameRef.current = window.requestAnimationFrame(openAdvanced);
+      } else {
+        advancedOpenTimerRef.current = setTimeout(openAdvanced, 0);
+      }
+    },
+    [setOpenMenu, setSettingsCategory]
+  );
+
+  const toggleMenu = (menu: Exclude<InVideoMenuId, null>, cat?: PlayerSettingsCategory) => {
+    if (menu === 'advanced') {
+      openAllSettingsPanel(cat ?? 'overview');
       return;
     }
     if (menu === 'settings') {
@@ -171,9 +220,15 @@ export const PlayerOverlayControls: React.FC<PlayerOverlayControlsProps> = ({
     setOpenMenu(openMenu === menu ? null : menu);
   };
 
+  const getSettingsPortalTarget = () => {
+    if (typeof document === 'undefined') return null;
+    return resolveSettingsPortalRoot<Element>(document);
+  };
+
   const renderMenuLayer = (menuNode: React.ReactNode) => {
     if (!menuNode) return null;
-    if (useMobileSheet && typeof document !== 'undefined') {
+    const portalTarget = getSettingsPortalTarget();
+    if (useMobileSheet && portalTarget) {
       return createPortal(
         <div
           className="gp-mobile-sheet-scrim"
@@ -182,10 +237,40 @@ export const PlayerOverlayControls: React.FC<PlayerOverlayControlsProps> = ({
         >
           {menuNode}
         </div>,
-        document.body
+        portalTarget
       );
     }
     return menuNode;
+  };
+
+  const renderAdvancedSettingsLayer = (panelNode: React.ReactNode) => {
+    if (!panelNode) return null;
+    const portalTarget = getSettingsPortalTarget();
+    if (!portalTarget) return panelNode;
+    if (useMobileSheet) {
+      return createPortal(
+        <div
+          className="gp-mobile-sheet-scrim"
+          role="presentation"
+          onClick={() => setOpenMenu(null)}
+        >
+          {panelNode}
+        </div>,
+        portalTarget
+      );
+    }
+    return createPortal(
+      <>
+        <div
+          className="gp-desktop-settings-scrim"
+          role="presentation"
+          onClick={() => setOpenMenu(null)}
+          onPointerDown={(e) => e.stopPropagation()}
+        />
+        {panelNode}
+      </>,
+      portalTarget
+    );
   };
 
   return (
@@ -381,7 +466,7 @@ export const PlayerOverlayControls: React.FC<PlayerOverlayControlsProps> = ({
           <button
             type="button"
             className="glassplayer__menu-more"
-            onClick={() => toggleMenu('advanced', 'overview')}
+            onClick={() => openAllSettingsPanel('overview')}
           >
             <span>All settings, Subtitles &amp; Ambient</span>
             <ChevronRight size={14} />
@@ -454,7 +539,7 @@ export const PlayerOverlayControls: React.FC<PlayerOverlayControlsProps> = ({
           <button
             type="button"
             className="glassplayer__menu-more"
-            onClick={() => toggleMenu('advanced', 'subtitles')}
+            onClick={() => openAllSettingsPanel('subtitles')}
           >
             <span>Subtitle appearance &amp; size</span>
             <ChevronRight size={14} />
@@ -613,7 +698,7 @@ export const PlayerOverlayControls: React.FC<PlayerOverlayControlsProps> = ({
       )}
 
       {/* Full 6-Category Advanced Settings Panel (Subtitles, Ambient, Shortcuts, Playback) */}
-      {openMenu === 'advanced' && renderMenuLayer(
+      {openMenu === 'advanced' && renderAdvancedSettingsLayer(
         <PlayerSettingsPanel
           initialCategory={settingsCategory}
           onClose={() => setOpenMenu(null)}
@@ -630,7 +715,7 @@ export const PlayerOverlayControls: React.FC<PlayerOverlayControlsProps> = ({
           onSelectSpeed={onSelectSpeed}
           autoSkipAvailable={autoSkipSupported}
           serverLabel={serverLabel}
-          variant={isCompactViewport ? 'sheet' : 'popover'}
+          variant={useMobileSheet ? 'sheet' : 'desktop-portal'}
         />
       )}
 
@@ -851,7 +936,15 @@ export const PlayerOverlayControls: React.FC<PlayerOverlayControlsProps> = ({
             {useGlassNeckMenus ? (
               <GlassDropdownMenu
                 open={openMenu === 'subtitles'}
-                onOpenChange={(next) => setOpenMenu(next ? 'subtitles' : null)}
+                onOpenChange={(next) => {
+                  const decision = resolveDropdownMenuChange({
+                    nextOpen: next,
+                    targetMenu: 'subtitles',
+                    currentMenu: openMenu,
+                    isOpeningAdvanced: openingAdvancedRef.current,
+                  });
+                  if (!decision.ignore) setOpenMenu(decision.nextMenu);
+                }}
               >
                 <GlassDropdownMenuTrigger asChild>
                   <button
@@ -879,7 +972,7 @@ export const PlayerOverlayControls: React.FC<PlayerOverlayControlsProps> = ({
                     );
                   })}
                   <GlassDropdownMenuSeparator />
-                  <GlassDropdownMenuItem onSelect={() => toggleMenu('advanced', 'subtitles')}>
+                  <GlassDropdownMenuItem onSelect={() => openAllSettingsPanel('subtitles')}>
                     <span className="flex-1">Subtitle appearance &amp; size</span>
                     <ChevronRight size={14} />
                   </GlassDropdownMenuItem>
@@ -915,8 +1008,13 @@ export const PlayerOverlayControls: React.FC<PlayerOverlayControlsProps> = ({
               <GlassDropdownMenu
                 open={openMenu === 'settings'}
                 onOpenChange={(next) => {
-                  if (openMenu === 'advanced' && !next) return;
-                  setOpenMenu(next ? 'settings' : null);
+                  const decision = resolveDropdownMenuChange({
+                    nextOpen: next,
+                    targetMenu: 'settings',
+                    currentMenu: openMenu,
+                    isOpeningAdvanced: openingAdvancedRef.current,
+                  });
+                  if (!decision.ignore) setOpenMenu(decision.nextMenu);
                 }}
               >
                 <GlassDropdownMenuTrigger asChild>
@@ -962,7 +1060,7 @@ export const PlayerOverlayControls: React.FC<PlayerOverlayControlsProps> = ({
                     {autoSkipSupported && autoSkip && <Check size={14} />}
                   </GlassDropdownMenuItem>
                   <GlassDropdownMenuSeparator />
-                  <GlassDropdownMenuItem onSelect={() => toggleMenu('advanced', 'overview')}>
+                  <GlassDropdownMenuItem onSelect={() => openAllSettingsPanel('overview')}>
                     <span className="flex-1">All settings &amp; Ambient</span>
                     <ChevronRight size={14} />
                   </GlassDropdownMenuItem>

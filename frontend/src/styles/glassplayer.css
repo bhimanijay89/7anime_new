@@ -232,7 +232,7 @@
     margin-inline: 4px;
   }
 
-  .glassplayer:not(.is-fullscreen):not(:fullscreen) .gp-invideo-settings:not(.is-mobile-sheet),
+  .glassplayer:not(.is-fullscreen):not(:fullscreen) .gp-invideo-settings:not(.is-mobile-sheet):not(.is-desktop-portal),
   .glassplayer:not(.is-fullscreen):not(:fullscreen) .glassplayer__menu:not(.is-mobile-sheet) {
     bottom: 48px;
     max-height: calc(100% - 56px);
@@ -3636,6 +3636,47 @@
   pointer-events: auto;
 }
 
+.gp-desktop-settings-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 10049;
+  background: rgba(4, 6, 12, 0.45);
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+}
+
+.gp-invideo-settings.is-desktop-portal {
+  position: fixed;
+  top: 50%;
+  left: 50%;
+  right: auto;
+  bottom: auto;
+  transform: translate(-50%, -50%);
+  z-index: 10050;
+  width: min(440px, calc(100vw - 32px));
+  max-height: min(82vh, 640px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 16px;
+  border-radius: 22px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(14, 17, 26, 0.78);
+  backdrop-filter: blur(24px) saturate(180%);
+  -webkit-backdrop-filter: blur(24px) saturate(180%);
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.72), inset 0 1px 1px rgba(255, 255, 255, 0.2);
+  color: #ffffff;
+  pointer-events: auto;
+}
+
+.gp-invideo-settings.is-desktop-portal .gp-settings__body {
+  flex: 0 0 auto;
+  overflow: visible;
+  padding-right: 0;
+}
+
 .gp-settings__header {
   display: flex;
   flex-shrink: 0;
@@ -4089,7 +4130,7 @@
 }
 
 @media (max-width: 1024px) {
-  .gp-invideo-settings:not(.is-mobile-sheet) {
+  .gp-invideo-settings:not(.is-mobile-sheet):not(.is-desktop-portal) {
     right: 10px;
     bottom: 56px;
     width: min(352px, calc(100% - 20px));
@@ -4123,7 +4164,7 @@
   }
 
   /* Inside fullscreen on small phones where portals don't escape fullscreen container */
-  .gp-invideo-settings:not(.is-mobile-sheet) {
+  .gp-invideo-settings:not(.is-mobile-sheet):not(.is-desktop-portal) {
     left: 6px;
     right: 6px;
     top: 6px;
@@ -4135,12 +4176,12 @@
     border-radius: 14px;
   }
 
-  .gp-invideo-settings:not(.is-mobile-sheet) .gp-settings__tabs {
+  .gp-invideo-settings:not(.is-mobile-sheet):not(.is-desktop-portal) .gp-settings__tabs {
     grid-template-columns: repeat(3, minmax(0, 1fr));
     gap: 4px;
   }
 
-  .gp-invideo-settings:not(.is-mobile-sheet) .gp-settings__tab {
+  .gp-invideo-settings:not(.is-mobile-sheet):not(.is-desktop-portal) .gp-settings__tab {
     flex-direction: row;
     height: 32px;
     gap: 5px;
