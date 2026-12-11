@@ -2,13 +2,12 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import '@/src/styles/glassplayer.css';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import {
-  Captions,
   Flag,
   Info,
-  Mic,
   Server,
   X,
 } from 'lucide-react';
+import { CrystalGlassButton } from '@/src/components/liquid-glass';
 import { useApp } from '@/src/context/AppContext';
 import {
   STILLS_POOL,
@@ -533,78 +532,16 @@ export const WatchPage: React.FC = () => {
             </div>
           )}
 
-          {/* Audio Mode & Server Picker */}
-          <div className="watch-server-row" role="region" aria-label="Streaming source controls">
-            <div className="watch-server-primary">
-              <div className="watch-audio-switch">
-                <button
-                  type="button"
-                  aria-pressed={resolvedEmbed.capabilities.supportsSubDub && audioMode === 'sub'}
-                  disabled={!resolvedEmbed.capabilities.supportsSubDub}
-                  title={
-                    resolvedEmbed.capabilities.supportsSubDub
-                      ? 'Subtitled audio track'
-                      : server === 'hindi'
-                        ? 'Fixed Hindi audio on Hindi server'
-                        : 'Multi-audio controlled inside Server 1 player'
-                  }
-                  style={{
-                    opacity: resolvedEmbed.capabilities.supportsSubDub ? 1 : 0.42,
-                    cursor: resolvedEmbed.capabilities.supportsSubDub ? 'pointer' : 'not-allowed',
-                  }}
-                  onClick={() => resolvedEmbed.capabilities.supportsSubDub && setAudioMode('sub')}
-                >
-                  <Captions size={13} />
-                  <span>SUB</span>
-                </button>
-                <button
-                  type="button"
-                  aria-pressed={resolvedEmbed.capabilities.supportsSubDub && audioMode === 'dub'}
-                  disabled={!resolvedEmbed.capabilities.supportsSubDub}
-                  title={
-                    resolvedEmbed.capabilities.supportsSubDub
-                      ? 'English Dub audio track'
-                      : server === 'hindi'
-                        ? 'Fixed Hindi audio on Hindi server'
-                        : 'Multi-audio controlled inside Server 1 player'
-                  }
-                  style={{
-                    opacity: resolvedEmbed.capabilities.supportsSubDub ? 1 : 0.42,
-                    cursor: resolvedEmbed.capabilities.supportsSubDub ? 'pointer' : 'not-allowed',
-                  }}
-                  onClick={() => resolvedEmbed.capabilities.supportsSubDub && setAudioMode('dub')}
-                >
-                  <Mic size={13} />
-                  <span>DUB</span>
-                </button>
-              </div>
-
-              <div className="watch-server-list">
-                {ORDERED_SERVER_IDS.map((srvId) => {
-                  const desc = SERVER_DESCRIPTORS[srvId];
-                  const active = server === srvId;
-                  return (
-                    <button
-                      key={srvId}
-                      type="button"
-                      className={`watch-pill watch-pill--server ${active ? 'is-server-active' : ''}`}
-                      title={desc.shortDescription}
-                      aria-pressed={active}
-                      onClick={() => handleSelectServer(srvId)}
-                    >
-                      <span className="ani-switch" data-checked={active ? 'true' : 'false'} />
-                      <span>{desc.label}</span>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-
+          {/* Compact Player & Report Utility Row */}
+          <div className="watch-server-row" role="region" aria-label="Streaming source utilities">
             <div className="watch-server-utils">
-              <button
+              <CrystalGlassButton
                 type="button"
-                className="watch-pill watch-pill--util"
-                title="Cycle streaming server"
+                variant="clear"
+                transparency={0.14}
+                blur={16}
+                className="watch-util-pill"
+                title={`Cycle streaming server (${SERVER_DESCRIPTORS[server].label})`}
                 onClick={() => {
                   const idx = ORDERED_SERVER_IDS.indexOf(server);
                   const next = ORDERED_SERVER_IDS[(idx + 1) % ORDERED_SERVER_IDS.length];
@@ -613,16 +550,19 @@ export const WatchPage: React.FC = () => {
               >
                 <Server size={13} />
                 <span>Player</span>
-              </button>
+              </CrystalGlassButton>
 
-              <button
+              <CrystalGlassButton
                 type="button"
-                className="watch-pill watch-pill--util"
+                variant="clear"
+                transparency={0.14}
+                blur={16}
+                className="watch-util-pill"
                 onClick={() => setReportOpen(true)}
               >
                 <Flag size={13} />
                 <span>{t('watch.reportProblem')}</span>
-              </button>
+              </CrystalGlassButton>
             </div>
           </div>
 

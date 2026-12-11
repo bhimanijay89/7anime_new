@@ -41,6 +41,7 @@ export type InVideoMenuId = 'quality' | 'speed' | 'audio' | 'subtitles' | 'setti
 interface PlayerOverlayControlsProps {
   visible: boolean;
   animeTitle: string;
+  animeLogoUrl?: string;
   episodeNumber: number;
   episodeTitle: string;
   episodeSynopsis?: string;
@@ -98,6 +99,7 @@ interface PlayerOverlayControlsProps {
 export const PlayerOverlayControls: React.FC<PlayerOverlayControlsProps> = ({
   visible,
   animeTitle,
+  animeLogoUrl,
   episodeNumber,
   episodeTitle,
   episodeSynopsis,
@@ -154,6 +156,12 @@ export const PlayerOverlayControls: React.FC<PlayerOverlayControlsProps> = ({
   const isCompactViewport = useMediaQuery('(max-width: 767px), (orientation: landscape) and (max-height: 540px)');
   const useMobileSheet = isCompactViewport && !isFullscreen;
   const useGlassNeckMenus = !isFullscreen && !useMobileSheet;
+  const [animeLogoError, setAnimeLogoError] = React.useState(false);
+  const [brandLogoError, setBrandLogoError] = React.useState(false);
+
+  React.useEffect(() => {
+    setAnimeLogoError(false);
+  }, [animeLogoUrl]);
 
   const toggleMenu = (menu: Exclude<InVideoMenuId, null>, cat?: PlayerSettingsCategory) => {
     if (menu === 'advanced' && cat) {
@@ -199,6 +207,43 @@ export const PlayerOverlayControls: React.FC<PlayerOverlayControlsProps> = ({
       className={`gp-overlay${visible ? ' is-visible' : ''}`}
       aria-hidden={!visible && openMenu === null}
     >
+      {/* Upper Header Inside Player: Anime Title/Logo (Left) & 7Anime Logo (Right) */}
+      <div className="glassplayer__top-bar">
+        <div className="glassplayer__top-left">
+          {animeLogoUrl && !animeLogoError ? (
+            <img
+              src={animeLogoUrl}
+              alt={animeTitle}
+              className="glassplayer__anime-logo"
+              referrerPolicy="no-referrer"
+              onError={() => setAnimeLogoError(true)}
+            />
+          ) : (
+            <span className="glassplayer__anime-title">{animeTitle}</span>
+          )}
+        </div>
+        <div className="glassplayer__top-right">
+          {!brandLogoError ? (
+            <img
+              src="/assets/branding/7anime-logo.webp"
+              alt="7Anime"
+              className="glassplayer__brand-logo"
+              onError={(e) => {
+                const img = e.currentTarget;
+                if (!img.dataset.fallback) {
+                  img.dataset.fallback = '1';
+                  img.src = '/assets/branding/7anime-logo.png';
+                } else {
+                  setBrandLogoError(true);
+                }
+              }}
+            />
+          ) : (
+            <span className="glassplayer__brand-text">7ANIME</span>
+          )}
+        </div>
+      </div>
+
       {/* Reference Pause Info Overlay (mirrors E:\ani.pm-main glassplayer__pause-overlay) */}
       {!isPlaying && !isBusyOverlay && pauseMenuEnabled && openMenu === null && (
         <div className="glassplayer__pause-overlay">

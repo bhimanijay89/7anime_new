@@ -60,6 +60,7 @@ test('AnimeDetailPage and WatchAnimeMeta hide MAL and AniList external badge but
   const watchMetaSrc = await fs.readFile(path.join(FRONTEND_SRC, 'components/WatchAnimeMeta.tsx'), 'utf8');
   assert.doesNotMatch(detailSrc, /AniListMark|MyAnimeListMark/);
   assert.doesNotMatch(watchMetaSrc, /AniListMark|MyAnimeListMark/);
+  assert.match(watchMetaSrc, /<CrystalGlassButton/);
 });
 
 test('AnimeCard removes glass hover sheen/overlay and preserves tightly bounded glow & clearlogos', async () => {

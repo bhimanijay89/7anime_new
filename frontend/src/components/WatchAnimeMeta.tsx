@@ -26,6 +26,7 @@ import {
   getOptimizedThumbProps,
   handleOptimizedImageError,
 } from '@/src/utils/optimizeImage';
+import { CrystalGlassButton } from './liquid-glass';
 import { triggerLiquidShockwave } from './liquid-glass/ShockwaveEffect';
 
 interface WatchAnimeMetaProps {
@@ -151,18 +152,25 @@ export const WatchAnimeMeta: React.FC<WatchAnimeMetaProps> = ({ anime, watchOrde
                 className="ytw-ab-lib-pill"
               />
 
-              <button
+              <CrystalGlassButton
                 type="button"
-                className="watch-pill ytw-ab-action-pill"
+                variant="clear"
+                transparency={0.16}
+                blur={18}
+                className="ytw-ab-action-pill"
                 onClick={handleStartWatchTogether}
                 title="Start a synchronized watch party"
               >
                 <Tv size={14} />
                 <span>Watch together</span>
-              </button>
+              </CrystalGlassButton>
 
-              <button
+              <CrystalGlassButton
                 type="button"
+                variant="clear"
+                size="icon"
+                transparency={0.16}
+                blur={18}
                 className={`ytw-ab-icon-btn${notifyOn ? ' is-alert-active' : ''}`}
                 aria-pressed={notifyOn}
                 aria-label="Episode alerts"
@@ -197,33 +205,38 @@ export const WatchAnimeMeta: React.FC<WatchAnimeMetaProps> = ({ anime, watchOrde
                 }}
               >
                 <Bell size={15} />
-              </button>
+              </CrystalGlassButton>
 
-              <div className="ytw-ab-vote" role="group" aria-label={`Like ${anime.title}`}>
-                <button
-                  type="button"
-                  aria-pressed={userLiked}
-                  aria-busy={isLiking}
-                  disabled={isLiking}
-                  onClick={() => {
-                    void toggleLike();
-                  }}
-                  title={likeDiagnostic || (userLiked ? 'Remove 7Anime like' : 'Like on 7Anime')}
-                >
-                  <ThumbsUp size={14} fill={userLiked ? 'currentColor' : 'none'} />
-                  <span>{isLiking ? '...' : likesCount.toLocaleString()}</span>
-                </button>
-              </div>
-
-              <button
+              <CrystalGlassButton
                 type="button"
-                className="watch-pill ytw-ab-action-pill"
+                variant="clear"
+                transparency={0.16}
+                blur={18}
+                className={`ytw-ab-vote-btn${userLiked ? ' is-liked-active' : ''}`}
+                aria-pressed={userLiked}
+                aria-busy={isLiking}
+                disabled={isLiking}
+                onClick={() => {
+                  void toggleLike();
+                }}
+                title={likeDiagnostic || (userLiked ? 'Remove 7Anime like' : 'Like on 7Anime')}
+              >
+                <ThumbsUp size={14} fill={userLiked ? 'currentColor' : 'none'} />
+                <span>{isLiking ? '...' : likesCount.toLocaleString()}</span>
+              </CrystalGlassButton>
+
+              <CrystalGlassButton
+                type="button"
+                variant="clear"
+                transparency={0.16}
+                blur={18}
+                className="ytw-ab-action-pill"
                 onClick={() => setTrailerOpen(true)}
                 title="Watch trailer"
               >
                 <Play size={13} fill="currentColor" />
                 <span>Trailer</span>
-              </button>
+              </CrystalGlassButton>
             </div>
 
             {likeDiagnostic && (
@@ -368,22 +381,30 @@ export const WatchAnimeMeta: React.FC<WatchAnimeMetaProps> = ({ anime, watchOrde
             <h4 className="ytw-order-title">Watch Order</h4>
             {watchOrder.length > 3 && (
               <div className="ytw-order-arrows">
-                <button
+                <CrystalGlassButton
                   type="button"
+                  variant="clear"
+                  size="icon"
+                  transparency={0.16}
+                  blur={18}
                   className="ytw-ab-icon-btn"
                   aria-label="Scroll watch order left"
                   onClick={() => scrollShelf(-1)}
                 >
                   <ChevronLeft size={15} />
-                </button>
-                <button
+                </CrystalGlassButton>
+                <CrystalGlassButton
                   type="button"
+                  variant="clear"
+                  size="icon"
+                  transparency={0.16}
+                  blur={18}
                   className="ytw-ab-icon-btn"
                   aria-label="Scroll watch order right"
                   onClick={() => scrollShelf(1)}
                 >
                   <ChevronRight size={15} />
-                </button>
+                </CrystalGlassButton>
               </div>
             )}
           </div>

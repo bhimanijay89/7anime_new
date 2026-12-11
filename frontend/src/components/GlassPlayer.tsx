@@ -36,6 +36,8 @@ import {
 import { PlayerErrorState } from './player/PlayerErrorState';
 import { PlayerOverlayControls, type InVideoMenuId } from './player/PlayerOverlayControls';
 import type { PlayerSettingsCategory } from './player/PlayerSettingsPanel';
+import { getDisplayTitle } from '@/src/data/catalogHelpers';
+import { useAnimeClearLogo } from '@/src/utils/logoCache';
 
 interface GlassPlayerProps {
   anime: AnimeTitle;
@@ -76,6 +78,7 @@ export const GlassPlayer: React.FC<GlassPlayerProps> = ({
 }) => {
   const {
     library,
+    contentPrefs,
     playerPrefs,
     setPlayerPrefs,
     captionPrefs,
@@ -1123,6 +1126,8 @@ export const GlassPlayer: React.FC<GlassPlayerProps> = ({
   );
 
   const heroArt = anime.banner ?? episode.thumbnail ?? anime.poster;
+  const displayTitle = getDisplayTitle(anime, contentPrefs.titleLanguage === 'original');
+  const animeLogoUrl = useAnimeClearLogo(Number(anime.anilistId ?? anime.id), anime.logo);
   const serverMeta = SERVER_DESCRIPTORS[server];
   const ambientConfig = playerPrefs.ambientSettings ?? DEFAULT_AMBIENT_SETTINGS;
   const ambientCapabilityActive =
@@ -1412,7 +1417,8 @@ export const GlassPlayer: React.FC<GlassPlayerProps> = ({
           {iframeLoaded && !hasBlockingError && (
             <PlayerOverlayControls
               visible={effectiveControlsVisible}
-              animeTitle={anime.title}
+              animeTitle={displayTitle}
+              animeLogoUrl={animeLogoUrl ?? undefined}
               episodeNumber={episode.number}
               episodeTitle={episode.title}
               episodeSynopsis={episode.synopsis}

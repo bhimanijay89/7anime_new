@@ -172,6 +172,22 @@ export const LibraryStatusTrigger: React.FC<LibraryStatusTriggerProps> = ({
             {triggerLabelNode}
           </CrystalGlassButton>
         </GlassDropdownMenuTrigger>
+      ) : variant === 'inline' ? (
+        <GlassDropdownMenuTrigger asChild>
+          <CrystalGlassButton
+            ref={btnRef}
+            variant="clear"
+            transparency={0.16}
+            blur={18}
+            className={triggerClass}
+            aria-label={inLibrary ? `In library: ${statusMeta?.label ?? 'Saved'}` : 'Add to library list'}
+            onClick={(e) => {
+              e.stopPropagation();
+            }}
+          >
+            {triggerLabelNode}
+          </CrystalGlassButton>
+        </GlassDropdownMenuTrigger>
       ) : (
         <GlassDropdownMenuTrigger asChild>
           <button
